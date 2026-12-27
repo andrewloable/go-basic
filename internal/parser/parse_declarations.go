@@ -186,6 +186,18 @@ func (p *Parser) parseAsType(decl *ast.DimDecl) {
 			decl.ElementType = strings.ToUpper(p.curToken.Literal)
 			p.nextToken()
 		}
+		p.checkSuffix(decl.BasePos, decl.Name+decl.TypeSuffix, decl.ElementType)
+	}
+}
+
+// checkSuffix reports a name with a type suffix that has another type after AS.
+func (p *Parser) checkSuffix(pos ast.Position, name, typ string) {
+	if name == "" {
+		return
+	}
+	of := map[byte]string{'%': "INTEGER", '&': "LONG", '!': "SINGLE", '#': "DOUBLE", '$': "STRING"}
+	if want := of[name[len(name)-1]]; want != "" && typ != want {
+		p.addErrorAt(pos, "%s is %s because of its suffix, not %s", name, want, typ)
 	}
 }
 
@@ -242,6 +254,7 @@ func (p *Parser) parseFunctionDeclaration() ast.Statement {
 	errs := len(p.errors)
 	p.nextToken() // skip FUNCTION
 	p.rejectNested(pos, "FUNCTION")
+	namePos := p.curPos()
 	p.requireName("the FUNCTION")
 	name := p.curToken.Literal
 	p.nextToken() // skip name
@@ -253,6 +266,7 @@ func (p *Parser) parseFunctionDeclaration() ast.Statement {
 	if p.curTokenIs(lexer.TOKEN_AS) {
 		p.nextToken() // skip AS
 		retType = strings.ToUpper(p.curToken.Literal)
+		p.checkSuffix(namePos, name, retType)
 		p.nextToken()
 	}
 
@@ -290,6 +304,7 @@ func (p *Parser) parseDeclare() ast.Statement {
 
 	if p.curTokenIs(lexer.TOKEN_FUNCTION) {
 		p.nextToken() // skip FUNCTION
+		namePos := p.curPos()
 		p.requireName("the FUNCTION")
 		name := p.curToken.Literal
 		p.nextToken()
@@ -298,6 +313,7 @@ func (p *Parser) parseDeclare() ast.Statement {
 		if p.curTokenIs(lexer.TOKEN_AS) {
 			p.nextToken()
 			retType = strings.ToUpper(p.curToken.Literal)
+			p.checkSuffix(namePos, name, retType)
 			p.nextToken()
 		}
 		return &ast.FunctionDeclaration{
@@ -349,6 +365,7 @@ func (p *Parser) parseParameterList() []ast.Parameter {
 			p.nextToken()
 		}
 
+		p.requireName("a parameter")
 		param.Name = p.curToken.Literal
 		p.nextToken()
 
@@ -366,6 +383,7 @@ func (p *Parser) parseParameterList() []ast.Parameter {
 		if p.curTokenIs(lexer.TOKEN_AS) {
 			p.nextToken()
 			param.Type = strings.ToUpper(p.curToken.Literal)
+			p.checkSuffix(param.BasePos, param.Name, param.Type)
 			p.nextToken()
 		}
 
@@ -410,6 +428,9 @@ func (p *Parser) parseDefStatement() ast.Statement {
 		name = base + suffix
 	} else {
 		name = p.curToken.Literal
+		if !strings.HasPrefix(strings.ToUpper(name), "FN") {
+			p.addError("expected FN after DEF, got %q", name)
+		}
 		p.nextToken()
 	}
 
@@ -577,11 +598,15 @@ func (p *Parser) parseEraseStatement() ast.Statement {
 func (p *Parser) parseConstStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip CONST
+	errs := len(p.errors)
+	p.requireName("a constant")
+	if len(p.errors) > errs {
+		p.skipToEndOfLine()
+		return nil
+	}
 	name, raw := p.curToken.Literal, p.curRaw
 	p.nextToken() // skip name
-	if p.curTokenIs(lexer.TOKEN_EQ) {
-		p.nextToken() // skip =
-	}
+	p.require(lexer.TOKEN_EQ, "=")
 	val := withTypeOf(raw, name, p.parseExpression(PREC_LOWEST))
 	if p.curTokenIs(lexer.TOKEN_COMMA) {
 		// CONST A = 1, B = 2 is read as CONST A = 1: CONST B = 2.

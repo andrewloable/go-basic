@@ -59,22 +59,22 @@ func (g *CodeGenerator) recordField(e *ast.FieldAccessExpression) *ast.TypeField
 // isRecordCopy reports whether value is a whole record that is stored in a
 // variable of Go type goT, which needs no conversion. If only one of them is a
 // record, or their TYPEs differ, it reports an error.
-func (g *CodeGenerator) isRecordCopy(line int, goT string, value ast.Expression) bool {
+func (g *CodeGenerator) isRecordCopy(pos ast.Position, goT string, value ast.Expression) bool {
 	valT := g.goTypeForExpr(value)
 	if !isRecordType(goT) && !isRecordType(valT) {
 		return false
 	}
 	if goT != valT {
-		g.fail(line, "type mismatch: a record can be assigned only to a record of the same TYPE")
+		g.fail(pos, "type mismatch: a record can be assigned only to a record of the same TYPE")
 	}
 	return true
 }
 
 // recordSize returns a Go expression for the length of a record in a file.
-func (g *CodeGenerator) recordSize(line int, typ string, depth int) string {
+func (g *CodeGenerator) recordSize(pos ast.Position, typ string, depth int) string {
 	block := g.typeBlock(typ)
 	if block == nil || depth > 32 {
-		g.fail(line, "TYPE %s contains itself", typ)
+		g.fail(pos, "TYPE %s contains itself", typ)
 		return "0"
 	}
 	sizes := map[string]string{"int16": "2", "int32": "4", "float32": "4", "float64": "8"}
@@ -86,9 +86,9 @@ func (g *CodeGenerator) recordSize(line int, typ string, depth int) string {
 		case f.Length != nil:
 			size = g.intExpr(g.mainLength(f.Length))
 		case g.typeBlock(f.TypeName) != nil:
-			size = g.recordSize(line, f.TypeName, depth+1)
+			size = g.recordSize(pos, f.TypeName, depth+1)
 		default:
-			g.fail(line, "LEN: field %s of TYPE %s has no fixed length", f.Name, typ)
+			g.fail(pos, "LEN: field %s of TYPE %s has no fixed length", f.Name, typ)
 		}
 		parts = append(parts, size)
 	}

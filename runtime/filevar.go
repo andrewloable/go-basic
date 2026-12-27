@@ -93,6 +93,9 @@ func (fm *FileManager) PutVar(num, where int, vars ...any) error {
 	if err != nil {
 		return err
 	}
+	if bf.readOnly {
+		return newError(75)
+	}
 	if _, err := bf.Handle.Write(append(data, make([]byte, length-len(data))...)); err != nil {
 		return err
 	}
@@ -116,6 +119,9 @@ func (fm *FileManager) GetVar(num, where int, vars ...any) error {
 	bf, length, err := fm.seekVar(num, where, size)
 	if err != nil {
 		return err
+	}
+	if bf.noRead {
+		return newError(75)
 	}
 	data := make([]byte, length)
 	n, err := io.ReadFull(bf.Handle, data)

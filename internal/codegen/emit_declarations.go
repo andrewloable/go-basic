@@ -222,7 +222,7 @@ func (g *CodeGenerator) emitInputFromStdin(s *ast.ReadStatement) {
 
 	if s.IsLineInput {
 		if len(s.Variables) != 1 {
-			g.fail(s.Pos().Line, "LINE INPUT requires one string variable")
+			g.fail(s.Pos(), "LINE INPUT requires one string variable")
 			return
 		}
 		g.writeLine("{")

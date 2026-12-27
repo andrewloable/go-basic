@@ -222,7 +222,7 @@ func TestTextWindow(t *testing.T) {
 		ScreenMode(mode)
 		Out.Item("title")
 		ViewPrint(5, 10)
-		Out.Item("gone")
+		Out.Item("gone, and longer")
 		Cls(-1)
 		Out.Item("text")
 		if a, b, r := rowText(0), rowText(4), Out.Row(); a != "title" || b != "text" || r != 5 {

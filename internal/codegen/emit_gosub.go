@@ -3,6 +3,7 @@ package codegen
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/andrewloable/go-basic/internal/ast"
@@ -130,11 +131,19 @@ func blockEndsFlow(block []ast.Statement) bool {
 }
 
 // fail records the first error of the generation; Generate returns it.
-func (g *CodeGenerator) fail(line int, format string, args ...any) {
+func (g *CodeGenerator) fail(pos ast.Position, format string, args ...any) {
 	if g.err == nil {
-		g.err = fmt.Errorf("line %d: %s", line, fmt.Sprintf(format, args...))
+		g.err = &Error{pos, fmt.Sprintf(format, args...)}
 	}
 }
+
+// Error is an error in the BASIC program that only the generator can see.
+type Error struct {
+	Pos ast.Position
+	Msg string
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("line %d: %s", e.Pos.Line, e.Msg) }
 
 // labelPositions maps each label to the index of the top-level statement that is
 // or contains it.
@@ -165,18 +174,27 @@ func (g *CodeGenerator) newGosubScope(body []ast.Statement) *gosubScope {
 	scope := &gosubScope{byTarget: make(map[string]*gosubRegion)}
 
 	labelAt := labelPositions(body)
-	addTarget := func(line int, target string) {
+	// RESUME label keeps the active GOSUBs, so a RETURN can follow it.
+	var resumed []int
+	if g.handlers != nil && g.procedureKind() == "" {
+		for _, label := range g.handlers.labels {
+			if start, ok := labelAt[strings.ToUpper(label)]; ok && reachesReturn(body, labelAt, start) {
+				resumed = append(resumed, start)
+			}
+		}
+	}
+	addTarget := func(pos ast.Position, target string) {
 		key := strings.ToUpper(target)
 		if scope.byTarget[key] != nil {
 			return
 		}
 		start, ok := labelAt[key]
 		if !ok || labelKey(body[start]) != key {
-			g.fail(line, "GOSUB %s: no such label at the top level of this program part", target)
+			g.fail(pos, "GOSUB %s: no such label at the top level of this program part", target)
 			return
 		}
 		r := &gosubRegion{target: target, fn: g.closureName("gosub_", target), labels: make(map[string]bool)}
-		g.fillRegion(r, body, start, labelAt)
+		g.fillRegion(r, body, labelAt, append([]int{start}, resumed...)...)
 		scope.byTarget[key] = r
 		scope.regions = append(scope.regions, r)
 	}
@@ -184,10 +202,10 @@ func (g *CodeGenerator) newGosubScope(body []ast.Statement) *gosubScope {
 		walkStatement(stmt, func(s ast.Statement) {
 			switch s := s.(type) {
 			case *ast.GosubStatement:
-				addTarget(s.BasePos.Line, s.Target)
+				addTarget(s.BasePos, s.Target)
 			case *ast.OnComputedGosubStatement:
 				for _, t := range s.Targets {
-					addTarget(s.BasePos.Line, t)
+					addTarget(s.BasePos, t)
 				}
 			}
 		})
@@ -227,14 +245,45 @@ func (g *CodeGenerator) procedureKind() string {
 	return ""
 }
 
-// fillRegion sets r.stmts to the top-level statements that can run after a
-// GOSUB to body[start]: it follows the flow to the first top-level RETURN and
+// reachesReturn reports whether the flow from body[start] can come to a RETURN.
+func reachesReturn(body []ast.Statement, labelAt map[string]int, start int) bool {
+	reached, _ := reachable(body, labelAt, start)
+	found := false
+	for i, stmt := range body {
+		if reached[i] {
+			walkStatement(stmt, func(s ast.Statement) {
+				if _, ok := s.(*ast.ReturnStatement); ok {
+					found = true
+				}
+			})
+		}
+	}
+	return found
+}
+
+// fillRegion sets r.stmts to the top-level statements that can run after a GOSUB to
+// body[starts[0]], and after RESUME to the other starts; see reachable. Regions can
+// share statements. r.runsOff is set if the flow can pass the end of body.
+func (g *CodeGenerator) fillRegion(r *gosubRegion, body []ast.Statement, labelAt map[string]int, starts ...int) {
+	var reached []bool
+	reached, r.runsOff = reachable(body, labelAt, starts...)
+	for i, stmt := range body {
+		if reached[i] {
+			r.stmts = append(r.stmts, stmt)
+		}
+	}
+	if labelKey(r.stmts[0]) != strings.ToUpper(r.target) {
+		g.referencedLabels[strings.ToUpper(r.target)] = true // the closure starts with a goto
+	}
+}
+
+// reachable finds the top-level statements that can run after a jump to starts: it follows the flow to the first top-level RETURN and
 // every GOTO on the way, also to a label before start. RESUME ends the flow: it
-// leaves the closure of a handler, and is an error elsewhere. Regions can share
-// statements. r.runsOff is set if the flow can pass the end of body.
-func (g *CodeGenerator) fillRegion(r *gosubRegion, body []ast.Statement, start int, labelAt map[string]int) {
-	reached := make([]bool, len(body))
-	todo := []int{start}
+// leaves the closure of a handler, and is an error elsewhere. runsOff is set if the
+// flow can pass the end of body.
+func reachable(body []ast.Statement, labelAt map[string]int, starts ...int) (reached []bool, runsOff bool) {
+	reached = make([]bool, len(body))
+	todo := slices.Clone(starts)
 	jump := func(target string) {
 		// An undefined label is reported by the semantic phase.
 		if i, ok := labelAt[strings.ToUpper(target)]; ok {
@@ -246,7 +295,7 @@ func (g *CodeGenerator) fillRegion(r *gosubRegion, body []ast.Statement, start i
 		todo = todo[:len(todo)-1]
 		for ; ; i++ {
 			if i == len(body) {
-				r.runsOff = true
+				runsOff = true
 				break
 			}
 			if reached[i] {
@@ -268,14 +317,7 @@ func (g *CodeGenerator) fillRegion(r *gosubRegion, body []ast.Statement, start i
 			}
 		}
 	}
-	for i, stmt := range body {
-		if reached[i] {
-			r.stmts = append(r.stmts, stmt)
-		}
-	}
-	if labelKey(r.stmts[0]) != strings.ToUpper(r.target) {
-		g.referencedLabels[strings.ToUpper(r.target)] = true // the closure starts with a goto
-	}
+	return reached, runsOff
 }
 
 // blockRef is one statement block of a FOR, IF, DO, WHILE or SELECT; nil is
@@ -289,7 +331,7 @@ type blockRef struct {
 // one block, or out of a block, is valid.
 func (g *CodeGenerator) checkJumps(body []ast.Statement) {
 	type jump struct {
-		line         int
+		pos          ast.Position
 		kind, target string
 		from         *blockRef
 	}
@@ -305,15 +347,15 @@ func (g *CodeGenerator) checkJumps(body []ast.Statement) {
 			name := ""
 			switch s := stmt.(type) {
 			case *ast.GotoStatement:
-				jumps = append(jumps, jump{s.BasePos.Line, "GOTO", s.Target, in})
+				jumps = append(jumps, jump{s.BasePos, "GOTO", s.Target, in})
 			case *ast.OnComputedGotoStatement:
 				for _, t := range s.Targets {
-					jumps = append(jumps, jump{s.BasePos.Line, "GOTO", t, in})
+					jumps = append(jumps, jump{s.BasePos, "GOTO", t, in})
 				}
 			case *ast.OnErrorGotoStatement:
-				jumps = append(jumps, jump{s.BasePos.Line, "ON ERROR GOTO", s.Target, in})
+				jumps = append(jumps, jump{s.BasePos, "ON ERROR GOTO", s.Target, in})
 			case *ast.ResumeStatement:
-				jumps = append(jumps, jump{s.BasePos.Line, "RESUME", s.Type, in})
+				jumps = append(jumps, jump{s.BasePos, "RESUME", s.Type, in})
 			case *ast.IfStatement:
 				name = "an IF"
 			case *ast.ForStatement:
@@ -342,7 +384,7 @@ func (g *CodeGenerator) checkJumps(body []ast.Statement) {
 			entered = b.name
 		}
 		if entered != "" {
-			g.fail(j.line, "%s %s jumps into %s block: not supported", j.kind, j.target, entered)
+			g.fail(j.pos, "%s %s jumps into %s block: not supported", j.kind, j.target, entered)
 		}
 	}
 }
@@ -412,6 +454,9 @@ func (g *CodeGenerator) emitBody(body []ast.Statement) {
 	defer func() { g.gosubs, g.loops = outer, outerLoops }()
 	g.checkJumps(body)
 	if g.procedureKind() != "" {
+		outerLine := g.lastLine
+		defer func() { g.lastLine = outerLine }()
+		g.emitKeepLine(body)
 		g.emitConsts(body)
 	}
 
@@ -465,6 +510,9 @@ func (g *CodeGenerator) emitGosubClosures() {
 func (g *CodeGenerator) emitRegion(r *gosubRegion) {
 	g.gosubs.current = r
 	g.indent++
+	if !r.isHandler {
+		g.emitKeepLine(r.stmts)
+	}
 	if labelKey(r.stmts[0]) != strings.ToUpper(r.target) {
 		g.writeLinef("goto %s", g.labelName(r.target))
 	}

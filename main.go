@@ -118,11 +118,11 @@ func transpileFile(inputFile string, warnings io.Writer) (string, error) {
 
 	goSrc, err := codegen.New().Generate(program, table)
 	if err != nil {
-		msg, ok := strings.CutPrefix(err.Error(), "line ") // "line 5: ..."
-		if !ok {
+		var e *codegen.Error
+		if !errors.As(err, &e) {
 			return "", fmt.Errorf("%s: %w", inputFile, err)
 		}
-		return "", joinErrors(inputFile, []string{msg})
+		return "", joinErrors(inputFile, []string{fmt.Sprintf("%d:%d: %s", e.Pos.Line, e.Pos.Column, e.Msg)})
 	}
 	return goSrc, nil
 }

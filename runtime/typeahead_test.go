@@ -182,8 +182,29 @@ func TestTerminalOutput(t *testing.T) {
 			"glyphs":  {func() { Out.Item("A\x03\x18\x1b[\x82") }, "A♥↑←[é"},
 			"utf-8":   {func() { Out.Item("é\x04") }, "é♦"},
 			"cursor":  {func() { Out.Item("A\x1cB\x1d\x1fC\x0b") }, "A\x1b[CB\x1b[D\x1b[BC\x1b[1;1H"},
+			"clear":   {func() { Out.Item("A\x0cB"); EndProgram(true) }, "A\x1b7\x1b[1;24r\x1b8" + AnsiCls() + "B\x1b7\x1b[r\x1b8"},
+			"up":      {func() { Out.Item("\x1dA"); Out.Newline(); Out.Item("\x1eB\tC") }, "A\r\n\x1b[AB\tC"},
 			"wrap":    {func() { Out.Item(strings.Repeat("x", 78)); Out.Item("abc") }, strings.Repeat("x", 78) + "\r\nabc"},
-			"no wrap": {func() { Out.Item(strings.Repeat("x", 77)); Out.Item("abc") }, strings.Repeat("x", 77) + "abc"},
+			"no wrap": {func() { Out.Item(strings.Repeat("x", 77)); Out.Item("abc") }, strings.Repeat("x", 77) + "abc\r\n"},
+			"80":      {func() { Out.Item(strings.Repeat("x", 80)); Out.Item("abc") }, strings.Repeat("x", 80) + "\r\nabc"},
+			"81":      {func() { Out.Item(strings.Repeat("x", 81)) }, strings.Repeat("x", 80) + "\r\nx"},
+			"80 in the last row": {func() { ViewPrint(3, 3); Out.Item(strings.Repeat("x", 80)); EndProgram(true) },
+				"\x1b[3;3r\x1b[3;1H" + strings.Repeat("x", 80) + "\x1b7\x1b[r\x1b8"},
+			"screen 0": {func() { ViewPrint(3, 5); ScreenMode(0); Out.Item("t") }, "\x1b[3;5r\x1b[3;1H\x1b7\x1b[r\x1b8t"},
+			"cls 0": {func() { ViewPrint(3, 5); Cls(0); Out.Item("t"); EndProgram(true) },
+				"\x1b[3;5r\x1b[3;1H" + AnsiCls() + "\x1b[3;1Ht\x1b7\x1b[r\x1b8"},
+			"rows": {func() {
+				Cls(-1)
+				Out.Item("t")
+				ShowCursor(false)
+				SetColor(14, 1)
+				Locate(2, 3)
+				EndProgram(true)
+			},
+				"\x1b7\x1b[1;24r\x1b8" + AnsiCls() + "t\x1b[?25l\x1b[93;44m\x1b[2;3H\x1b7\x1b[r\x1b8\x1b[0m\x1b[?25h"},
+			"view reset": {func() { ViewPrint(3, 5); ViewPrintReset(); EndProgram(true) },
+				"\x1b[3;5r\x1b[3;1H\x1b7\x1b[r\x1b8\x1b7\x1b[1;24r\x1b8\x1b7\x1b[r\x1b8"},
+			"error": {func() { ViewPrint(3, 5); defer func() { recover(); resetTerminal() }(); Raise(5) }, "\x1b[3;5r\x1b[3;1H\x1b7\x1b[r\x1b8"},
 			"view": {func() { ViewPrint(3, 5); Cls(-1); Out.Item("t"); EndProgram(true) },
 				"\x1b[3;5r\x1b[3;1H\x1b[5;1H\x1b[2K\x1b[4;1H\x1b[2K\x1b[3;1H\x1b[2Kt\x1b7\x1b[r\x1b8"},
 		} {

@@ -70,3 +70,32 @@ func TestFit(t *testing.T) {
 		}
 	}
 }
+
+func TestKeyCode(t *testing.T) {
+	for _, tc := range []struct {
+		key              ebiten.Key
+		name             string
+		shift, ctrl, alt bool
+		want             string
+	}{
+		{ebiten.KeyTab, "", false, false, false, "\t"},
+		{ebiten.KeyTab, "", true, false, false, "\x00\x0f"},
+		{ebiten.KeyF1, "", false, false, false, "\x00\x3b"},
+		{ebiten.KeyF10, "", true, false, false, "\x00\x5d"},
+		{ebiten.KeyF11, "", false, false, false, "\x00\x85"},
+		{ebiten.KeyLeft, "", false, true, false, "\x00\x73"},
+		{ebiten.KeyLeft, "", true, false, false, "\x00\x4b"},
+		{ebiten.KeyA, "a", false, true, false, "\x01"},
+		{ebiten.KeyQ, "a", false, true, false, "\x01"}, // French keyboard
+		{ebiten.KeyX, "x", false, false, true, "\x00\x2d"},
+		{ebiten.KeyM, "m", false, false, true, "\x00\x32"},
+		{ebiten.KeyDigit1, "1", false, false, true, "\x00\x78"},
+		{ebiten.KeyDigit0, "0", false, false, true, "\x00\x81"},
+		{ebiten.KeyX, "x", true, false, false, ""}, // types X
+		{ebiten.KeyDigit1, "1", false, true, false, ""},
+	} {
+		if got := keyCode(tc.key, tc.name, tc.shift, tc.ctrl, tc.alt); got != tc.want {
+			t.Errorf("%v shift %v ctrl %v alt %v: %q, want %q", tc.key, tc.shift, tc.ctrl, tc.alt, got, tc.want)
+		}
+	}
+}

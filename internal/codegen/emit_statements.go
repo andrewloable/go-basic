@@ -231,7 +231,7 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 		// Struct/TYPE field assignment: obj.Field = value
 		field := &ast.FieldAccessExpression{BasePos: s.BasePos, Object: s.Object, Field: s.Field}
 		target, val, goT := g.emitExpr(field), g.emitExpr(s.Value), g.goTypeForExpr(field)
-		if !g.isRecordCopy(s.BasePos.Line, goT, s.Value) {
+		if !g.isRecordCopy(s.BasePos, goT, s.Value) {
 			val = g.convertTo(goT, val, s.Value)
 		}
 		g.writeLinef("%s = %s", target, g.fixValue(field, val))
@@ -424,7 +424,7 @@ func (g *CodeGenerator) emitPrintable(expr ast.Expression) string {
 	val := g.operand(expr, g.emitExpr(expr))
 	goType := g.goTypeForExpr(expr)
 	if isRecordType(goType) {
-		g.fail(expr.Pos().Line, "type mismatch: a record cannot be used as a value")
+		g.fail(expr.Pos(), "type mismatch: a record cannot be used as a value")
 	}
 	if goType == "float64" && !g.isDouble(expr) {
 		return g.convertTo("float32", val, expr)
@@ -456,7 +456,7 @@ func (g *CodeGenerator) isDouble(expr ast.Expression) bool {
 		}
 	case *ast.FunctionCall:
 		switch strings.ToUpper(e.Name) {
-		case "TIMER":
+		case "TIMER", "POINT", "PMAP":
 			return false
 		case "ABS", "SGN", "INT", "FIX", "CEIL", "SQR", "EXP", "EXP2", "EXP10",
 			"LOG", "LOG2", "LOG10", "SIN", "COS", "TAN", "ATN":
@@ -512,7 +512,7 @@ func (g *CodeGenerator) emitLet(s *ast.LetStatement) {
 	// For string type, don't wrap with a type cast (Go doesn't allow string(expr)
 	// on non-byte-slice values; string concatenation and fmt.Sprint handle coercion).
 	// A record is copied: Go copies structs by value, as BASIC does.
-	if g.isRecordCopy(s.BasePos.Line, goT, s.Value) || goT == "string" {
+	if g.isRecordCopy(s.BasePos, goT, s.Value) || goT == "string" {
 		val := g.fixValue(s.Name, g.emitExpr(s.Value))
 		if g.paramsByRef[name] {
 			g.writeLinef("*%s = %s", name, val)
@@ -557,7 +557,7 @@ func (g *CodeGenerator) emitArrayAssignment(s *ast.ArrayAssignment) {
 	index := g.indexCode(arrName, s.Array.Indices)
 	// Cast value to the array element type to prevent Go type mismatches.
 	elemType, val := g.arrayElemType(s.Array.Name+s.Array.TypeSuffix), g.emitExpr(s.Value)
-	if !g.isRecordCopy(s.BasePos.Line, elemType, s.Value) {
+	if !g.isRecordCopy(s.BasePos, elemType, s.Value) {
 		val = g.convertTo(elemType, val, s.Value)
 	}
 	g.writeLinef("%s%s = %s", g.arrayRef(arrName), index, g.fixValue(s.Array, val))
@@ -571,7 +571,7 @@ func (g *CodeGenerator) emitSwap(s *ast.SwapStatement) {
 	a := g.emitExpr(s.Var1)
 	b := g.emitExpr(s.Var2)
 	if g.goTypeForExpr(s.Var1) != g.goTypeForExpr(s.Var2) {
-		g.fail(s.BasePos.Line, "type mismatch: SWAP requires two variables of the same type")
+		g.fail(s.BasePos, "type mismatch: SWAP requires two variables of the same type")
 	}
 	if isScalar(s.Var1) && isScalar(s.Var2) {
 		g.writeLinef("%s, %s = %s, %s", a, b, g.fixValue(s.Var1, b), g.fixValue(s.Var2, a))
@@ -595,6 +595,11 @@ func (g *CodeGenerator) emitMidAssign(s *ast.MidAssignStatement) {
 		length = g.notNegative(s.Length)
 	}
 	args := fmt.Sprintf("%s, %s, %s", g.bitOperand(s.Start, g.emitExpr(s.Start)), length, g.emitExpr(s.Value))
+	if g.hasField {
+		g.needFileManager = true
+		g.writeLinef("fm.MidVar(&%s, %s)", target, args)
+		return
+	}
 	if isScalar(s.Target) {
 		g.writeLinef("%s = rt.MidSet(%s, %s)", target, target, args)
 		return
@@ -640,6 +645,7 @@ func (g *CodeGenerator) emitErase(s *ast.EraseStatement) {
 // ---------------------------------------------------------------------------
 
 func (g *CodeGenerator) emitLineNumber(s *ast.LineNumberStatement) {
+	g.lastLine = s.Number
 	if g.handlers != nil && g.handlers.lines {
 		defer g.writeLinef("errState.Line = %d // for ERL", s.Number)
 	}

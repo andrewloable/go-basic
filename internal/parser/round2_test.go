@@ -7,9 +7,11 @@ import (
 
 func TestRound2Errors(t *testing.T) {
 	for src, want := range map[string]string{
-		"SUB A\nPRINT 1\nSUB B\nEND SUB":                        "3:1: SUB inside of another procedure",
-		"SELECT CASE 1\nCASE IS AND 5\nEND SELECT":              "2:9: expected =",
-		"SELECT CASE 1\nCASE > 5\nCASE = 1, IS < 0\nEND SELECT": "",
+		"LOCK 1, 2\nF = 1: LOCK F\nUNLOCK 1\nLOCK = 5\nLOCK(1) = 4": "",
+		"LOCK 1\nSUB LOCK (F)\nPRINT F\nEND SUB":                    "",
+		"SUB A\nPRINT 1\nSUB B\nEND SUB":                            "3:1: SUB inside of another procedure",
+		"SELECT CASE 1\nCASE IS AND 5\nEND SELECT":                  "2:9: expected =",
+		"SELECT CASE 1\nCASE > 5\nCASE = 1, IS < 0\nEND SELECT":     "",
 		"DIM":                                 "1:4: expected the name",
 		"DIM A(3),":                           "1:10: expected the name",
 		"DIM 5":                               "1:5: expected the name",

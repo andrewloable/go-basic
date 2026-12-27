@@ -186,7 +186,7 @@ func (g *CodeGenerator) emitField(s *ast.FieldStatement) {
 	defs := make([]string, 0, len(s.Fields))
 	for _, f := range s.Fields {
 		length := g.intExpr(f.Length)
-		ref := g.emitRef(f.BasePos.Line, targetOr(f.Target, f.VarName))
+		ref := g.emitRef(f.BasePos, targetOr(f.Target, f.VarName))
 		// Strip the $ suffix from the variable name for the field name
 		fieldName := strings.TrimSuffix(f.VarName, "$")
 		defs = append(defs, fmt.Sprintf("{Name: %q, Length: %s, Var: %s}", fieldName, length, ref))
@@ -195,20 +195,20 @@ func (g *CodeGenerator) emitField(s *ast.FieldStatement) {
 }
 
 func (g *CodeGenerator) emitLset(s *ast.LsetStatement) {
-	g.emitJustify("Lset", s.BasePos.Line, targetOr(s.Target, s.Variable), s.Value)
+	g.emitJustify("Lset", s.BasePos, targetOr(s.Target, s.Variable), s.Value)
 }
 
 func (g *CodeGenerator) emitRset(s *ast.RsetStatement) {
-	g.emitJustify("Rset", s.BasePos.Line, targetOr(s.Target, s.Variable), s.Value)
+	g.emitJustify("Rset", s.BasePos, targetOr(s.Target, s.Variable), s.Value)
 }
 
 // emitJustify emits LSET and RSET. The runtime knows from the address whether
 // the variable is a FIELD variable; if not, it is justified within its length.
-func (g *CodeGenerator) emitJustify(fn string, line int, target, value ast.Expression) {
+func (g *CodeGenerator) emitJustify(fn string, pos ast.Position, target, value ast.Expression) {
 	g.needFileManager = true
-	ref := g.emitRef(line, target)
+	ref := g.emitRef(pos, target)
 	val := g.emitExpr(value)
-	if g.isRecordCopy(line, g.goTypeForExpr(target), value) { // LSET P = Q
+	if g.isRecordCopy(pos, g.goTypeForExpr(target), value) { // LSET P = Q
 		g.writeLinef("*(%s) = %s", ref, val)
 		return
 	}
@@ -231,7 +231,7 @@ func (g *CodeGenerator) emitPut(s *ast.PutStatement) {
 	g.needFileManager = true
 	args := fmt.Sprintf("%s, %s", g.intExpr(s.FileNum), g.emitRecNum(s.RecordOrPos))
 	if s.Variable != nil {
-		g.emitTransfer("PutVar", args, s.BasePos.Line, s.Variable)
+		g.emitTransfer("PutVar", args, s.BasePos, s.Variable)
 		return
 	}
 	g.emitChecked("fm.RandomPut(" + args + ")")
@@ -243,7 +243,7 @@ func (g *CodeGenerator) emitGet(s *ast.GetStatement) {
 	g.needFileManager = true
 	args := fmt.Sprintf("%s, %s", g.intExpr(s.FileNum), g.emitRecNum(s.RecordOrPos))
 	if s.Variable != nil {
-		g.emitTransfer("GetVar", args, s.BasePos.Line, s.Variable)
+		g.emitTransfer("GetVar", args, s.BasePos, s.Variable)
 		return
 	}
 	g.emitChecked("fm.RandomGet(" + args + ")")

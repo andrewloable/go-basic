@@ -13,13 +13,13 @@ func TestBehaviourErrCodesResume(t *testing.T) {
 	call := func(stmt string) string { return strings.Replace(retry, "%CALL%", stmt, 1) }
 	const subP = "SUB P\nERROR 5\nPRINT \"wrong\"\nEND SUB\n"
 	runBehaviour(t, skipOnError([]behaviourCase{
-		{name: "resume_label_in_gosub", src: call("GOSUB T"), want: "done back"},
-		{name: "resume_label_in_on_gosub", src: call("ON 2 GOSUB H, T"), want: "done back"},
+		{name: "resume_label_in_gosub", src: call("GOSUB T"), want: "done done back"},
+		{name: "resume_label_in_on_gosub", src: call("ON 2 GOSUB H, T"), want: "done done back"},
 		{name: "resume_label_in_gosub_call", src: call("IF N < 2 THEN CALL P") + subP, want: "done back"},
 		{name: "resume_label_in_gosub_function", src: call("X = F(N)") + "FUNCTION F(N)\nF = 1 / (N - 1)\nEND FUNCTION\n", want: "done back"},
-		{name: "resume_label_through_two_gosubs", src: call("GOSUB U") + "U:\nGOSUB T\nRETURN\n", want: "done back"},
+		{name: "resume_label_through_two_gosubs", src: call("GOSUB U") + "U:\nGOSUB T\nRETURN\n", want: "done done back"},
 		{name: "resume_label_in_main_from_gosub_call", src: on + "GOSUB S\nPRINT \"wrong\"\nL:\nPRINT \"label\"\nEND\nS:\nCALL P\nRETURN\nH:\nRESUME L\n" + subP, want: "label"},
-		{name: "resume_label_in_block", src: on + "GOSUB S\nPRINT \"back\"\nEND\nS:\nFOR I = 1 TO 3\nIF I = 2 THEN GOSUB T\nPRINT I\nNEXT\nL:\nPRINT \"label\"\nRETURN\nT:\nERROR 5\nRETURN\nH:\nRESUME L\n", want: "1 label back"},
+		{name: "resume_label_in_block", src: on + "GOSUB S\nPRINT \"back\"\nEND\nS:\nFOR I = 1 TO 3\nIF I = 2 THEN GOSUB T\nPRINT I\nNEXT\nL:\nPRINT \"label\"\nRETURN\nT:\nERROR 5\nRETURN\nH:\nRESUME L\n", want: "1 label 2 3 label back"},
 		{name: "resume_next_in_called_sub", src: on + "ERROR 5\nPRINT \"after\"\nERROR 6\nPRINT \"end\"\nEND\nH:\nPRINT \"err\"; ERR\nGOSUB R\nPRINT \"wrong\"\nR:\nRESUME NEXT\n", want: "err 5 after err 6 end"},
 		{name: "resume_retry_in_called_sub", src: on + "PRINT 6 / A\nEND\nH:\nGOSUB R\nPRINT \"wrong\"\nR:\nA = 2\nRESUME\n", want: "3"},
 		{name: "resume_label_in_called_sub", src: on + "ERROR 5\nPRINT \"wrong\"\nL:\nPRINT \"label\"\nEND\nH:\nGOSUB R\nPRINT \"wrong\"\nR:\nRESUME L\n", want: "label"},

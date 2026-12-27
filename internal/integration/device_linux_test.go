@@ -376,7 +376,8 @@ func TestWindowKeys(t *testing.T) {
 		"INPUT \"Name\"; N$\nPRINT #1, N$; LEN(N$)\nA$ = INPUT$(3): PRINT #1, A$\nCLOSE\nSLEEP\n", "")
 	p.find()
 	time.Sleep(300 * time.Millisecond)
-	p.keys("a", "Up", "F10", "Escape", "Return", "BackSpace", "eacute", "q")
+	p.keys("a", "Up", "F10", "Escape", "Return", "BackSpace", "eacute",
+		"Tab", "shift+Tab", "F11", "ctrl+a", "ctrl+Left", "alt+x", "shift+x", "q")
 	time.Sleep(300 * time.Millisecond)
 	p.keys("x", "eacute", "BackSpace", "y", "Return")
 	time.Sleep(300 * time.Millisecond)
@@ -388,7 +389,7 @@ func TestWindowKeys(t *testing.T) {
 		t.Errorf("%v\n%s", p.cmd.ProcessState, &p.err)
 	}
 	data, _ := os.ReadFile(filepath.Join(p.cmd.Dir, "keys"))
-	if got, want := strings.Join(strings.Fields(string(data)), " "), "97 0 72 0 68 27 13 8 130 113 xy 2 123"; got != want {
+	if got, want := strings.Join(strings.Fields(string(data)), " "), "97 0 72 0 68 27 13 8 130 9 0 15 0 133 1 0 115 0 45 88 113 xy 2 123"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
@@ -424,6 +425,7 @@ func TestWindowEnd(t *testing.T) {
 	}{
 		"end":     {"PRINT \"Finished\"\nEND\n", true},
 		"no_end":  {"PRINT \"Finished\"\n", true},
+		"typed":   {"DELAY 2\nPRINT \"Finished\"\nEND\n", true},
 		"system":  {"PRINT \"Finished\"\nDELAY .5\nSYSTEM\n", false},
 		"had_key": {"PRINT \"Finished\"\nSLEEP\nEND\n", false},
 	} {
@@ -431,6 +433,9 @@ func TestWindowEnd(t *testing.T) {
 			t.Parallel()
 			p := startWindow(t, "SCREEN 9\nCIRCLE (320,175), 100, 14\nPAINT (320,175), 2, 14\nDELAY .5\n"+tc.end, "")
 			p.find()
+			if name == "typed" {
+				p.keys("b") // before END: it does not count
+			}
 			if name == "had_key" {
 				p.still(time.Second)
 				p.keys("a")

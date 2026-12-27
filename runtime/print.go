@@ -278,7 +278,7 @@ func (p *Printer) text(s string) {
 func (p *Printer) write(s string) {
 	// The characters that need more than a copy: only then ask what the output is.
 	window, terminal := false, false
-	if p.w == nil && strings.ContainsFunc(s, func(r rune) bool { return r < ' ' && r != '\n' && r != '\r' || r > '~' }) {
+	if p.w == nil && (p.width > 0 && p.col+len(s) >= p.width || strings.ContainsFunc(s, func(r rune) bool { return r < ' ' && r != '\n' && r != '\r' || r > '~' })) {
 		window = IsTextWriterActive()
 		terminal = !window && isTerminal(os.Stdout)
 	}
@@ -298,7 +298,13 @@ func (p *Printer) write(s string) {
 			begin = i + 1
 			p.control(c, window)
 		default:
+			row := p.row
 			p.advance(1)
+			// A terminal waits for the next character. BASIC does so only in the last row.
+			if terminal && p.col == 0 && p.width > 0 && row != p.last {
+				p.put(encode(s[begin:i+1], true) + p.eol)
+				begin = i + 1
+			}
 		}
 	}
 	p.put(encode(s[begin:], terminal))

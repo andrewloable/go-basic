@@ -28,6 +28,16 @@ var builtinArgs = map[string]string{
 // optionalArgs is the number of arguments at the end that can be missing.
 var optionalArgs = map[string]int{"RND": 1, "MID$": 1, "INPUT$": 1, "POINT": 1, "LBOUND": 1, "UBOUND": 1, "FRE": 1, "POS": 1}
 
+// isExtension reports whether QuickBASIC does not have the function name, so that it is
+// a variable in programs written for it.
+func isExtension(name string) bool {
+	switch name {
+	case "CEIL", "EXP2", "EXP10", "LOG2", "LOG10", "BIN$", "TRIM$":
+		return true
+	}
+	return false
+}
+
 // countBuiltin checks the number of arguments of the built-in function name.
 func (c *checker) countBuiltin(fc *ast.FunctionCall, name string) {
 	most := len(builtinArgs[name])
@@ -176,7 +186,7 @@ func (c *checker) identifier(s *checkScope, id *ast.Identifier) valueType {
 			c.countArgs(id.BasePos, p.name, len(p.params), 0)
 			return p.result
 		}
-		if builtinArgs[name] != "" {
+		if builtinArgs[name] != "" && !isExtension(name) {
 			c.bare = append(c.bare, id)
 		}
 	}
@@ -238,6 +248,9 @@ func (c *checker) arguments(s *checkScope, p *procedure, args []ast.Expression) 
 		default:
 			param := p.params[i]
 			want := p.scope.scalars[strings.ToUpper(param.Name)]
+			if id, ok := arg.(*ast.Identifier); ok && !strings.EqualFold(id.Name, "RND") { // the procedure can change it
+				c.assigned[strings.ToUpper(id.Name+id.TypeSuffix)] = id.BasePos
+			}
 			if t := c.expression(s, arg); conflict(t, want) {
 				c.mismatch(arg.Pos(), "the parameter %s of %s is %s, not %s", param.Name, p.name, want, t)
 			}
@@ -273,6 +286,7 @@ func (c *checker) functionCall(s *checkScope, fc *ast.FunctionCall) valueType {
 		c.countArgs(fc.BasePos, fc.Name, len(sym.Params), len(fc.Args))
 	}
 	c.countBuiltin(fc, name)
+	c.called[name] = true
 	switch name {
 	case "TAB", "SPC":
 		c.errorf(fc.BasePos, "%s can only be an item of PRINT", name)
@@ -280,6 +294,15 @@ func (c *checker) functionCall(s *checkScope, fc *ast.FunctionCall) valueType {
 	case "LBOUND", "UBOUND":
 		if len(fc.Args) > 1 {
 			c.number(s, fc.Args[1:]...)
+			a := c.array(s, wholeArrayName(fc.Args[0]), false)
+			if dim, ok := c.constValue(s, fc.Args[1], 0); ok && a != nil && a.isParam {
+				c.bounds = append(c.bounds, boundsUse{fc.BasePos, name, a, int(math.RoundToEven(dim))})
+			}
+		}
+		return number(false)
+	case "FRE", "POS":
+		for _, arg := range fc.Args {
+			c.expression(s, arg)
 		}
 		return number(false)
 	case "LEN":
@@ -376,7 +399,7 @@ func (c *checker) target(s *checkScope, e ast.Expression) valueType {
 			c.errorf(e.BasePos, "a variable is expected, but %s is a function", name)
 			return valueType{}
 		}
-		c.assigned[name] = true
+		c.assigned[name] = e.BasePos
 		if c.isResult(s, name) {
 			return s.resultType
 		}

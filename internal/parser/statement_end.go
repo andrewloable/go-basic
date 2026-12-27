@@ -127,7 +127,7 @@ func (p *Parser) require(t lexer.TokenType, text string) {
 // procedure. A keyword can be one: DIM POS(5).
 func (p *Parser) requireName(what string) {
 	lit := p.curToken.Literal
-	if p.curTokenIs(lexer.TOKEN_STRING) || lit == "" || !unicode.IsLetter(rune(lit[0])) {
+	if p.curTokenIs(lexer.TOKEN_STRING) || p.curTokenIs(lexer.TOKEN_COMMENT) || lit == "" || !unicode.IsLetter(rune(lit[0])) {
 		p.addError("expected the name of %s, got %s (%q)", what, lexer.TokenName(p.curToken.Type), lit)
 	}
 }

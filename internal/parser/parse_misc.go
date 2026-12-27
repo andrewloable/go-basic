@@ -250,7 +250,7 @@ func (p *Parser) parseIdentifierStatement() ast.Statement {
 		return &ast.FileInputStatement{BasePos: pos, FileNum: fileNum, Variables: args, IsBinaryGet: true}
 	case "DELAY":
 		// As SLEEP, it can be the name of a variable.
-		if !p.peekTokenIs(lexer.TOKEN_EQ) {
+		if !p.peekTokenIs(lexer.TOKEN_EQ) && !p.ownNames["DELAY"] {
 			return p.parseDelayStatement()
 		}
 	case "SLEEP":
@@ -285,7 +285,7 @@ func (p *Parser) parseImplicitCall(pos ast.Position) ast.Statement {
 		case *ast.FunctionCall:
 			inner = t.Args
 		}
-		if p.curTokenIs(lexer.TOKEN_EQ) || len(inner) != 1 {
+		if p.curTokenIs(lexer.TOKEN_EQ) || len(inner) != 1 || inner[0] == nil {
 			return p.parseAssignmentTo(pos, target)
 		}
 		// The parentheses belong to the first argument, which can go on after
@@ -480,6 +480,9 @@ func (p *Parser) parseTypeBlock() ast.Statement {
 		errs := len(p.errors)
 		fieldPos := p.curPos()
 		p.requireName("a field")
+		if strings.TrimRight(p.curToken.Literal, typeSuffixes) != p.curToken.Literal {
+			p.addError("the name of a field cannot have a type suffix")
+		}
 		fieldName := p.spell(p.curToken.Literal) // a keyword is a valid field name
 		p.nextToken()
 		typeName := ""
@@ -488,7 +491,7 @@ func (p *Parser) parseTypeBlock() ast.Statement {
 			p.nextToken() // skip AS
 			typeName = strings.ToUpper(p.curToken.Literal)
 			p.nextToken()
-			if p.curTokenIs(lexer.TOKEN_STAR) {
+			if p.curTokenIs(lexer.TOKEN_STAR) && typeName == "STRING" {
 				p.nextToken() // skip *
 				length = p.parseExpression(PREC_LOWEST)
 			}
@@ -587,9 +590,9 @@ func (p *Parser) parseClsStatement() ast.Statement {
 func (p *Parser) parseLocateStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip LOCATE
-	// row, col, cursor, start, stop: the shape of the cursor is ignored.
+	// row, col, cursor, start, stop: the last two are the shape of the cursor, which is ignored.
 	args := p.parseOptionalArgs(5)
-	return &ast.LocateStatement{BasePos: pos, Row: args[0], Col: args[1]}
+	return &ast.LocateStatement{BasePos: pos, Row: args[0], Col: args[1], Cursor: args[2]}
 }
 
 func (p *Parser) parseColorStatement() ast.Statement {
@@ -748,6 +751,7 @@ func (p *Parser) parseCallStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip CALL
 
+	p.requireName("the SUB")
 	name := p.curToken.Literal
 	p.nextToken()
 

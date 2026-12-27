@@ -31,6 +31,14 @@ type arrayUse struct {
 	dims int
 }
 
+// boundsUse is LBOUND or UBOUND of an array parameter, with the number of a dimension.
+type boundsUse struct {
+	pos   ast.Position
+	fn    string
+	array *arrayInfo
+	dim   int
+}
+
 // passing is an array argument for an array parameter.
 type passing struct {
 	from, to *arrayInfo
@@ -47,6 +55,11 @@ func (c *checker) declareArray(s *checkScope, d ast.DimDecl, redim bool) {
 	a := s.arrays[name]
 	if a == nil && redim { // the array can be one of the main program
 		a = c.array(s, name, false)
+	}
+	if a == nil && s.main != nil && s.main.sharedArrays[name] {
+		if old := s.main.arrays[name]; old != nil && old.typ != "" && old.typ != c.typeText(d.ElementType, name) {
+			c.duplicate(d.BasePos, d.Name, "a shared array of "+old.typ)
+		}
 	}
 	if a == nil {
 		a = &arrayInfo{name: d.Name + d.TypeSuffix}
@@ -146,7 +159,7 @@ func (c *checker) arrayArgument(s *checkScope, arg ast.Expression, to *arrayInfo
 		return
 	}
 	p := passing{to: to, pos: arg.Pos(), scope: s, name: name}
-	if _, ok := arg.(*ast.ArrayAccess); ok {
+	if _, ok := arg.(*ast.ArrayAccess); ok && (c.procedureNamed(name) == nil || c.array(s, name, false) != nil) {
 		p.from = c.array(s, name, true)
 	} else {
 		p.bare = true
@@ -202,6 +215,11 @@ func (c *checker) checkDims() {
 				}
 			}
 			checked[a] = true
+		}
+	}
+	for _, b := range c.bounds {
+		if a := b.array; a.dims != 0 && (b.dim < 1 || b.dim > a.dims) {
+			c.errorf(b.pos, "%s: array %s has no dimension %d", b.fn, a.name, b.dim)
 		}
 	}
 	for _, p := range c.passings {

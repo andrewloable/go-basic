@@ -28,7 +28,8 @@ import (
 // wrapped in Trap or rt.Gosub, and a goto after it continues at the label. If no
 // active GOSUB has the label, rt.RunResumable around the main program continues
 // there. The GOSUBs that were called later are forgotten; Go has no other way out
-// of a function. RETURN in a handler unwinds in the same way.
+// of a function. That matters only if a RETURN follows, so the regions of all
+// subroutines contain the statements at a RESUME label that can reach a RETURN. RETURN in a handler unwinds in the same way.
 //
 // A RESUME in a subroutine that the handler calls unwinds to the handler.
 //
@@ -90,7 +91,7 @@ func (g *CodeGenerator) collectHandlers(program []ast.Statement) {
 			return
 		}
 		if !topLevel(s.Type) {
-			g.fail(s.BasePos.Line, "RESUME %s: the label is inside a block: not supported", s.Type)
+			g.fail(s.BasePos, "RESUME %s: the label is inside a block: not supported", s.Type)
 		}
 		h.labels = append(h.labels, s.Type)
 	}
@@ -101,11 +102,11 @@ func (g *CodeGenerator) collectHandlers(program []ast.Statement) {
 			continue
 		}
 		if !topLevel(s.Target) {
-			g.fail(s.BasePos.Line, "ON ERROR GOTO %s: the label is inside a block: not supported", s.Target)
+			g.fail(s.BasePos, "ON ERROR GOTO %s: the label is inside a block: not supported", s.Target)
 			continue
 		}
 		r := &gosubRegion{target: s.Target, fn: g.closureName("errh_", s.Target), isHandler: true}
-		g.fillRegion(r, program, start, labelAt)
+		g.fillRegion(r, program, labelAt, start)
 		h.byTarget[key] = r
 		h.regions = append(h.regions, r)
 		for _, stmt := range r.stmts {
@@ -147,6 +148,26 @@ func (g *CodeGenerator) handlerDecls() string {
 		fmt.Fprintf(&out, "var %s func() int // ON ERROR GOTO %s\n", r.fn, r.target)
 	}
 	return out.String()
+}
+
+// emitKeepLine makes the Go function that is being emitted restore the line for ERL
+// when it returns: the statement that called it can fail afterwards.
+func (g *CodeGenerator) emitKeepLine(body []ast.Statement) {
+	g.lastLine = 0
+	if g.handlers == nil || !g.handlers.lines {
+		return
+	}
+	numbered := false
+	for _, stmt := range body {
+		walkStatement(stmt, func(s ast.Statement) {
+			if _, ok := s.(*ast.LineNumberStatement); ok {
+				numbered = true
+			}
+		})
+	}
+	if numbered {
+		g.writeLine("defer func(line int) { errState.Line = line }(errState.Line)")
+	}
 }
 
 // emitHandlers emits the handler closures. They belong to the main program,
@@ -365,6 +386,9 @@ func (g *CodeGenerator) emitLoopStart(expr ast.Expression, cond string) {
 	}
 	g.writeLine("for {")
 	g.indent++
+	if g.handlers.lines && g.lastLine > 0 {
+		g.writeLinef("errState.Line = %d // the body has changed it", g.lastLine)
+	}
 	g.emitTrappedLoopTest(cond)
 }
 

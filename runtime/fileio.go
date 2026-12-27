@@ -80,6 +80,7 @@ type BasicFile struct {
 	RecLen   int        // record length for RANDOM mode (default 128)
 	FieldBuf []byte     // record buffer for RANDOM access
 	Fields   []FieldDef // all active FIELD layouts of FieldBuf
+	text     *record    // the position of PRINT # and INPUT # in FieldBuf
 	Reader   *bufio.Reader
 	Writer   *bufio.Writer
 	Number   int
@@ -240,7 +241,7 @@ func (fm *FileManager) FileOpen(num int, name string, mode FileMode, recLen int,
 }
 
 // record is the text of PRINT # to, or of INPUT # from, the record buffer of a RANDOM
-// file. Each has its own position in the buffer.
+// file. They have one position in the buffer, which GET and PUT set to its start.
 type record struct {
 	file *BasicFile
 	pos  int
@@ -257,10 +258,11 @@ func (r *record) Read(p []byte) (int, error) {
 }
 
 func (r *record) Write(p []byte) (int, error) {
-	start := r.pos
-	r.pos += copy(r.file.FieldBuf[r.pos:], p)
-	r.full = r.full || r.pos-start < len(p)
-	r.file.refresh(start, r.pos)
+	if r.full = r.full || r.pos+len(p) > len(r.file.FieldBuf); !r.full {
+		copy(r.file.FieldBuf[r.pos:], p)
+		r.pos += len(p)
+		r.file.refresh(r.pos-len(p), r.pos)
+	}
 	return len(p), nil
 }
 
@@ -275,8 +277,26 @@ func (r *record) Flush() error {
 
 // startRecord moves PRINT # and INPUT # to the start of the record buffer.
 func (bf *BasicFile) startRecord() {
-	bf.Reader = bufio.NewReader(&record{file: bf})
-	bf.printer = NewPrinter(&record{file: bf}, "\r\n")
+	bf.text = &record{file: bf}
+	bf.Reader = bufio.NewReader(bf.text)
+	bf.printer = NewPrinter(bf.text, "\r\n")
+}
+
+// changeRecord makes INPUT # read the bytes again that it has read ahead. It must be
+// called before the record buffer changes.
+func (bf *BasicFile) changeRecord() {
+	if bf.text != nil {
+		bf.text.pos -= bf.Reader.Buffered()
+		bf.Reader.Reset(bf.text)
+	}
+}
+
+// endOfInput converts the end of a record, which is no end of the file.
+func (bf *BasicFile) endOfInput(err error) error {
+	if err == io.EOF && bf.text != nil {
+		return newError(50)
+	}
+	return err
 }
 
 // dosPath returns the path with the separator of the operating system.
@@ -326,7 +346,7 @@ func (fm *FileManager) openDevice(num int, device string, mode FileMode) error {
 		bf.Mode = FileModeInput
 		bf.Reader = bufio.NewReader(&textReader{file: keyboardReader{}})
 	case mode != FileModeInput && device != "KYBD":
-		bf.printer = NewPrinter(screenWriter{}, "\r\n")
+		bf.printer = NewPrinter(screenWriter{}, "\n")
 	default:
 		return newError(54)
 	}
@@ -462,7 +482,8 @@ func (r *textReader) Read(p []byte) (int, error) {
 // The parser here handles quoted strings (with doubled-quote escaping) so that
 // strings written with WRITE # (which quote-wraps strings) can be read back
 // faithfully with INPUT #. Blanks and line ends before an item are skipped, as
-// the manuals of QuickBASIC and Turbo BASIC say. (PC-BASIC takes an empty line as an
+// the manuals of QuickBASIC and Turbo BASIC say. Blanks after an item without quotes
+// do not belong to it, as for INPUT. (PC-BASIC takes an empty line as an
 // empty item.)
 func (fm *FileManager) FileInput(num int) (string, error) {
 	bf, err := fm.getFile(num)
@@ -477,13 +498,13 @@ func (fm *FileManager) FileInput(num int) (string, error) {
 	quoted := false
 
 	if _, err := bf.skip(" \t\r\n"); err != nil {
-		return "", err // io.EOF: input past end of file
+		return "", bf.endOfInput(err) // io.EOF: input past end of file
 	}
 	for {
 		ch, err := bf.Reader.ReadByte()
 		if err != nil {
 			if err == io.EOF {
-				return sb.String(), nil
+				break
 			}
 			return "", err
 		}
@@ -525,6 +546,9 @@ func (fm *FileManager) FileInput(num int) (string, error) {
 		sb.WriteByte(ch)
 	}
 
+	if !quoted {
+		return strings.TrimRight(sb.String(), " \t"), nil
+	}
 	return sb.String(), nil
 }
 
@@ -574,7 +598,7 @@ func (fm *FileManager) FileInputNumber(num int) (string, error) {
 	}
 	ch, err := bf.skip(" \t\r\n")
 	if err != nil {
-		return "", err // io.EOF: input past end of file
+		return "", bf.endOfInput(err) // io.EOF: input past end of file
 	}
 	if ch == '"' {
 		return fm.FileInput(num)
@@ -609,7 +633,7 @@ func (fm *FileManager) FileLineInput(num int) (string, error) {
 		case err == io.EOF && len(line) > 0:
 			return string(line), nil // last line without a line end
 		case err != nil:
-			return string(line), err
+			return string(line), bf.endOfInput(err)
 		case ch == '\r':
 			if next, err := bf.Reader.Peek(1); err == nil && next[0] == '\n' {
 				bf.Reader.Discard(1)
@@ -636,6 +660,7 @@ func (fm *FileManager) Printer(num int) (*Printer, error) {
 	if bf.readOnly {
 		return nil, newError(75)
 	}
+	bf.changeRecord()
 	if bf.printer == nil {
 		bf.printer = NewPrinter(fm.getWriter(bf), "\r\n")
 	}
@@ -829,6 +854,7 @@ func (fm *FileManager) RandomPut(num int, rec int) error {
 
 // setField writes value, justified by LsetStr or RsetStr, to the buffer.
 func (bf *BasicFile) setField(f FieldDef, value string, justify func(old, value string) string) {
+	bf.changeRecord()
 	part := bf.FieldBuf[f.Offset : f.Offset+f.Length]
 	copy(part, justify(string(part), value))
 	bf.refresh(f.Offset, f.Offset+f.Length)
@@ -860,6 +886,11 @@ func (fm *FileManager) LsetVar(v *string, value string) { fm.justifyVar(v, value
 
 // RsetVar is the RSET statement.
 func (fm *FileManager) RsetVar(v *string, value string) { fm.justifyVar(v, value, RsetStr) }
+
+// MidVar is the MID$ statement in a program with FIELD.
+func (fm *FileManager) MidVar(v *string, start, length int, value string) {
+	fm.justifyVar(v, value, func(old, value string) string { return MidSet(old, start, length, value) })
+}
 
 func (fm *FileManager) justifyVar(v *string, value string, justify func(old, value string) string) {
 	if bf, f := fm.findField(0, func(f FieldDef) bool { return f.Var == v }); bf != nil {

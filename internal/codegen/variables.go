@@ -349,15 +349,19 @@ func bodyDims(p ast.Parameter, body []ast.Statement) int {
 		}
 		return true
 	})
-	if dims == 0 { // only UBOUND(A, 2)
-		walkNodes(body, func(n any) bool {
-			if fc, ok := n.(*ast.FunctionCall); ok && isBoundsFunc(fc.Name) && len(fc.Args) == 2 && mangleName(wholeArray(fc.Args[0])) == mangleName(p.Name) {
-				d, _ := intLiteral(fc.Args[1])
-				dims = max(dims, int(d))
-			}
-			return true
-		})
-	}
+	return dims
+}
+
+// boundsDims returns the highest dimension in the calls of UBOUND and LBOUND for an
+// array parameter in body, or 0. The array can have more dimensions.
+func boundsDims(p ast.Parameter, body []ast.Statement) (dims int) {
+	walkNodes(body, func(n any) bool {
+		if fc, ok := n.(*ast.FunctionCall); ok && isBoundsFunc(fc.Name) && len(fc.Args) == 2 && mangleName(wholeArray(fc.Args[0])) == mangleName(p.Name) {
+			d, _ := intLiteral(fc.Args[1])
+			dims = max(dims, int(d))
+		}
+		return true
+	})
 	return dims
 }
 
@@ -688,6 +692,9 @@ func (g *CodeGenerator) collectDefFnGlobals(stmts []ast.Statement) {
 		walkNodes(fn.Body, func(n any) bool {
 			switch s := n.(type) {
 			case *ast.ScopeStatement:
+				if s.Modifier == "SHARED" {
+					break // variables of the main program
+				}
 				for i := range s.Variables {
 					local[g.scopeName(s, i)] = true
 				}

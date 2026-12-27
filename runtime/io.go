@@ -56,6 +56,7 @@ package runtime
 import (
 	"fmt"
 	"math"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -777,6 +778,7 @@ func Locate(row, col int) {
 		Raise(5) // outside of VIEW PRINT only the last row is allowed
 	}
 	syncText()
+	limitTerminal()
 	switch {
 	case row >= 0 && col >= 0:
 		writeScreen(AnsiLocate(row, col))
@@ -879,12 +881,15 @@ func Cls(mode int) {
 		return
 	}
 	if !IsTextWriterActive() {
+		limitTerminal()
 		clear := AnsiCls()
 		if mode == 2 && s.TextTop > 0 {
 			clear = ""
 			for row := s.TextBottom; row >= s.TextTop; row-- {
 				clear += AnsiLocate(row, 1) + "\033[2K"
 			}
+		} else if s.TextTop > 1 {
+			clear += AnsiLocate(s.TextTop, 1)
 		}
 		writeScreen(clear)
 	} else if tb := TextBuf.Load(); mode == 2 && s.TextTop > 0 {
@@ -942,7 +947,9 @@ func SetColor(fg, bg int) {
 		PaletteRemap(0, bg)
 		bg = -1
 	}
-	textColored = textColored || fg >= 0 || bg >= 0
+	if textColored = textColored || fg >= 0 || bg >= 0; textColored && !IsTextWriterActive() && isTerminal(os.Stdout) {
+		catchInterrupt()
+	}
 	switch {
 	case CurrentScreen.Mode != 0 && IsTextWriterActive():
 		// Not with ANSI codes: SCREEN 13 has 256 colors.

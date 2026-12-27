@@ -252,10 +252,10 @@ func TestParseEscapeSequenceSS3Arrows(t *testing.T) {
 
 func TestParseEscapeSequenceUnknown(t *testing.T) {
 	// Unrecognised sequence → returns bare ESC \x1b.
-	withPipedStdin(t, []byte{27, '[', 'Z'}, func() {
+	withPipedStdin(t, []byte{27, '[', 'Y'}, func() {
 		got := Inkey()
 		if got != "\x1b" {
-			t.Errorf("unknown ESC[Z: got %q, want \\x1b", got)
+			t.Errorf("unknown ESC[Y: got %q, want \\x1b", got)
 		}
 	})
 }

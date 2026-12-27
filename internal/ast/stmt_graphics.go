@@ -137,6 +137,7 @@ type LocateStatement struct {
 	BasePos Position
 	Row     Expression
 	Col     Expression
+	Cursor  Expression // 0 hides the cursor; nil if left out
 }
 
 func (n *LocateStatement) statementNode()       {}

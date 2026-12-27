@@ -249,9 +249,7 @@ func (p *Parser) parseInputStatement() ast.Statement {
 	if p.curTokenIs(lexer.TOKEN_HASH) {
 		p.nextToken() // skip #
 		fileNum := p.parseExpression(PREC_LOWEST)
-		if p.curTokenIs(lexer.TOKEN_COMMA) {
-			p.nextToken()
-		}
+		p.require(lexer.TOKEN_COMMA, "a comma")
 		vars := p.parseExpressionList()
 		return &ast.FileInputStatement{BasePos: pos, FileNum: fileNum, Variables: vars}
 	}
@@ -266,6 +264,8 @@ func (p *Parser) parseInputStatement() ast.Statement {
 		noQuestion = p.curTokenIs(lexer.TOKEN_COMMA)
 		if p.curTokenIs(lexer.TOKEN_SEMICOLON) || p.curTokenIs(lexer.TOKEN_COMMA) {
 			p.nextToken() // skip prompt separator
+		} else if !p.atStatementEnd() {
+			p.addError("expected ; or a comma after the text, got %q", p.curToken.Literal)
 		}
 	}
 	vars := p.parseExpressionList()
@@ -305,9 +305,7 @@ func (p *Parser) parseLineStatement() ast.Statement {
 		if p.curTokenIs(lexer.TOKEN_HASH) {
 			p.nextToken()
 			fileNum := p.parseExpression(PREC_LOWEST)
-			if p.curTokenIs(lexer.TOKEN_COMMA) {
-				p.nextToken()
-			}
+			p.require(lexer.TOKEN_COMMA, "a comma")
 			vars := p.parseExpressionList()
 			return &ast.FileInputStatement{BasePos: pos, FileNum: fileNum, Variables: vars, IsLineInput: true}
 		}
@@ -319,6 +317,8 @@ func (p *Parser) parseLineStatement() ast.Statement {
 			p.nextToken()
 			if p.curTokenIs(lexer.TOKEN_SEMICOLON) || p.curTokenIs(lexer.TOKEN_COMMA) {
 				p.nextToken()
+			} else if !p.atStatementEnd() {
+				p.addError("expected ; or a comma after the text, got %q", p.curToken.Literal)
 			}
 		}
 		vars := p.parseExpressionList()
@@ -339,19 +339,9 @@ func (p *Parser) parseLineStatement() ast.Statement {
 		stmt.Y1 = p.parseExpression(PREC_LOWEST)
 		p.closeParen()
 	}
-	if p.curTokenIs(lexer.TOKEN_MINUS) {
-		p.nextToken() // skip -
-	}
-	if p.curTokenIs(lexer.TOKEN_STEP) {
-		stmt.IsStep2 = true
-		p.nextToken()
-	}
-	if p.curTokenIs(lexer.TOKEN_LPAREN) {
-		p.nextToken()
-		stmt.X2 = p.parseExpression(PREC_LOWEST)
-		p.require(lexer.TOKEN_COMMA, "a comma")
-		stmt.Y2 = p.parseExpression(PREC_LOWEST)
-		p.closeParen()
+	ok := false
+	if stmt.X2, stmt.Y2, stmt.IsStep2, ok = p.parseSecondPoint(); !ok {
+		return nil
 	}
 	// Optional color
 	stmt.Color = p.parseOptionalGraphicsArg()
@@ -369,6 +359,28 @@ func (p *Parser) parseLineStatement() ast.Statement {
 	return stmt
 }
 
+// parseSecondPoint parses -[STEP](x, y) of LINE and GET. After an error it skips the
+// rest of the line and returns false.
+func (p *Parser) parseSecondPoint() (x, y ast.Expression, isStep, ok bool) {
+	errs := len(p.errors)
+	p.require(lexer.TOKEN_MINUS, "-")
+	if len(p.errors) == errs {
+		if isStep = p.curTokenIs(lexer.TOKEN_STEP); isStep {
+			p.nextToken()
+		}
+		p.require(lexer.TOKEN_LPAREN, "(")
+	}
+	if len(p.errors) > errs {
+		p.skipToEndOfLine()
+		return nil, nil, false, false
+	}
+	x = p.parseExpression(PREC_LOWEST)
+	p.require(lexer.TOKEN_COMMA, "a comma")
+	y = p.parseExpression(PREC_LOWEST)
+	p.closeParen()
+	return x, y, isStep, true
+}
+
 func (p *Parser) parseWriteStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip WRITE
@@ -377,8 +389,8 @@ func (p *Parser) parseWriteStatement() ast.Statement {
 	if p.curTokenIs(lexer.TOKEN_HASH) {
 		p.nextToken()
 		fileNum := p.parseExpression(PREC_LOWEST)
-		if p.curTokenIs(lexer.TOKEN_COMMA) {
-			p.nextToken()
+		if !p.atStatementEnd() {
+			p.require(lexer.TOKEN_COMMA, "a comma")
 		}
 		exprs := p.parseExpressionList()
 		return &ast.FileWriteStatement{BasePos: pos, FileNum: fileNum, Expressions: exprs}
@@ -409,20 +421,9 @@ func (p *Parser) parseGetStatement() ast.Statement {
 		p.require(lexer.TOKEN_COMMA, "a comma")
 		y1 := p.parseExpression(PREC_LOWEST)
 		p.closeParen()
-		if p.curTokenIs(lexer.TOKEN_MINUS) {
-			p.nextToken() // skip -
-		}
-		isStep2 := p.curTokenIs(lexer.TOKEN_STEP)
-		if isStep2 {
-			p.nextToken()
-		}
-		var x2, y2 ast.Expression
-		if p.curTokenIs(lexer.TOKEN_LPAREN) {
-			p.nextToken() // skip (
-			x2 = p.parseExpression(PREC_LOWEST)
-			p.require(lexer.TOKEN_COMMA, "a comma")
-			y2 = p.parseExpression(PREC_LOWEST)
-			p.closeParen()
+		x2, y2, isStep2, ok := p.parseSecondPoint()
+		if !ok {
+			return nil
 		}
 		var arrayVar ast.Expression
 		if p.curTokenIs(lexer.TOKEN_COMMA) {

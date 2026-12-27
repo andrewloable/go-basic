@@ -10,12 +10,16 @@ import (
 func (c *checker) procedure(stmt ast.Statement, p *procedure) {
 	for _, param := range p.params {
 		c.variableName(p.scope, param.BasePos, param.Name, param.IsArray)
+		if !param.IsArray && !p.isSub && c.procedureNamed(strings.ToUpper(param.Name)) == p {
+			c.duplicateProc(param.BasePos, param.Name, p)
+		}
 		c.asType(param.BasePos, param.Type)
 	}
 	if fn, ok := stmt.(*ast.FunctionDeclaration); ok {
 		c.asType(fn.BasePos, fn.ReturnType)
 	}
 	if fn, ok := stmt.(*ast.DefFnDeclaration); ok && fn.SingleLineExpr != nil {
+		p.scope.resultName = "" // the name in the expression is a call
 		c.assign(p.scope, fn.SingleLineExpr.Pos(), p.result, fn.SingleLineExpr)
 	}
 	c.statements(p.scope, p.body)
@@ -121,7 +125,9 @@ func (c *checker) statement(s *checkScope, stmt ast.Statement) {
 	case *ast.FileInputStatement:
 		c.needVariable(st.BasePos, st.Variables)
 		c.number(s, st.FileNum)
-		if st.IsBinaryGet && len(st.Variables) > 1 { // GET$ file, count, variable
+		if st.IsBinaryGet && len(st.Variables) == 1 {
+			c.needVariable(st.BasePos, nil)
+		} else if st.IsBinaryGet && len(st.Variables) > 1 { // GET$ file, count, variable
 			c.number(s, st.Variables[0])
 			c.inputTargets(s, st.Variables[1:], true)
 		} else if !st.IsBinaryGet {
@@ -187,7 +193,7 @@ func (c *checker) statement(s *checkScope, stmt ast.Statement) {
 	case *ast.DrawStmt:
 		c.text(s, st.CommandString)
 	case *ast.LocateStatement:
-		c.number(s, st.Row, st.Col)
+		c.number(s, st.Row, st.Col, st.Cursor)
 	case *ast.ClsStatement:
 		c.number(s, st.Mode)
 	case *ast.ScreenStatement:

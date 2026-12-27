@@ -21,7 +21,7 @@ func targetOr(target ast.Expression, name string) ast.Expression {
 }
 
 // emitRef returns a Go expression for the address of a BASIC variable.
-func (g *CodeGenerator) emitRef(line int, v ast.Expression) string {
+func (g *CodeGenerator) emitRef(pos ast.Position, v ast.Expression) string {
 	switch e := v.(type) {
 	case *ast.Identifier:
 		if g.isResultVar(e) {
@@ -39,20 +39,20 @@ func (g *CodeGenerator) emitRef(line int, v ast.Expression) string {
 			return "&" + s
 		}
 	case *ast.FieldAccessExpression:
-		if g.emitRef(line, e.Object) != "nil" {
+		if g.emitRef(pos, e.Object) != "nil" {
 			return "&" + g.emitExpr(e)
 		}
 		return "nil"
 	}
-	g.fail(line, "a variable or an array element is expected in this statement")
+	g.fail(pos, "a variable or an array element is expected in this statement")
 	return "nil"
 }
 
 // emitTransfer emits GET or PUT with a variable. A record is passed as the
 // list of its fields.
-func (g *CodeGenerator) emitTransfer(fn, args string, line int, v ast.Expression) {
+func (g *CodeGenerator) emitTransfer(fn, args string, pos ast.Position, v ast.Expression) {
 	_, length := g.declaredType(v)
-	ref := g.emitRef(line, v)
+	ref := g.emitRef(pos, v)
 	rec := g.recordType(v)
 	if rec == nil {
 		g.emitChecked(fmt.Sprintf("fm.%s(%s, %s)", fn, args, g.varRef(ref, length)))
@@ -61,7 +61,7 @@ func (g *CodeGenerator) emitTransfer(fn, args string, line int, v ast.Expression
 	g.writeLine("{")
 	g.indent++
 	g.writeLinef("p_ := %s", ref)
-	g.emitChecked(fmt.Sprintf("fm.%s(%s, %s)", fn, args, strings.Join(g.recordRefs(line, "p_", rec.Name, 0), ", ")))
+	g.emitChecked(fmt.Sprintf("fm.%s(%s, %s)", fn, args, strings.Join(g.recordRefs(pos, "p_", rec.Name, 0), ", ")))
 	g.indent--
 	g.writeLine("}")
 }
@@ -74,18 +74,18 @@ func (g *CodeGenerator) emitLsetRecord(s *ast.LsetStatement) bool {
 	if to == nil || from == nil || to == from {
 		return false
 	}
-	line := s.BasePos.Line
+	pos := s.BasePos
 	for _, rec := range []*ast.TypeBlockStatement{to, from} {
 		if f := g.openString(rec, 0); f != "" {
-			g.fail(line, "LSET: field %s of TYPE %s has no fixed length", f, rec.Name)
+			g.fail(pos, "LSET: field %s of TYPE %s has no fixed length", f, rec.Name)
 			return true
 		}
 	}
 	g.writeLine("{")
 	g.indent++
-	g.writeLinef("to_, from_ := %s, %s", g.emitRef(line, target), g.emitRef(line, s.Value))
-	g.writeLinef("rt.LsetRecord([]any{%s}, []any{%s})", strings.Join(g.recordRefs(line, "to_", to.Name, 0), ", "),
-		strings.Join(g.recordRefs(line, "from_", from.Name, 0), ", "))
+	g.writeLinef("to_, from_ := %s, %s", g.emitRef(pos, target), g.emitRef(pos, s.Value))
+	g.writeLinef("rt.LsetRecord([]any{%s}, []any{%s})", strings.Join(g.recordRefs(pos, "to_", to.Name, 0), ", "),
+		strings.Join(g.recordRefs(pos, "from_", from.Name, 0), ", "))
 	g.indent--
 	g.writeLine("}")
 	return true
@@ -115,16 +115,16 @@ func (g *CodeGenerator) varRef(ref string, length ast.Expression) string {
 }
 
 // recordRefs returns the addresses of all fields of the record rec.
-func (g *CodeGenerator) recordRefs(line int, rec, typ string, depth int) []string {
+func (g *CodeGenerator) recordRefs(pos ast.Position, rec, typ string, depth int) []string {
 	if depth > 32 {
-		g.fail(line, "TYPE %s contains itself", typ)
+		g.fail(pos, "TYPE %s contains itself", typ)
 		return nil
 	}
 	var refs []string
 	for _, f := range g.typeBlock(typ).Fields {
 		field := rec + "." + mangleName(f.Name)
 		if g.typeBlock(f.TypeName) != nil {
-			refs = append(refs, g.recordRefs(line, field, f.TypeName, depth+1)...)
+			refs = append(refs, g.recordRefs(pos, field, f.TypeName, depth+1)...)
 		} else {
 			refs = append(refs, g.varRef("&"+field, g.mainLength(f.Length)))
 		}

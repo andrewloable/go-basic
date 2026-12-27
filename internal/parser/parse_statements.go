@@ -56,8 +56,8 @@ func (p *Parser) parsePrintStatement() ast.Statement {
 	if p.curTokenIs(lexer.TOKEN_HASH) {
 		p.nextToken() // skip #
 		fileNum := p.parseExpression(PREC_LOWEST)
-		if p.curTokenIs(lexer.TOKEN_COMMA) {
-			p.nextToken()
+		if !p.atStatementEnd() {
+			p.require(lexer.TOKEN_COMMA, "a comma")
 		}
 		format := p.parsePrintUsing()
 		exprs := p.parsePrintExprList()
@@ -99,6 +99,8 @@ func (p *Parser) parsePrintUsing() ast.Expression {
 	format := p.parseExpression(PREC_LOWEST)
 	if p.curTokenIs(lexer.TOKEN_SEMICOLON) {
 		p.nextToken() // skip ; after format string
+	} else if canStartExpression(p.curToken.Type) {
+		p.addError("expected ; after the format, got %q", p.curToken.Literal)
 	}
 	return format
 }
@@ -467,7 +469,7 @@ func (p *Parser) parseStatement() ast.Statement {
 			pos := p.curPos()
 			p.nextToken()
 			return &ast.CloseStatement{BasePos: pos}
-		case (word == "LOCK" || word == "UNLOCK") && p.peekTokenIs(lexer.TOKEN_HASH):
+		case (word == "LOCK" || word == "UNLOCK") && (p.peekTokenIs(lexer.TOKEN_HASH) || (p.peekTokenIs(lexer.TOKEN_INTEGER) || p.peekTokenIs(lexer.TOKEN_IDENTIFIER)) && !p.ownNames[word]):
 			pos := p.curPos()
 			for !p.atStatementEnd() { // no other program uses the file: no effect
 				p.nextToken()

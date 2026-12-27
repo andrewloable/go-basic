@@ -37,21 +37,35 @@ func (p *Parser) rejectFunction(pos ast.Position, name string) {
 	}
 }
 
-// scanOwnNames returns the upper-cased names of unsupported functions that the
-// program defines itself, as an array, a variable, a parameter, a constant or a
-// procedure.
+// isExtension reports whether name is a word of Turbo BASIC or go-basic that
+// QuickBASIC does not have. Programs written for it use such names for procedures.
+func isExtension(name string) bool {
+	switch name {
+	case "CEIL", "EXP2", "EXP10", "LOG2", "LOG10", "BIN$", "TRIM$", "DELAY", "INCR", "DECR", "MTIMER":
+		return true
+	}
+	return false
+}
+
+// scanOwnNames returns the upper-cased names of unsupported functions and of
+// extensions that the program defines itself, as an array, a variable, a
+// parameter, a constant or a procedure.
 func (s *nameScan) scanOwnNames() map[string]bool {
 	own := make(map[string]bool)
 	add := func(i int) {
 		if i < len(s.tokens) {
 			name := strings.ToUpper(s.tokens[i].Literal)
-			if isUnsupportedFunction(name) || isUnsupportedFunction(strings.TrimRight(name, typeSuffixes)) {
+			base := strings.TrimRight(name, typeSuffixes)
+			if isUnsupportedFunction(name) || isUnsupportedFunction(base) || isExtension(name) || isExtension(base) {
 				own[name] = true
 			}
 		}
 	}
 	for i := range s.tokens {
 		prev := s.typeOf(i - 1)
+		if name := strings.ToUpper(s.tokens[i].Literal); prev == lexer.TOKEN_SUB && (name == "LOCK" || name == "UNLOCK") {
+			own[name] = true // SUB LOCK (F)
+		}
 		switch s.typeOf(i) {
 		case lexer.TOKEN_DIM, lexer.TOKEN_REDIM, lexer.TOKEN_SHARED, lexer.TOKEN_STATIC,
 			lexer.TOKEN_LOCAL, lexer.TOKEN_COMMON, lexer.TOKEN_CONST:
@@ -60,7 +74,10 @@ func (s *nameScan) scanOwnNames() map[string]bool {
 			if prev != lexer.TOKEN_END && prev != lexer.TOKEN_EXIT {
 				s.eachDeclared(i, 1, add)
 			}
-		case lexer.TOKEN_IDENTIFIER: // ENDMEM = 5 makes a variable
+		case lexer.TOKEN_IDENTIFIER, lexer.TOKEN_INCR, lexer.TOKEN_DECR, lexer.TOKEN_MTIMER: // ENDMEM = 5 makes a variable
+			if name := strings.ToUpper(s.tokens[i].Literal); isExtension(name) && s.typeOf(i) == lexer.TOKEN_IDENTIFIER {
+				break // CEIL = 5: the function CEIL(X) stays
+			}
 			if s.typeOf(i+1) == lexer.TOKEN_EQ && (s.startsStatement(i) || prev == lexer.TOKEN_LET || prev == lexer.TOKEN_FOR) {
 				add(i)
 			}
@@ -100,7 +117,8 @@ func (s *nameScan) eachDeclared(i, depth int, add func(i int)) {
 // SCREEN, "SCREEN 9" is still the statement.
 func (p *Parser) isOwnName(t lexer.Token) bool {
 	switch t.Type {
-	case lexer.TOKEN_INP, lexer.TOKEN_INSTAT, lexer.TOKEN_VARPTR, lexer.TOKEN_VARSEG:
+	case lexer.TOKEN_INP, lexer.TOKEN_INSTAT, lexer.TOKEN_VARPTR, lexer.TOKEN_VARSEG,
+		lexer.TOKEN_INCR, lexer.TOKEN_DECR, lexer.TOKEN_MTIMER:
 		return p.ownNames[strings.ToUpper(t.Literal)]
 	case lexer.TOKEN_SCREEN:
 		if !p.ownNames["SCREEN"] {

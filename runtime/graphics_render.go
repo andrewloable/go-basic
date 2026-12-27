@@ -289,8 +289,7 @@ func startGraphicsWindow(req gfxStartRequest) {
 // program itself have run by then, so its open files are closed.
 func exitOnBasicError() {
 	r := recover()
-	resetTextWindow()
-	RestoreTerminal() // INKEY$ may have changed it; also when the program ends normally
+	resetTerminal() // INKEY$ may have changed it; also when the program ends normally
 	if r == nil {
 		return
 	}
@@ -320,8 +319,7 @@ func EndProgram(wait bool) {
 			<-gfxKeyBuf
 		}
 	}
-	resetTextWindow()
-	RestoreTerminal()
+	resetTerminal()
 }
 
 // gfxEnded tells the window that the program has ended and waits for a key.

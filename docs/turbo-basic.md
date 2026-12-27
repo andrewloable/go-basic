@@ -1278,11 +1278,13 @@ These stop `compile` with an error:
 | Events | `ON KEY`, `ON TIMER`, `ON COM`, `ON PEN`, `ON PLAY`, `ON STRIG`, `KEY(n) ON`, `TIMER ON`, `PEN ON` and the other statements that switch a trap on or off |
 | Keyboard and screen | `KEY LIST`, `KEY n, text$`, `INSTAT`, the function `SCREEN(row, col)` |
 | Memory and hardware | `BLOAD`, `BSAVE`, `VARPTR`, `VARSEG`, `VARPTR$`, `INP`, `OUT`, `WAIT`, `IOCTL`, `IOCTL$`, `MEMSET`, `ENDMEM`, `CALL ABSOLUTE`, `CALL INTERRUPT` |
-| Other | `SHIFT`, `ROTATE`, `MTIMER`, `ERDEV`, `ERDEV$`, the statement `ENVIRON`, `ENVIRON$(n)` with a number, `PAINT` with a pattern, the function `PLAY(n)`, `RETURN label` |
+| Other | `SHIFT`, `ROTATE`, `MTIMER`, `ERDEV`, `ERDEV$`, the statement `ENVIRON`, `ENVIRON$(n)` with a number, `PAINT` with a pattern, the function `PLAY(n)`, `RETURN label`, `FILEATTR`, `SETMEM` |
 
 A program can use the name of an unsupported function, such as `DIR$` or `INP`, for an array that is declared with `DIM` or for a `FUNCTION` of its own. Such a name without a suffix always has the default type that is valid at the end of the program.
 
 `EXIT` outside of the block that it names is an error too.
+
+A few invalid programs give an error of the Go compiler instead of a message with the BASIC line: a `DECLARE` without the procedure, `STATIC` or `COMMON` with a type after the first use of the name, and a record that is used before its `DIM`.
 
 ### Accepted, but with no or another effect
 
@@ -1295,7 +1297,6 @@ A program can use the name of an unsupported function, such as `DIR$` or `INP`, 
 | `WIDTH`, `KEY ON`, `KEY OFF`, `TRON`, `TROFF` | Nothing |
 | `$COM`, `$SOUND`, `$STACK`, `$SEGMENT`, `$INLINE`, `$EVENT` | Ignored |
 | `LPRINT` | Prints to the screen |
-| `GET$ n, var$` | Read as the file statement `GET`: error 52 at run time |
 | `PLAY "MB..."` | The program waits until the music ends, as with `MF` |
 | `SCREEN 3`, `SCREEN 4` | No graphics |
 | `COMMON /block/ A` | The name of the block is ignored |
@@ -1303,9 +1304,12 @@ A program can use the name of an unsupported function, such as `DIR$` or `INP`, 
 | `OPEN "LPT1:"`, `"PRN"`, `"SCRN:"`, `"CONS:"` | The text goes to the screen |
 | `OPEN "COM1:..."` | Error 68 |
 | `OPEN ... SHARED`, `OPEN ... LOCK`, `LOCK`, `UNLOCK` | No effect: other programs can use the file |
-| `FILEATTR`, `SETMEM` | Not supported |
 | `DRAW "X..."` | Error 5, because there is no `VARPTR$` |
 | `STOP` | Ends the program |
+| `COLOR` 16 to 31 in a terminal | The same colors as 0 to 15, without blinking |
+| `LOCATE row, col, cursor` | `cursor` hides or shows the cursor of a terminal. The window has no cursor. The shape is ignored |
+| An array that is used before its `DIM` | Error 9. GW-BASIC gives it the bounds 0 to 10 |
+| The left Alt key on a Mac | Types characters, so `INKEY$` returns no Alt codes in the window |
 
 ### Spelling of old listings
 

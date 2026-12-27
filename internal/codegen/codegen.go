@@ -222,6 +222,9 @@ type CodeGenerator struct {
 	// are none. trapping is true while statements are emitted whose errors go to
 	// a handler. See emit_onerror.go.
 	handlers *handlerSet
+
+	lastLine int  // the last line number that was emitted in this Go function
+	hasField bool // the program contains FIELD
 	trapping bool
 
 	// subFuncNames holds the upper-cased names of all SUB and FUNCTION
@@ -439,6 +442,11 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 
 	// ---- Emit main body into g.buf ----
 	g.indent = 1
+	walkNodes(program.Statements, func(n any) bool {
+		_, isField := n.(*ast.FieldStatement)
+		g.hasField = g.hasField || isField
+		return !g.hasField
+	})
 	g.collectHandlers(program.Statements)
 	g.emitBody(program.Statements)
 	consts := g.mainConsts()
@@ -569,27 +577,15 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 //     compile error, so emitting unreferenced labels would break the output.
 //   - Collect DATA values into the dataPool for READ statement access.
 func (g *CodeGenerator) collectLabelsAndData(stmts []ast.Statement) {
-	// lastLabel tracks the most recent label or line number, so we can
-	// associate it with the first DATA statement that follows it.
-	// This allows RESTORE <label> to jump to the correct dataPool index.
-	lastLabel := ""
-	lastLabelUsed := false
 	for _, stmt := range stmts {
 		switch s := stmt.(type) {
 		case *ast.LabelStatement:
 			g.labelMap[strings.ToUpper(s.Name)] = true
-			lastLabel = strings.ToUpper(s.Name)
-			lastLabelUsed = false
+			g.dataLabelMap[strings.ToUpper(s.Name)] = len(g.dataPool) // RESTORE finds the next DATA
 		case *ast.LineNumberStatement:
 			g.labelMap[fmt.Sprintf("%d", s.Number)] = true
-			lastLabel = fmt.Sprintf("%d", s.Number)
-			lastLabelUsed = false
+			g.dataLabelMap[fmt.Sprintf("%d", s.Number)] = len(g.dataPool)
 		case *ast.DataStatement:
-			// Record label → dataPool index for RESTORE <label>.
-			if lastLabel != "" && !lastLabelUsed {
-				g.dataLabelMap[lastLabel] = len(g.dataPool)
-				lastLabelUsed = true
-			}
 			g.dataPool = append(g.dataPool, s.Values...)
 		case *ast.ReadStatement:
 			if !s.IsInput {

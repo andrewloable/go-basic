@@ -59,7 +59,8 @@ func (fm *FileManager) FileInputChars(n, num int) (string, error) {
 	case err != nil:
 		return "", err
 	case bf.Reader != nil:
-		return ReadChars(bf.Reader, n)
+		text, err := ReadChars(bf.Reader, n)
+		return text, bf.endOfInput(err)
 	case bf.Mode == FileModeBinary:
 		return ReadChars(bf.Handle, n)
 	}

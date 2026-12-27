@@ -344,18 +344,22 @@ func (g *CodeGenerator) dimUppers(name string, d ast.DimDecl) (uppers []string, 
 
 // emitBoundsCall returns the Go code of LBOUND or UBOUND.
 func (g *CodeGenerator) emitBoundsCall(fc *ast.FunctionCall) string {
-	line, fn := fc.Pos().Line, strings.ToUpper(fc.Name)
+	pos, fn := fc.Pos(), strings.ToUpper(fc.Name)
 	array := ""
 	if len(fc.Args) == 1 || len(fc.Args) == 2 {
 		array = wholeArray(fc.Args[0])
 	}
 	if array == "" {
-		g.fail(line, "%s requires the name of an array", fn)
+		g.fail(pos, "%s requires the name of an array", fn)
 		return "0"
 	}
 	name := g.useArray(array, 0)
 	b := g.boundsOf(name)
 	dims := g.arrayDimsOf(name)
+	if dims == 0 {
+		g.fail(fc.Pos(), "%s: %s is no array", fn, array)
+		return "0"
+	}
 	results := make([]string, dims)
 	for d := range results {
 		if fn == "UBOUND" {
@@ -374,7 +378,7 @@ func (g *CodeGenerator) emitBoundsCall(fc *ast.FunctionCall) string {
 	}
 	if d, ok := intLiteral(fc.Args[1]); ok {
 		if d < 1 || d > int64(dims) {
-			g.fail(line, "%s: array %s has no dimension %d", fn, array, d)
+			g.fail(pos, "%s: array %s has no dimension %d", fn, array, d)
 			return "0"
 		}
 		return results[d-1]
@@ -399,7 +403,7 @@ func wholeArray(e ast.Expression) string {
 // those of the parameter p. BASIC passes an array only by reference.
 func (g *CodeGenerator) checkArrayArg(arg ast.Expression, name string, p ast.Parameter) {
 	if g.arrayElemType(name) != g.goTypeForParamType(p.Type, p.Name) {
-		g.fail(arg.Pos().Line, "type mismatch: the array %s has another type than the parameter %s", name, p.Name)
+		g.fail(arg.Pos(), "type mismatch: the array %s has another type than the parameter %s", name, p.Name)
 	}
 }
 

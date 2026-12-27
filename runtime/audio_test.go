@@ -31,7 +31,20 @@ func TestSoundNoOp(t *testing.T) {
 	defer restore()
 
 	Sound(440, 0)
-	for _, args := range [][2]float64{{0, 10}, {36, 1}, {-100, 5}, {32768, 1}, {440, -1}, {440, 65536}} {
+	origSleep := sleepFn
+	defer func() { sleepFn = origSleep }()
+	var slept time.Duration
+	sleepFn = func(d time.Duration) { slept = d }
+	Sound(0, 18.2)
+	if slept != time.Second {
+		t.Errorf("SOUND 0 waits %v", slept)
+	}
+	Sound(36.71, 1)
+	if len(*tones) != 1 || (*tones)[0].freq != 37 {
+		t.Errorf("SOUND 36.71: %v", *tones)
+	}
+	*tones = nil
+	for _, args := range [][2]float64{{36.4, 1}, {-100, 5}, {32768, 1}, {440, -1}, {440, 65536}} {
 		func() {
 			defer func() {
 				if e, ok := recover().(error); !ok || ErrorCode(e) != 5 {

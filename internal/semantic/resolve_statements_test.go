@@ -1,6 +1,7 @@
 package semantic
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/andrewloable/go-basic/internal/ast"
@@ -643,8 +644,8 @@ func TestResolveScopeStmtSharedWithExistingGlobal(t *testing.T) {
 	}
 	resolver := NewResolver(prog)
 	table, errs := resolver.Resolve()
-	if len(errs) != 0 {
-		t.Fatalf("expected no errors for SHARED with existing global, got: %v", errs)
+	if len(errs) != 1 || !strings.Contains(errs[0], "SHARED is allowed only in a SUB") {
+		t.Fatalf("expected one error for SHARED with existing global in the main program, got: %v", errs)
 	}
 	sym := table.GlobalScope.Symbols["X"]
 	if sym == nil {
@@ -668,8 +669,8 @@ func TestResolveScopeStmtSharedWithNoExistingGlobal(t *testing.T) {
 	}
 	resolver := NewResolver(prog)
 	table, errs := resolver.Resolve()
-	if len(errs) != 0 {
-		t.Fatalf("expected no errors for SHARED creating new global, got: %v", errs)
+	if len(errs) != 1 || !strings.Contains(errs[0], "SHARED is allowed only in a SUB") {
+		t.Fatalf("expected one error for SHARED creating new global in the main program, got: %v", errs)
 	}
 	sym := table.GlobalScope.Symbols["NEWSHAREDVAR"]
 	if sym == nil {

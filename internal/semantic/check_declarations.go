@@ -50,10 +50,14 @@ func (c *checker) constType(s *checkScope, name string) valueType {
 func (c *checker) constStatement(s *checkScope, st *ast.ConstStatement) {
 	name := strings.ToUpper(st.Name)
 	c.printable(s, st.Value)
-	if id := c.variableIn(s, st.Value); id != nil {
+	errs := len(c.errs)
+	c.namedConst(s, st)
+	c.before = st
+	id := c.variableIn(s, st.Value)
+	c.before = nil
+	if id != nil && len(c.errs) == errs {
 		c.errorf(id.BasePos, "the value is not a constant expression: %s is no constant", id.Name+id.TypeSuffix)
 	}
-	c.namedConst(s, st)
 	if p := c.procedureNamed(name); p != nil {
 		c.duplicateProc(st.BasePos, st.Name, p)
 	} else if s.params[name] {
@@ -108,7 +112,7 @@ func (c *checker) variableName(s *checkScope, pos ast.Position, name string, isA
 	if p == nil && isArray {
 		p = c.function(key) // A%(1) is a call of FUNCTION A AS INTEGER
 	}
-	if p != nil && (p.scope != s || p.isSub) {
+	if p != nil && (p.scope != s || p.isSub || !s.params[key]) {
 		c.duplicateProc(pos, name, p)
 	}
 }
@@ -142,7 +146,14 @@ func (c *checker) variableIn(s *checkScope, e ast.Expression) *ast.Identifier {
 	switch e := e.(type) {
 	case *ast.Identifier:
 		name := strings.ToUpper(e.Name + e.TypeSuffix)
-		if _, builtin := builtinVariable(name); !builtin && s.constant(name) == nil {
+		k := s.constant(name)
+		if k != nil && c.before != nil && !isBefore(k.BasePos, c.before.BasePos) {
+			k = nil // a constant that comes later
+			if s.main != nil && s.consts[name] != nil {
+				k = s.main.consts[name]
+			}
+		}
+		if _, builtin := builtinVariable(name); !builtin && k == nil {
 			return e
 		}
 	case *ast.ArrayAccess:
@@ -166,7 +177,15 @@ func (c *checker) variableIn(s *checkScope, e ast.Expression) *ast.Identifier {
 	return nil
 }
 
+func isBefore(a, b ast.Position) bool {
+	return a.Line < b.Line || a.Line == b.Line && a.Column < b.Column
+}
+
 func (c *checker) scopeStatement(s *checkScope, st *ast.ScopeStatement) {
+	if st.Modifier == "SHARED" && s.main == nil {
+		c.errorf(st.BasePos, "SHARED is allowed only in a SUB, FUNCTION or DEF FN; use DIM SHARED or COMMON SHARED here")
+		return
+	}
 	for i, v := range st.Variables {
 		if v == "" || i >= len(st.Decls) || i >= len(st.IsArray) {
 			continue // SUB name STATIC

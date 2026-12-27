@@ -62,9 +62,12 @@ import (
 	"math"
 	"math/bits"
 	"os"
+	"os/signal"
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 )
 
 // Color represents an RGB color in the screen palette.
@@ -227,6 +230,7 @@ func ScreenMode(mode int) {
 		return
 	}
 	syncText() // the text before belongs to the old screen
+	resetTextWindow()
 	resetTextColors()
 	Out.setScreen(spec.w / 8)
 	if mode == 0 {
@@ -1263,15 +1267,68 @@ func ViewPrint(top, bottom float64) {
 func setTextWindow(top, bottom int) {
 	syncText()
 	if IsTextWriterActive() || isTerminal(os.Stdout) {
-		terminalRows = !IsTextWriterActive()
+		if terminalRows = !IsTextWriterActive(); terminalRows {
+			catchInterrupt()
+		}
 		writeScreen(fmt.Sprintf("\033[%d;%dr", top, bottom) + AnsiLocate(top, 1))
 	}
 	Out.row, Out.col = top-1, 0
 	Out.last = min(bottom, CurrentScreen.textRows()) - 1
 }
 
-// terminalRows is true after VIEW PRINT has limited the scrolling of the terminal.
+// terminalRows is true after VIEW PRINT or limitTerminal has limited the scrolling of
+// the terminal.
 var terminalRows bool
+
+// limitTerminal makes a terminal with more rows than the BASIC screen scroll as that
+// screen: in all rows but the last. CLS and LOCATE call it; before them the program
+// writes to the terminal as any other command.
+func limitTerminal() {
+	if !terminalRows && !IsTextWriterActive() && isTerminal(os.Stdout) {
+		terminalRows = true
+		catchInterrupt()
+		writeScreen(fmt.Sprintf("\0337\033[1;%dr\0338", CurrentScreen.textRows()-1))
+	}
+}
+
+// cursorHidden is true after LOCATE has hidden the cursor of the terminal.
+var cursorHidden bool
+
+// ShowCursor implements the third argument of LOCATE. The window has no cursor.
+func ShowCursor(on bool) {
+	if IsTextWriterActive() || !isTerminal(os.Stdout) || on == !cursorHidden {
+		return
+	}
+	cursorHidden = !on
+	if on {
+		writeScreen("\033[?25h")
+	} else {
+		catchInterrupt()
+		writeScreen("\033[?25l")
+	}
+}
+
+// resetTerminal gives the terminal back as it was: scrolling, colors, cursor and keys.
+func resetTerminal() {
+	resetTextWindow()
+	if !IsTextWriterActive() && isTerminal(os.Stdout) {
+		resetTextColors()
+	}
+	ShowCursor(true)
+	RestoreTerminal()
+}
+
+// catchInterrupt makes Ctrl-C give the whole terminal back before it ends the program.
+var catchInterrupt = sync.OnceFunc(func() {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-c
+		_, _ = os.Stdout.WriteString("\0337\033[r\0338\033[0m\033[?25h")
+		RestoreTerminal()
+		os.Exit(130)
+	}()
+})
 
 // resetTextWindow lets the whole terminal scroll again. The cursor stays.
 func resetTextWindow() {
@@ -1288,8 +1345,7 @@ func ViewPrintReset() {
 	CurrentScreen.TextTop, CurrentScreen.TextBottom = 0, 0
 	if terminalRows {
 		resetTextWindow()
-		Out.last = last - 1
-		return
+		limitTerminal()
 	}
 	if IsTextWriterActive() {
 		setTextWindow(1, last)

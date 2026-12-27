@@ -8,6 +8,7 @@ package window
 import (
 	"fmt"
 	"os"
+	"runtime"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
@@ -54,33 +55,67 @@ type graphicsWindow struct {
 	ended  bool          // the title tells that the program has ended
 }
 
-// specialKeys maps Ebitengine key codes to the strings of INKEY$: two-byte scan
-// codes of QBasic, or a control character.
-var specialKeys = map[ebiten.Key]string{
-	ebiten.KeyUp:          "\x00\x48", // scan 72
-	ebiten.KeyDown:        "\x00\x50", // scan 80
-	ebiten.KeyRight:       "\x00\x4D", // scan 77
-	ebiten.KeyLeft:        "\x00\x4B", // scan 75
-	ebiten.KeyHome:        "\x00\x47", // scan 71
-	ebiten.KeyEnd:         "\x00\x4F", // scan 79
-	ebiten.KeyPageUp:      "\x00\x49", // scan 73
-	ebiten.KeyPageDown:    "\x00\x51", // scan 81
-	ebiten.KeyInsert:      "\x00\x52", // scan 82
-	ebiten.KeyDelete:      "\x00\x53", // scan 83
-	ebiten.KeyF1:          "\x00\x3B", // scan 59
-	ebiten.KeyF2:          "\x00\x3C", // scan 60
-	ebiten.KeyF3:          "\x00\x3D", // scan 61
-	ebiten.KeyF4:          "\x00\x3E", // scan 62
-	ebiten.KeyF5:          "\x00\x3F", // scan 63
-	ebiten.KeyF6:          "\x00\x40", // scan 64
-	ebiten.KeyF7:          "\x00\x41", // scan 65
-	ebiten.KeyF8:          "\x00\x42", // scan 66
-	ebiten.KeyF9:          "\x00\x43", // scan 67
-	ebiten.KeyF10:         "\x00\x44", // scan 68
-	ebiten.KeyEnter:       "\r",
-	ebiten.KeyNumpadEnter: "\r",
-	ebiten.KeyBackspace:   "\x08",
-	ebiten.KeyEscape:      "\x1b",
+// keyCodes holds what INKEY$ returns for a key alone and with Shift, Ctrl and Alt: a
+// character, or CHR$(0) and a scan code.
+// An empty string: as alone.
+var keyCodes = map[ebiten.Key][4]string{
+	ebiten.KeyUp:          {"\x00\x48"},
+	ebiten.KeyDown:        {"\x00\x50"},
+	ebiten.KeyRight:       {"\x00\x4D", "", "\x00\x74"},
+	ebiten.KeyLeft:        {"\x00\x4B", "", "\x00\x73"},
+	ebiten.KeyHome:        {"\x00\x47", "", "\x00\x77"},
+	ebiten.KeyEnd:         {"\x00\x4F", "", "\x00\x75"},
+	ebiten.KeyPageUp:      {"\x00\x49", "", "\x00\x84"},
+	ebiten.KeyPageDown:    {"\x00\x51", "", "\x00\x76"},
+	ebiten.KeyInsert:      {"\x00\x52"},
+	ebiten.KeyDelete:      {"\x00\x53"},
+	ebiten.KeyF11:         {"\x00\x85", "\x00\x87", "\x00\x89", "\x00\x8B"},
+	ebiten.KeyF12:         {"\x00\x86", "\x00\x88", "\x00\x8A", "\x00\x8C"},
+	ebiten.KeyTab:         {"\t", "\x00\x0F"},
+	ebiten.KeyEnter:       {"\r", "", "\n"},
+	ebiten.KeyNumpadEnter: {"\r", "", "\n"},
+	ebiten.KeyBackspace:   {"\x08", "", "\x7f"},
+	ebiten.KeyEscape:      {"\x1b"},
+}
+
+// scan returns the string of INKEY$ for a scan code.
+func scan(code byte) string { return string([]byte{0, code}) }
+
+func init() {
+	for i := range 10 {
+		n := byte(i)
+		keyCodes[ebiten.KeyF1+ebiten.Key(i)] = [4]string{scan(0x3B + n), scan(0x54 + n), scan(0x5E + n), scan(0x68 + n)}
+		keyCodes[ebiten.KeyDigit0+ebiten.Key((i+1)%10)] = [4]string{3: scan(0x78 + n)} // Alt+1 to Alt+0
+	}
+	for row, keys := range map[byte]string{0x10: "QWERTYUIOP", 0x1E: "ASDFGHJKL", 0x2C: "ZXCVBNM"} {
+		for i, c := range []byte(keys) {
+			keyCodes[ebiten.KeyA+ebiten.Key(c-'A')] = [4]string{2: string(rune(c - '@')), 3: scan(row + byte(i))}
+		}
+	}
+}
+
+// keyCode returns what INKEY$ returns for a key, or "" if that is the character that the
+// key types, or nothing. name is the letter on the key.
+func keyCode(key ebiten.Key, name string, shift, ctrl, alt bool) string {
+	codes := keyCodes[key]
+	switch {
+	case alt:
+		if codes[3] != "" {
+			return codes[3]
+		}
+	case ctrl:
+		if len(name) == 1 && name[0] >= 'a' && name[0] <= 'z' {
+			return string(rune(name[0] - '`')) // the keyboard can have another layout
+		}
+		if codes[2] != "" {
+			return codes[2]
+		}
+	case shift:
+		if codes[1] != "" {
+			return codes[1]
+		}
+	}
+	return codes[0]
 }
 
 func (g *graphicsWindow) Update() error {
@@ -105,11 +140,19 @@ func (g *graphicsWindow) Update() error {
 	if !rt.WindowActive() {
 		return nil
 	}
-	for _, r := range ebiten.AppendInputChars(nil) {
-		rt.WindowKey(string(r))
+	shift, ctrl := ebiten.IsKeyPressed(ebiten.KeyShift), ebiten.IsKeyPressed(ebiten.KeyControl)
+	// Right Alt, and Option on a Mac, type characters such as @ and [.
+	alt := ebiten.IsKeyPressed(ebiten.KeyAltLeft) && !ctrl && runtime.GOOS != "darwin"
+	if chars := ebiten.AppendInputChars(nil); !alt {
+		for _, r := range chars {
+			rt.WindowKey(string(r))
+		}
 	}
-	for key, s := range specialKeys {
-		if inpututil.IsKeyJustPressed(key) {
+	if ctrl && ebiten.IsKeyPressed(ebiten.KeyAlt) {
+		ctrl = false // AltGr
+	}
+	for _, key := range inpututil.AppendJustPressedKeys(nil) {
+		if s := keyCode(key, ebiten.KeyName(key), shift, ctrl, alt); s != "" {
 			rt.WindowKey(s)
 		}
 	}

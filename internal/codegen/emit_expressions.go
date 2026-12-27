@@ -111,7 +111,7 @@ func (g *CodeGenerator) emitExpr(expr ast.Expression) string {
 	case *ast.FieldAccessExpression:
 		// Struct/TYPE field access: obj.Field (maps directly to Go struct field)
 		if rec := g.recordType(e.Object); rec != nil && g.recordField(e) == nil {
-			g.fail(e.Pos().Line, "TYPE %s has no field %s", rec.Name, e.Field)
+			g.fail(e.Pos(), "TYPE %s has no field %s", rec.Name, e.Field)
 		}
 		return g.emitExpr(e.Object) + "." + mangleName(e.Field)
 	default:
@@ -554,7 +554,7 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 	case "LEN":
 		if len(fc.Args) == 1 {
 			if rec := g.recordType(fc.Args[0]); rec != nil {
-				return "int(" + g.recordSize(fc.Pos().Line, rec.Name, 0) + ")"
+				return "int(" + g.recordSize(fc.Pos(), rec.Name, 0) + ")"
 			}
 			if w := numericWidth(g.goTypeForExpr(fc.Args[0])); w >= 0 {
 				return []string{"int(2)", "int(4)", "int(4)", "int(8)"}[w]
@@ -876,7 +876,7 @@ func (g *CodeGenerator) coerceCallArgs(fc *ast.FunctionCall, args []string) (res
 		paramType := g.goTypeForParamType(params[i].Type, params[i].Name)
 		mangledParam := mangleName(params[i].Name)
 		if i < len(fc.Args) {
-			g.isRecordCopy(fc.Args[i].Pos().Line, paramType, fc.Args[i]) // reports a type mismatch
+			g.isRecordCopy(fc.Args[i].Pos(), paramType, fc.Args[i]) // reports a type mismatch
 		}
 
 		if byRef[mangledParam] {

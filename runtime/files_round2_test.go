@@ -56,6 +56,26 @@ func TestRandomFileText(t *testing.T) {
 	if n != "5" || s != "xBBBBB" {
 		t.Errorf("input %q, %q", n, s)
 	}
+	// PRINT #, INPUT # and LSET share the buffer and the position in it.
+	check("get 1", fm.RandomGet(1, 1), 0)
+	if s, err := fm.FileInputChars(2, 1); s != "AA" || err != nil {
+		t.Errorf("INPUT$: %q, %v", s, err)
+	}
+	fm.LsetVar(&field, "12345678")
+	p, _ = fm.Printer(1)
+	p.Item("xy")
+	if s, err := fm.FileInputChars(2, 1); s != "56" || err != nil || field != "12xy5678" {
+		t.Errorf("INPUT$ after PRINT #: %q, %v, field %q", s, err, field)
+	}
+	p.Item("too long")
+	check("overflow", p.Flush(), 50)
+	if field != "12xy5678" {
+		t.Errorf("field after the overflow: %q", field)
+	}
+	_, err = fm.FileInputChars(9, 1)
+	check("INPUT$ past the record", err, 50)
+	_, err = fm.FileInput(1)
+	check("INPUT # past the record", err, 50)
 	data, _ := os.ReadFile(name)
 	if string(data) != "AAAAAAAABBBBBBBB5,xBBBBB" {
 		t.Errorf("file %q", data)

@@ -150,6 +150,9 @@ func (g *CodeGenerator) emitWindow(s *ast.WindowStatement) {
 
 func (g *CodeGenerator) emitLocate(s *ast.LocateStatement) {
 	g.writeLinef("rt.Locate(%s, %s)", g.optionalInt(s.Row), g.optionalInt(s.Col))
+	if s.Cursor != nil {
+		g.writeLinef("rt.ShowCursor(%s != 0)", g.intExpr(s.Cursor))
+	}
 }
 
 // optionalInt emits expr as an int, or -1 if the argument was left out.
@@ -233,7 +236,7 @@ func (g *CodeGenerator) emitPalette(s *ast.PaletteStatement) {
 			name = e.Name + e.TypeSuffix
 		}
 		if elem := g.arrayElemType(name); name == "" || g.isFuncName(name) || numericWidth(elem) < 0 {
-			g.fail(s.Pos().Line, "PALETTE USING requires a numeric array")
+			g.fail(s.Pos(), "PALETTE USING requires a numeric array")
 			return
 		}
 		if elem, array, index, ok := g.spriteMulti(s.Array); ok {

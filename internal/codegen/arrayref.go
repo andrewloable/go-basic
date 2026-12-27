@@ -142,6 +142,27 @@ func (g *CodeGenerator) collectArrayParams(program *ast.Program) {
 			}
 		}
 	}
+	// Only LBOUND and UBOUND can tell the dimensions of the rest, and parameters that
+	// are passed on to each other need the same number.
+	unknown := make(map[*arrayParam]bool)
+	for _, s := range scopes[1:] {
+		for i := range s.params {
+			if p := &s.params[i]; p.IsArray && g.arrayParams[p].dims == 0 {
+				g.arrayParams[p].dims = boundsDims(*p, s.body)
+				unknown[g.arrayParams[p]] = true
+			}
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, p := range passings {
+			if (unknown[p.from] || p.from.dims == 0) && unknown[p.to] && p.from.dims != p.to.dims {
+				unknown[p.from] = true
+				p.from.dims = max(p.from.dims, p.to.dims)
+				p.to.dims, changed = p.from.dims, true
+			}
+		}
+	}
 	for a := range erased {
 		a.ref = a.ref || a.dynamic
 	}

@@ -27,6 +27,7 @@ package runtime
 
 import (
 	"fmt"
+	"math"
 	"os"
 	goruntime "runtime"
 	"strings"
@@ -61,13 +62,14 @@ func polledTime() time.Time {
 
 // Timer returns the number of seconds elapsed since midnight as a float64.
 // BASIC: TIMER — on DOS this read the BIOS tick counter (18.2 ticks/second)
-// and divided by 18.2. Here we use Go's time package for exact sub-second
-// resolution. Programs that poll TIMER for timing loops or random seeds work
-// correctly with this implementation.
+// and divided by 18.2. The result changes in the same steps here, because games
+// wait for the next one: T = TIMER: WHILE TIMER = T: WEND.
 func Timer() float64 {
 	now := polledTime()
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	return now.Sub(midnight).Seconds()
+	const tick = 65536.0 / 1193180 // seconds
+	// A SINGLE, so that the value is equal to a variable that holds it.
+	return float64(float32(math.Floor(now.Sub(midnight).Seconds()/tick) * tick))
 }
 
 // Delay pauses execution for the given number of seconds (Turbo BASIC extension).

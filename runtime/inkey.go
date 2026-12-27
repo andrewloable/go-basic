@@ -216,6 +216,10 @@ func parseEscapeSequence(seq []byte) string {
 				return "\x00\x43" // F9  = scan 67
 			case "21":
 				return "\x00\x44" // F10 = scan 68
+			case "23":
+				return "\x00\x85" // F11 = scan 133
+			case "24":
+				return "\x00\x86" // F12 = scan 134
 			case "2":
 				return "\x00\x52" // Insert  = scan 82
 			case "3":
@@ -225,6 +229,18 @@ func parseEscapeSequence(seq []byte) string {
 			case "6":
 				return "\x00\x51" // PgDn    = scan 81
 			}
+		}
+		switch string(seq[1:]) { // with Ctrl
+		case "1;5C":
+			return "\x00\x74" // Right = scan 116
+		case "1;5D":
+			return "\x00\x73" // Left  = scan 115
+		case "1;5H":
+			return "\x00\x77" // Home  = scan 119
+		case "1;5F":
+			return "\x00\x75" // End   = scan 117
+		case "Z":
+			return "\x00\x0F" // Shift+Tab = scan 15
 		}
 		// Single-letter sequences (cursor keys, Home, End).
 		switch seq[1] {
