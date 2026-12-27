@@ -50,15 +50,15 @@ import (
 // The central design choice here is the two-token sliding window: curToken and
 // peekToken. At any moment:
 //
-//   curToken  — the token the parser is currently acting on
-//   peekToken — the token immediately after curToken (one lookahead)
+//	curToken  — the token the parser is currently acting on
+//	peekToken — the token immediately after curToken (one lookahead)
 //
 // Two tokens are almost always sufficient for Turbo BASIC. The canonical
 // example that requires peeking is distinguishing an assignment from a
 // sub-call when seeing an IDENTIFIER:
 //
-//   MyVar = 5       → assignment (peek sees '=')
-//   MySub arg1, arg2 → procedure call (peek sees something that is not '=')
+//	MyVar = 5       → assignment (peek sees '=')
+//	MySub arg1, arg2 → procedure call (peek sees something that is not '=')
 //
 // If more than one token of lookahead were ever needed, the standard fix is to
 // add a third slot (peek2Token) rather than a full token buffer.
@@ -108,9 +108,9 @@ type Parser struct {
 // Before returning, New "primes the pump" by calling nextToken() twice. After
 // each call, the sliding window shifts by one:
 //
-//   Initial state:   curToken=zero, peekToken=zero
-//   After 1st call:  curToken=zero, peekToken=first_real_token
-//   After 2nd call:  curToken=first_real_token, peekToken=second_real_token
+//	Initial state:   curToken=zero, peekToken=zero
+//	After 1st call:  curToken=zero, peekToken=first_real_token
+//	After 2nd call:  curToken=first_real_token, peekToken=second_real_token
 //
 // After New() returns, the parser is ready to inspect the first real token
 // via p.curToken without any special-casing in ParseProgram.
@@ -135,11 +135,11 @@ func (p *Parser) Errors() []string {
 // The outer loop is the "statement driver" — the engine that keeps the parser
 // moving forward. Its contract is simple:
 //
-//   1. Skip blank lines and colons (BASIC allows multiple statements per line
-//      separated by colons, e.g.: FOR i = 1 TO 5 : PRINT i : NEXT i).
-//   2. Call parseStatement() to consume and build one statement node.
-//   3. Consume any trailing EOL or colon separator.
-//   4. Repeat until TOKEN_EOF.
+//  1. Skip blank lines and colons (BASIC allows multiple statements per line
+//     separated by colons, e.g.: FOR i = 1 TO 5 : PRINT i : NEXT i).
+//  2. Call parseStatement() to consume and build one statement node.
+//  3. Consume any trailing EOL or colon separator.
+//  4. Repeat until TOKEN_EOF.
 //
 // Each parseXxx() method is responsible for consuming exactly the tokens that
 // belong to its construct and leaving the cursor at the *next* unconsumed
@@ -177,8 +177,8 @@ func (p *Parser) ParseProgram() *ast.Program {
 //
 // This is the single most-called method in the parser. The pattern:
 //
-//   p.curToken  = p.peekToken       // old "next" becomes "current"
-//   p.peekToken = p.l.NextToken()   // fetch a fresh token from the lexer
+//	p.curToken  = p.peekToken       // old "next" becomes "current"
+//	p.peekToken = p.l.NextToken()   // fetch a fresh token from the lexer
 //
 // Think of it as sliding a two-character window along a string: the right
 // character moves into the left slot, and the lexer fills the new right slot.
@@ -228,8 +228,8 @@ func (p *Parser) peekTokenIs(t lexer.TokenType) bool {
 //
 // Many grammar rules have mandatory tokens in fixed positions, for example:
 //
-//   FOR counter = start TO end
-//                 ^           ^ these '=' and 'TO' are mandatory
+//	FOR counter = start TO end
+//	              ^           ^ these '=' and 'TO' are mandatory
 //
 // expectPeek checks that the next token is what the grammar requires. If it
 // is, the window advances (consuming the expected token) and the method returns

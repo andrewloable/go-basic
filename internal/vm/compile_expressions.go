@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/loabletech/go-basic/internal/ast"
-	"github.com/loabletech/go-basic/internal/runtime"
+	"github.com/loabletech/go-basic/runtime"
 )
 
 // ---------------------------------------------------------------------------
@@ -127,9 +127,10 @@ func (c *Compiler) compileNumberLiteral(n *ast.NumberLiteral) {
 // The left operand is compiled first so it lands below the right operand on
 // the stack.  When the VM pops two values, TOS is the right operand and NOS
 // is the left, which is the correct order for non-commutative operators:
-//   compile a → stack: [a]
-//   compile b → stack: [a, b]
-//   OpSub     → pops b (TOS), pops a (NOS), pushes a-b
+//
+//	compile a → stack: [a]
+//	compile b → stack: [a, b]
+//	OpSub     → pops b (TOS), pops a (NOS), pushes a-b
 func (c *Compiler) compileBinaryExpr(e *ast.BinaryExpr) {
 	line := e.Pos().Line
 
@@ -358,24 +359,24 @@ func (c *Compiler) compileBuiltin(id BuiltinID, name string, args []ast.Expressi
 //
 // Three categories of function calls are handled here:
 //
-// 1. Built-in functions (ABS, SQR, LEFT$, …):
-//    Resolved at compile time via builtinMap (a static name→BuiltinID table).
-//    Each argument expression is compiled in order so args land left-to-right
-//    on the stack.  Then a single OpBuiltin <BuiltinID> instruction is emitted.
-//    At runtime the VM pops all arguments, calls native Go code, and pushes
-//    the result.  Using a numeric ID instead of a string name means dispatch is
-//    an O(1) integer switch — no hash lookups during execution.
+//  1. Built-in functions (ABS, SQR, LEFT$, …):
+//     Resolved at compile time via builtinMap (a static name→BuiltinID table).
+//     Each argument expression is compiled in order so args land left-to-right
+//     on the stack.  Then a single OpBuiltin <BuiltinID> instruction is emitted.
+//     At runtime the VM pops all arguments, calls native Go code, and pushes
+//     the result.  Using a numeric ID instead of a string name means dispatch is
+//     an O(1) integer switch — no hash lookups during execution.
 //
-// 2. DEF FN functions (names starting with "FN"):
-//    Compiled once, like a FUNCTION, and called with OpCall.  They differ in
-//    scope: the body sees the global variables, only the parameters are local.
+//  2. DEF FN functions (names starting with "FN"):
+//     Compiled once, like a FUNCTION, and called with OpCall.  They differ in
+//     scope: the body sees the global variables, only the parameters are local.
 //
-// 3. User-defined SUBs and FUNCTIONs:
-//    Compiled to OpCall <addr>, where <addr> is the instruction index of the
-//    function body.  If the body has not yet been compiled (forward reference),
-//    addr is left as 0 and the instruction index is appended to subPatches so
-//    it can be backpatched after the full program is compiled.
-//    See compileCall for the passing of arguments.
+//  3. User-defined SUBs and FUNCTIONs:
+//     Compiled to OpCall <addr>, where <addr> is the instruction index of the
+//     function body.  If the body has not yet been compiled (forward reference),
+//     addr is left as 0 and the instruction index is appended to subPatches so
+//     it can be backpatched after the full program is compiled.
+//     See compileCall for the passing of arguments.
 func (c *Compiler) compileFunctionCall(fc *ast.FunctionCall) {
 	line := fc.Pos().Line
 	name := strings.ToUpper(fc.Name)

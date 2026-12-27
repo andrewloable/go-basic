@@ -12,10 +12,10 @@ import (
 // DIM allocates memory for variables and arrays. Without DIM, BASIC creates
 // variables implicitly on first use. With DIM the programmer can:
 //
-//   1. Declare the type of a scalar variable:  DIM x AS DOUBLE
-//   2. Allocate a fixed-size array:            DIM arr(10) AS INTEGER
-//   3. Declare a multi-dimensional array:      DIM grid(5, 5)
-//   4. Specify lower and upper bounds:         DIM a(1 TO 10)
+//  1. Declare the type of a scalar variable:  DIM x AS DOUBLE
+//  2. Allocate a fixed-size array:            DIM arr(10) AS INTEGER
+//  3. Declare a multi-dimensional array:      DIM grid(5, 5)
+//  4. Specify lower and upper bounds:         DIM a(1 TO 10)
 //
 // REDIM is DIM's runtime variant: it can change array dimensions after
 // the initial allocation, which is useful for dynamic data structures.
@@ -136,13 +136,13 @@ func (p *Parser) parseAsType(decl *ast.DimDecl) {
 // inside expressions).
 //
 // The parsing strategy mirrors the general recursive-descent pattern:
-//   1. Consume the SUB keyword and read the name.
-//   2. Parse the parameter list (delegated to parseParameterList).
-//   3. Call parseBlockUntil(TOKEN_END) to collect all body statements.
-//      The sentinel is TOKEN_END; parseBlockUntil knows to stop only when
-//      TOKEN_END is followed by TOKEN_SUB (via isEndBlock()), distinguishing
-//      "END SUB" from a bare "END" program-terminator.
-//   4. Consume "END SUB".
+//  1. Consume the SUB keyword and read the name.
+//  2. Parse the parameter list (delegated to parseParameterList).
+//  3. Call parseBlockUntil(TOKEN_END) to collect all body statements.
+//     The sentinel is TOKEN_END; parseBlockUntil knows to stop only when
+//     TOKEN_END is followed by TOKEN_SUB (via isEndBlock()), distinguishing
+//     "END SUB" from a bare "END" program-terminator.
+//  4. Consume "END SUB".
 func (p *Parser) parseSubDeclaration() ast.Statement {
 	pos := p.curPos()
 	errs := len(p.errors)
@@ -242,10 +242,10 @@ func (p *Parser) parseDeclare() ast.Statement {
 // The list is optional: if the current token is not '(' there are no
 // parameters and an empty slice is returned. This handles:
 //
-//   SUB Greet            ← no parameter list at all
-//   SUB Greet()          ← explicit empty list
-//   SUB Greet(name$)     ← one parameter
-//   SUB Fill(arr() AS INTEGER, n AS INTEGER) ← array parameter + scalar
+//	SUB Greet            ← no parameter list at all
+//	SUB Greet()          ← explicit empty list
+//	SUB Greet(name$)     ← one parameter
+//	SUB Fill(arr() AS INTEGER, n AS INTEGER) ← array parameter + scalar
 //
 // The "()" after a parameter name signals that the parameter is an array
 // (passed by reference). This is syntactic sugar; the parameter is still
@@ -325,7 +325,7 @@ func (p *Parser) parseDefStatement() ast.Statement {
 	if strings.ToUpper(p.curToken.Literal) == "SEG" {
 		p.nextToken()
 		if p.curTokenIs(lexer.TOKEN_EQ) {
-			p.nextToken() // skip =
+			p.nextToken()                  // skip =
 			p.parseExpression(PREC_LOWEST) // consume but discard segment address
 		}
 		return &ast.RemStatement{BasePos: pos, Text: "DEF SEG"}

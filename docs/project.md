@@ -60,8 +60,8 @@ internal/
   semantic/           Type analysis
   codegen/            Go code generator
   vm/                 Bytecode compiler and interpreter
-  runtime/            Runtime library (math, strings, I/O, files)
   integration/        End-to-end tests
+runtime/              Runtime library (math, strings, I/O, files), imported by generated code
 testdata/bas/         65 BASIC source programs (test suite)
 examples/             Generated Go output
 ```

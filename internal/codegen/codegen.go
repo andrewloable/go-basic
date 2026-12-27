@@ -4,19 +4,19 @@
 //
 // # Compilation pipeline recap
 //
-//   Source text
-//       │  Phase 1: Lexer  (text → token stream)
-//       ▼
-//   Token stream
-//       │  Phase 2: Parser (tokens → AST)
-//       ▼
-//   AST
-//       │  Phase 3: Semantic analysis (type inference, symbol table)
-//       ▼
-//   Annotated AST
-//       │  Phase 4: Code generation  ← YOU ARE HERE
-//       ▼
-//   Target source (Go)
+//	Source text
+//	    │  Phase 1: Lexer  (text → token stream)
+//	    ▼
+//	Token stream
+//	    │  Phase 2: Parser (tokens → AST)
+//	    ▼
+//	AST
+//	    │  Phase 3: Semantic analysis (type inference, symbol table)
+//	    ▼
+//	Annotated AST
+//	    │  Phase 4: Code generation  ← YOU ARE HERE
+//	    ▼
+//	Target source (Go)
 //
 // # This is a transpiler, not a native-code compiler
 //
@@ -24,7 +24,7 @@
 // code that can then be compiled by the standard Go toolchain.  The strategy
 // trades raw performance for simplicity and portability: every BASIC construct
 // maps to an equivalent Go construct, and anything without a direct mapping
-// falls back to a helper in the runtime package (internal/runtime).
+// falls back to a helper in the runtime package.
 //
 // # Tree-walking code generation
 //
@@ -88,59 +88,59 @@ import (
 
 // CodeGenerator holds all state needed while walking the AST and emitting Go.
 //
-// TUTORIAL — Generator state
+// # TUTORIAL — Generator state
 //
 // A code generator is essentially a stateful tree visitor. As it walks the AST
 // it accumulates information that influences how later nodes should be emitted.
 // Keeping this state in a struct (rather than global variables) makes the
 // generator re-entrant and testable. Key fields explained:
 //
-//   buf         — The primary output buffer. Statement emitters write Go source
-//                 text here incrementally. Think of it as a "virtual pen" that
-//                 moves forward-only through the output file.
+//	buf         — The primary output buffer. Statement emitters write Go source
+//	              text here incrementally. Think of it as a "virtual pen" that
+//	              moves forward-only through the output file.
 //
-//   indent      — Current indentation level. Incremented when entering a block
-//                 (if/for/while) and decremented on exit, so child statements
-//                 are indented correctly without any caller needing to track it.
+//	indent      — Current indentation level. Incremented when entering a block
+//	              (if/for/while) and decremented on exit, so child statements
+//	              are indented correctly without any caller needing to track it.
 //
-//   table       — The symbol table produced by Phase 3 (semantic analysis).
-//                 The generator consults it to look up the type of every
-//                 variable so it can emit the correct Go type cast. Without
-//                 this, the generator would have to re-infer types from scratch.
+//	table       — The symbol table produced by Phase 3 (semantic analysis).
+//	              The generator consults it to look up the type of every
+//	              variable so it can emit the correct Go type cast. Without
+//	              this, the generator would have to re-infer types from scratch.
 //
-//   imports     — Tracks which Go packages are actually used. A production Go
-//                 file must not import packages it doesn't use (the compiler
-//                 rejects it). This set lets Generate() emit only the imports
-//                 that are genuinely needed.
+//	imports     — Tracks which Go packages are actually used. A production Go
+//	              file must not import packages it doesn't use (the compiler
+//	              rejects it). This set lets Generate() emit only the imports
+//	              that are genuinely needed.
 //
-//   declared    — Tracks which Go variable names have already had a "var"
-//                 declaration emitted. BASIC programs declare variables
-//                 implicitly on first use; the generator must emit a Go "var"
-//                 only on the first occurrence to avoid "declared but not used"
-//                 or "redeclared" errors.
+//	declared    — Tracks which Go variable names have already had a "var"
+//	              declaration emitted. BASIC programs declare variables
+//	              implicitly on first use; the generator must emit a Go "var"
+//	              only on the first occurrence to avoid "declared but not used"
+//	              or "redeclared" errors.
 //
-//   tempCount   — Monotonically-increasing counter for generating unique temp
-//                 names (end_0, step_0, end_1, step_1, …). Multiple FOR loops
-//                 in the same scope each need their own temp variables.
+//	tempCount   — Monotonically-increasing counter for generating unique temp
+//	              names (end_0, step_0, end_1, step_1, …). Multiple FOR loops
+//	              in the same scope each need their own temp variables.
 //
-//   labelMap    — Set of all labels/line-numbers defined in the source, built
-//                 in the pre-pass. Go treats unused labels as compile errors, so
-//                 this is cross-referenced with referencedLabels to decide which
-//                 labels to actually emit.
+//	labelMap    — Set of all labels/line-numbers defined in the source, built
+//	              in the pre-pass. Go treats unused labels as compile errors, so
+//	              this is cross-referenced with referencedLabels to decide which
+//	              labels to actually emit.
 //
-//   referencedLabels — Set of labels that are the target of at least one GOTO,
-//                 ON ERROR GOTO, etc. Only these labels are emitted in
-//                 the generated Go; the rest are suppressed to avoid unused-label
-//                 compile errors.
+//	referencedLabels — Set of labels that are the target of at least one GOTO,
+//	              ON ERROR GOTO, etc. Only these labels are emitted in
+//	              the generated Go; the rest are suppressed to avoid unused-label
+//	              compile errors.
 //
-//   dataPool    — All DATA statement values collected in order. BASIC's READ
-//                 statement consumes values from this pool sequentially, so the
-//                 entire pool must be materialised before main() body is emitted.
+//	dataPool    — All DATA statement values collected in order. BASIC's READ
+//	              statement consumes values from this pool sequentially, so the
+//	              entire pool must be materialised before main() body is emitted.
 //
-//   funcBuf     — A secondary output buffer that collects SUB and FUNCTION
-//                 declarations. These are appended after the closing brace of
-//                 main(), producing the correct Go file structure where top-level
-//                 functions appear at package level rather than nested inside main.
+//	funcBuf     — A secondary output buffer that collects SUB and FUNCTION
+//	              declarations. These are appended after the closing brace of
+//	              main(), producing the correct Go file structure where top-level
+//	              functions appear at package level rather than nested inside main.
 type CodeGenerator struct {
 	program          *ast.Program
 	table            *semantic.SymbolTable
@@ -300,21 +300,21 @@ func New() *CodeGenerator {
 // Generate is the main entry point.  It walks the AST, emits Go code, and
 // returns the fully-formed Go source string (or an error).
 //
-// TUTORIAL — Top-level code emission strategy
+// # TUTORIAL — Top-level code emission strategy
 //
 // Generate() orchestrates three distinct phases:
 //
 //  1. Pre-passes (information gathering)
 //     Before any Go code is written, the generator scans the entire AST to
 //     build maps it will need during emission:
-//       - collectLabelsAndData: finds all label definitions, GOTO targets, and
-//         DATA values. This is necessary because GOTO can jump forward — the
-//         target label may appear after the GOTO in the source.
-//       - collectSharedVars: finds SHARED declarations inside SUBs/FUNCTIONs so
-//         those variables can be promoted to package-level.
-//       - collectMainVariables (when GOTOs exist): hoists all variable
-//         declarations to the top of main() to avoid Go's "goto jumps over
-//         variable declaration" compile error.
+//     - collectLabelsAndData: finds all label definitions, GOTO targets, and
+//     DATA values. This is necessary because GOTO can jump forward — the
+//     target label may appear after the GOTO in the source.
+//     - collectSharedVars: finds SHARED declarations inside SUBs/FUNCTIONs so
+//     those variables can be promoted to package-level.
+//     - collectMainVariables (when GOTOs exist): hoists all variable
+//     declarations to the top of main() to avoid Go's "goto jumps over
+//     variable declaration" compile error.
 //
 //  2. Body emission
 //     The generator iterates program.Statements and calls emitStatement() for
@@ -440,7 +440,7 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 	if wroteStd {
 		out.WriteString("\n")
 	}
-	out.WriteString("\trt \"github.com/loabletech/go-basic/internal/runtime\"\n")
+	out.WriteString("\trt \"github.com/loabletech/go-basic/runtime\"\n")
 	out.WriteString(")\n\n")
 
 	// Emit suppress-unused helpers so the generated code always compiles even
@@ -735,8 +735,8 @@ func (g *CodeGenerator) collectMainVariables(stmts []ast.Statement) {
 			}
 			g.collectMainVariables(s.ElseBlock)
 			// DefFnDeclaration: do NOT recurse — the body's "FNName = expr" assignment
-		// is scoped to the generated Go function, not to main(). Recursing would
-		// hoist "FNName" as a float variable and shadow the function.
+			// is scoped to the generated Go function, not to main(). Recursing would
+			// hoist "FNName" as a float variable and shadow the function.
 		}
 	}
 }

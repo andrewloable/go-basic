@@ -149,6 +149,6 @@ type Program struct {
 	Statements []Statement // all top-level statements in order
 }
 
-func (n *Program) statementNode()      {}
+func (n *Program) statementNode()       {}
 func (n *Program) TokenLiteral() string { return "PROGRAM" }
 func (n *Program) Pos() Position        { return n.BasePos }

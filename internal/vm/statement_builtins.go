@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/loabletech/go-basic/internal/ast"
-	"github.com/loabletech/go-basic/internal/runtime"
+	"github.com/loabletech/go-basic/runtime"
 )
 
 // Built-ins for the statements MID$(...) = value, DELAY and SLEEP, and for LBOUND

@@ -6,7 +6,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/runtime"
+	"github.com/loabletech/go-basic/runtime"
 )
 
 // ---------------------------------------------------------------------------
@@ -59,19 +59,19 @@ import (
 // VM is the virtual machine that executes bytecode.
 type VM struct {
 	chunk     *Chunk
-	ip        int              // instruction pointer (index into chunk.Code)
-	stack     []Value          // operand stack
-	sp        int              // stack pointer (index of next free slot)
+	ip        int     // instruction pointer (index into chunk.Code)
+	stack     []Value // operand stack
+	sp        int     // stack pointer (index of next free slot)
 	globals   map[string]Value
 	arrays    map[string]*arrayValue
 	callStack []CallFrame
 	lastFrame CallFrame
 	arrayArgs []*arrayValue
 	refArgs   map[string]varRef // of the next OpCall
-	dataPool  []Value          // DATA values
-	dataPtr   int              // current READ position
+	dataPool  []Value           // DATA values
+	dataPtr   int               // current READ position
 	running   bool
-	rng       *runtime.RNG    // random number generator
+	rng       *runtime.RNG     // random number generator
 	out       *runtime.Printer // where PRINT writes
 
 	input       *bufio.Reader // source of INPUT (nil = stdin, opened on first use)
@@ -171,9 +171,9 @@ func (vm *VM) peek() Value {
 // Why ip-1?
 // The VM's fetch-decode-execute loop pre-increments ip before dispatching:
 //
-//   inst := vm.chunk.Code[vm.ip]
-//   vm.ip++      ← ip now points PAST the current instruction
-//   switch inst.Op { ... }
+//	inst := vm.chunk.Code[vm.ip]
+//	vm.ip++      ← ip now points PAST the current instruction
+//	switch inst.Op { ... }
 //
 // So when an error handler calls runtimeError(), vm.ip already points to the
 // NEXT instruction.  To report the correct source line for the instruction

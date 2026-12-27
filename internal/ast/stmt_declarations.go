@@ -24,7 +24,7 @@ type LetStatement struct {
 	Value   Expression
 }
 
-func (n *LetStatement) statementNode()      {}
+func (n *LetStatement) statementNode()       {}
 func (n *LetStatement) TokenLiteral() string { return "LET" }
 func (n *LetStatement) Pos() Position        { return n.BasePos }
 
@@ -35,7 +35,7 @@ type ArrayAssignment struct {
 	Value   Expression
 }
 
-func (n *ArrayAssignment) statementNode()      {}
+func (n *ArrayAssignment) statementNode()       {}
 func (n *ArrayAssignment) TokenLiteral() string { return "LET" }
 func (n *ArrayAssignment) Pos() Position        { return n.BasePos }
 
@@ -46,7 +46,7 @@ type DimStatement struct {
 	IsShared     bool // true when DIM SHARED
 }
 
-func (n *DimStatement) statementNode()      {}
+func (n *DimStatement) statementNode()       {}
 func (n *DimStatement) TokenLiteral() string { return "DIM" }
 func (n *DimStatement) Pos() Position        { return n.BasePos }
 
@@ -75,7 +75,7 @@ type RedimStatement struct {
 	IsShared     bool // true when REDIM SHARED
 }
 
-func (n *RedimStatement) statementNode()      {}
+func (n *RedimStatement) statementNode()       {}
 func (n *RedimStatement) TokenLiteral() string { return "REDIM" }
 func (n *RedimStatement) Pos() Position        { return n.BasePos }
 
@@ -85,7 +85,7 @@ type EraseStatement struct {
 	Names   []string
 }
 
-func (n *EraseStatement) statementNode()      {}
+func (n *EraseStatement) statementNode()       {}
 func (n *EraseStatement) TokenLiteral() string { return "ERASE" }
 func (n *EraseStatement) Pos() Position        { return n.BasePos }
 
@@ -95,7 +95,7 @@ type OptionBaseStatement struct {
 	Value   int // 0 or 1
 }
 
-func (n *OptionBaseStatement) statementNode()      {}
+func (n *OptionBaseStatement) statementNode()       {}
 func (n *OptionBaseStatement) TokenLiteral() string { return "OPTION BASE" }
 func (n *OptionBaseStatement) Pos() Position        { return n.BasePos }
 
@@ -118,13 +118,13 @@ func (n *OptionBaseStatement) Pos() Position        { return n.BasePos }
 // generate no output code.
 type SubDeclaration struct {
 	BasePos   Position
-	Name      string       // SUB name (raw, not mangled)
-	Params    []Parameter  // formal parameters in source order
-	Body      []Statement  // the statements inside the SUB body; nil for DECLARE
-	IsForward bool         // true when produced by DECLARE SUB (no body)
+	Name      string      // SUB name (raw, not mangled)
+	Params    []Parameter // formal parameters in source order
+	Body      []Statement // the statements inside the SUB body; nil for DECLARE
+	IsForward bool        // true when produced by DECLARE SUB (no body)
 }
 
-func (n *SubDeclaration) statementNode()      {}
+func (n *SubDeclaration) statementNode()       {}
 func (n *SubDeclaration) TokenLiteral() string { return "SUB" }
 func (n *SubDeclaration) Pos() Position        { return n.BasePos }
 
@@ -134,9 +134,9 @@ func (n *SubDeclaration) Pos() Position        { return n.BasePos }
 // In BASIC, the return value is set by assigning to a variable with the same
 // name as the function inside the body:
 //
-//   FUNCTION Square(x AS INTEGER) AS INTEGER
-//     Square = x * x        ← assignment to function name = return value
-//   END FUNCTION
+//	FUNCTION Square(x AS INTEGER) AS INTEGER
+//	  Square = x * x        ← assignment to function name = return value
+//	END FUNCTION
 //
 // ReturnType is the explicit "AS type" annotation. When omitted, the type
 // is inferred from the function name's suffix (e.g. Square% → INTEGER).
@@ -154,7 +154,7 @@ type FunctionDeclaration struct {
 	IsForward  bool        // true when produced by DECLARE FUNCTION (no body)
 }
 
-func (n *FunctionDeclaration) statementNode()      {}
+func (n *FunctionDeclaration) statementNode()       {}
 func (n *FunctionDeclaration) TokenLiteral() string { return "FUNCTION" }
 func (n *FunctionDeclaration) Pos() Position        { return n.BasePos }
 
@@ -163,17 +163,17 @@ func (n *FunctionDeclaration) Pos() Position        { return n.BasePos }
 // DEF FN is the oldest BASIC function mechanism, predating SUB and FUNCTION.
 // It comes in two forms:
 //
-//   Single-line (inline function):
-//     DEF FNSquare(x) = x * x
-//     SingleLineExpr holds the expression; Body is nil.
-//     In Go, this becomes a one-line lambda: var FNSquare = func(x float32) float32 { return x * x }
+//	Single-line (inline function):
+//	  DEF FNSquare(x) = x * x
+//	  SingleLineExpr holds the expression; Body is nil.
+//	  In Go, this becomes a one-line lambda: var FNSquare = func(x float32) float32 { return x * x }
 //
-//   Multi-line (block function, Turbo BASIC extension):
-//     DEF FNCompute(a, b)
-//       ...statements...
-//     END DEF
-//     Body holds the statements; SingleLineExpr is nil.
-//     In Go, this becomes a full function declaration.
+//	Multi-line (block function, Turbo BASIC extension):
+//	  DEF FNCompute(a, b)
+//	    ...statements...
+//	  END DEF
+//	  Body holds the statements; SingleLineExpr is nil.
+//	  In Go, this becomes a full function declaration.
 //
 // By convention, DEF FN names always begin with "FN" (e.g. FNSquare, FNMax).
 // The parser stores the full name including the "FN" prefix so that call sites
@@ -186,7 +186,7 @@ type DefFnDeclaration struct {
 	SingleLineExpr Expression  // body expression for single-line form; nil for multi-line
 }
 
-func (n *DefFnDeclaration) statementNode()      {}
+func (n *DefFnDeclaration) statementNode()       {}
 func (n *DefFnDeclaration) TokenLiteral() string { return "DEF FN" }
 func (n *DefFnDeclaration) Pos() Position        { return n.BasePos }
 
@@ -218,7 +218,7 @@ type DefTypeStatement struct {
 	Type         string // "DEFINT", "DEFLNG", "DEFSNG", "DEFDBL", "DEFSTR"
 }
 
-func (n *DefTypeStatement) statementNode()      {}
+func (n *DefTypeStatement) statementNode()       {}
 func (n *DefTypeStatement) TokenLiteral() string { return n.Type }
 func (n *DefTypeStatement) Pos() Position        { return n.BasePos }
 
@@ -238,7 +238,7 @@ type ScopeStatement struct {
 	Decls     []DimDecl // for each of Variables: its AS type and bounds; nil for SUB name STATIC
 }
 
-func (n *ScopeStatement) statementNode()      {}
+func (n *ScopeStatement) statementNode()       {}
 func (n *ScopeStatement) TokenLiteral() string { return n.Modifier }
 func (n *ScopeStatement) Pos() Position        { return n.BasePos }
 
@@ -249,7 +249,7 @@ type ConstStatement struct {
 	Value   Expression
 }
 
-func (n *ConstStatement) statementNode()      {}
+func (n *ConstStatement) statementNode()       {}
 func (n *ConstStatement) TokenLiteral() string { return "CONST" }
 func (n *ConstStatement) Pos() Position        { return n.BasePos }
 
@@ -258,7 +258,7 @@ type ClearStatement struct {
 	BasePos Position
 }
 
-func (n *ClearStatement) statementNode()      {}
+func (n *ClearStatement) statementNode()       {}
 func (n *ClearStatement) TokenLiteral() string { return "CLEAR" }
 func (n *ClearStatement) Pos() Position        { return n.BasePos }
 
@@ -276,7 +276,7 @@ type TypeField struct {
 	Length   Expression // n of STRING * n, else nil
 }
 
-func (n *TypeBlockStatement) statementNode()      {}
+func (n *TypeBlockStatement) statementNode()       {}
 func (n *TypeBlockStatement) TokenLiteral() string { return "TYPE" }
 func (n *TypeBlockStatement) Pos() Position        { return n.BasePos }
 
@@ -287,7 +287,7 @@ type FnAssignStatement struct {
 	Value   Expression
 }
 
-func (n *FnAssignStatement) statementNode()      {}
+func (n *FnAssignStatement) statementNode()       {}
 func (n *FnAssignStatement) TokenLiteral() string { return "FN" }
 func (n *FnAssignStatement) Pos() Position        { return n.BasePos }
 
@@ -299,7 +299,7 @@ type FieldAssignStatement struct {
 	Value   Expression // the value to assign
 }
 
-func (n *FieldAssignStatement) statementNode()      {}
+func (n *FieldAssignStatement) statementNode()       {}
 func (n *FieldAssignStatement) TokenLiteral() string { return "." }
 func (n *FieldAssignStatement) Pos() Position        { return n.BasePos }
 

@@ -369,8 +369,8 @@ func TestOnComputedGoto(t *testing.T) {
 		{1, "one", ""},
 		{2, "two", ""},
 		{3, "three", ""},
-		{0, "fallthrough", ""},  // out of range — falls through to GOTO done
-		{4, "fallthrough", ""},  // out of range — falls through to GOTO done
+		{0, "fallthrough", ""}, // out of range — falls through to GOTO done
+		{4, "fallthrough", ""}, // out of range — falls through to GOTO done
 	}
 	for _, tt := range tests {
 		src := formatOnGotoSrc(tt.n)

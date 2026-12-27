@@ -37,54 +37,54 @@ import (
 
 // Precedence levels for Turbo BASIC operators (higher = tighter binding).
 //
-// Tutorial note — how precedence levels work in a Pratt parser
+// # Tutorial note — how precedence levels work in a Pratt parser
 //
 // Each constant is just an integer. The relative ordering is what matters:
 // a higher number means "bind more tightly" (evaluated first). The Pratt
 // parseExpression loop keeps consuming infix operators as long as:
 //
-//   current operator's precedence > the floor passed to parseExpression
+//	current operator's precedence > the floor passed to parseExpression
 //
 // Example walkthrough for "2 + 3 * 4":
 //
-//   parseExpression(PREC_LOWEST=1) called
-//     prefix → NumberLiteral(2), curToken now '+'
-//     '+' has PREC_ADD=8  > 1 → enter loop
-//       parseInfixExpression(left=2)
-//         op='+', prec=PREC_ADD=8
-//         calls parseExpression(PREC_ADD=8) for right side
-//           prefix → NumberLiteral(3), curToken now '*'
-//           '*' has PREC_MUL=11 > 8 → enter inner loop
-//             parseInfixExpression(left=3)
-//               op='*', calls parseExpression(PREC_MUL=11)
-//                 prefix → NumberLiteral(4), curToken EOL
-//                 EOL's precedence = PREC_LOWEST=1, not > 11 → exit
-//               returns NumberLiteral(4)
-//             returns BinaryExpr(3 * 4)
-//           '*' consumed, curToken EOL, PREC_LOWEST not > 8 → exit
-//           returns BinaryExpr(3 * 4)
-//       returns BinaryExpr(2 + (3*4))   ← correct!
+//	parseExpression(PREC_LOWEST=1) called
+//	  prefix → NumberLiteral(2), curToken now '+'
+//	  '+' has PREC_ADD=8  > 1 → enter loop
+//	    parseInfixExpression(left=2)
+//	      op='+', prec=PREC_ADD=8
+//	      calls parseExpression(PREC_ADD=8) for right side
+//	        prefix → NumberLiteral(3), curToken now '*'
+//	        '*' has PREC_MUL=11 > 8 → enter inner loop
+//	          parseInfixExpression(left=3)
+//	            op='*', calls parseExpression(PREC_MUL=11)
+//	              prefix → NumberLiteral(4), curToken EOL
+//	              EOL's precedence = PREC_LOWEST=1, not > 11 → exit
+//	            returns NumberLiteral(4)
+//	          returns BinaryExpr(3 * 4)
+//	        '*' consumed, curToken EOL, PREC_LOWEST not > 8 → exit
+//	        returns BinaryExpr(3 * 4)
+//	    returns BinaryExpr(2 + (3*4))   ← correct!
 //
 // PREC_LOWEST (1) is the "no preference" floor: any binary operator has
 // higher precedence, so the loop will always run at least once when there
 // is an operator. PREC_UNARY (12) is passed when parsing the right side of
 // a unary operator so that subsequent unary chains associate correctly.
 const (
-	_ int = iota
-	PREC_LOWEST // 1 — floor value: always less than any real operator
-	PREC_IMP    // 2 — IMP  (logical implication — lowest binary operator)
-	PREC_EQV    // 3 — EQV  (logical equivalence)
-	PREC_XOR    // 4 — XOR  (bitwise/logical exclusive or)
-	PREC_OR     // 5 — OR   (bitwise/logical or)
-	PREC_AND    // 6 — AND  (bitwise/logical and)
-	PREC_NOT    // 7 — NOT  (unary, but placed here so AND/OR are below it)
-	PREC_REL    // 8 — = <> < > <= >=  (relational comparisons)
-	PREC_ADD    // 9 — + -  (additive)
-	PREC_MOD    // 10 — MOD (modulo — between additive and multiplicative)
-	PREC_IDIV   // 11 — \   (integer division — tighter than MOD)
-	PREC_MUL    // 12 — * / (multiplicative — tighter than additive)
-	PREC_UNARY  // 13 — unary - (prefix minus; used as the floor when parsing operands of unary ops)
-	PREC_POWER  // 14 — ^   (exponentiation — tightest binary operator; from left to right)
+	_           int = iota
+	PREC_LOWEST     // 1 — floor value: always less than any real operator
+	PREC_IMP        // 2 — IMP  (logical implication — lowest binary operator)
+	PREC_EQV        // 3 — EQV  (logical equivalence)
+	PREC_XOR        // 4 — XOR  (bitwise/logical exclusive or)
+	PREC_OR         // 5 — OR   (bitwise/logical or)
+	PREC_AND        // 6 — AND  (bitwise/logical and)
+	PREC_NOT        // 7 — NOT  (unary, but placed here so AND/OR are below it)
+	PREC_REL        // 8 — = <> < > <= >=  (relational comparisons)
+	PREC_ADD        // 9 — + -  (additive)
+	PREC_MOD        // 10 — MOD (modulo — between additive and multiplicative)
+	PREC_IDIV       // 11 — \   (integer division — tighter than MOD)
+	PREC_MUL        // 12 — * / (multiplicative — tighter than additive)
+	PREC_UNARY      // 13 — unary - (prefix minus; used as the floor when parsing operands of unary ops)
+	PREC_POWER      // 14 — ^   (exponentiation — tightest binary operator; from left to right)
 )
 
 // tokenPrecedence returns the binding power of an infix operator token.
@@ -349,7 +349,7 @@ func (p *Parser) parseIdentifierExpression() ast.Expression {
 	// The "." character is lexed as TOKEN_ILLEGAL in Turbo BASIC since BASIC
 	// does not normally use dot notation — it is only valid for TYPE fields.
 	for p.curToken.Type == lexer.TOKEN_ILLEGAL && p.curToken.Literal == "." {
-		p.nextToken() // skip .
+		p.nextToken()                    // skip .
 		if !isWord(p.curToken.Literal) { // a keyword is a valid field name
 			break
 		}

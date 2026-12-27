@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -14,7 +15,9 @@ import (
 
 // vmSourceEnv holds the BASIC source for a copy of the test binary that only runs
 // this program on the VM. In a process of its own a program has its own working
-// directory and runtime state, and it can be stopped when it does not end.
+// directory and runtime state, and it can be stopped when it does not end. The
+// source is in base64, because Windows replaces bytes that are not valid UTF-8 in
+// environment variables.
 const vmSourceEnv = "GOBASIC_TEST_VM_SOURCE"
 
 // What the VM cannot do, for behaviourCase.vmSkip and the lists of examples.
@@ -29,7 +32,12 @@ const (
 func TestMain(m *testing.M) {
 	if src, ok := os.LookupEnv(vmSourceEnv); ok {
 		os.Unsetenv(vmSourceEnv)
-		os.Exit(vmMain(src))
+		text, err := base64.StdEncoding.DecodeString(src)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(vmMain(string(text)))
 	}
 	code := m.Run()
 	removeExamples()
@@ -63,7 +71,7 @@ func vmExec(t *testing.T, src, stdin string) (string, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe)
 	cmd.Dir = t.TempDir()
-	cmd.Env = append(os.Environ(), "GOBASIC_HEADLESS=1", vmSourceEnv+"="+src)
+	cmd.Env = append(os.Environ(), "GOBASIC_HEADLESS=1", vmSourceEnv+"="+base64.StdEncoding.EncodeToString([]byte(src)))
 	cmd.Stdin = strings.NewReader(stdin)
 	var out, errOut strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &errOut

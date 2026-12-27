@@ -231,18 +231,18 @@ func TestShellEmpty(t *testing.T) {
 }
 
 func TestShellEcho(t *testing.T) {
-	// Run a trivial command to exercise the Unix /bin/sh path.
-	err := Shell("true")
+	// "exit" is built into both /bin/sh and cmd.exe.
+	err := Shell("exit 0")
 	if err != nil {
-		t.Errorf("Shell(\"true\") = %v, want nil", err)
+		t.Errorf("Shell(\"exit 0\") = %v, want nil", err)
 	}
 }
 
 func TestShellFail(t *testing.T) {
 	// Run a command that exits non-zero to verify errors propagate.
-	err := Shell("false")
+	err := Shell("exit 1")
 	if err == nil {
-		t.Error("Shell(\"false\") = nil, want non-nil error")
+		t.Error("Shell(\"exit 1\") = nil, want non-nil error")
 	}
 }
 

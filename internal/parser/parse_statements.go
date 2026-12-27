@@ -114,9 +114,9 @@ type printExprResult struct {
 //
 // BASIC's PRINT statement uses separators to control spacing:
 //
-//   PRINT a, b     → comma moves to the next print zone (~14-char column)
-//   PRINT a; b     → semicolon prints with no space between values
-//   PRINT a b      → juxtaposition (no separator) treated the same as semicolon
+//	PRINT a, b     → comma moves to the next print zone (~14-char column)
+//	PRINT a; b     → semicolon prints with no space between values
+//	PRINT a b      → juxtaposition (no separator) treated the same as semicolon
 //
 // The parser collects expressions and separators in parallel slices so that
 // the code generator can emit the correct Go formatting calls for each pair.
@@ -450,4 +450,3 @@ func (p *Parser) parseStatement() ast.Statement {
 		return nil
 	}
 }
-

@@ -500,9 +500,9 @@ func PaletteReset() {
 // Each channel = (high_bit * 2 + low_bit) * 85 → 0, 85, 170, 255
 func egaToRGB(c int) (r, g, b uint8) {
 	// Extract 2-bit color channels from the EGA color number.
-	rBit := ((c >> 5) & 1) << 1 | ((c >> 2) & 1) // R' and r
-	gBit := ((c >> 4) & 1) << 1 | ((c >> 1) & 1) // G' and g
-	bBit := ((c >> 3) & 1) << 1 | (c & 1)         // B' and b
+	rBit := ((c>>5)&1)<<1 | ((c >> 2) & 1) // R' and r
+	gBit := ((c>>4)&1)<<1 | ((c >> 1) & 1) // G' and g
+	bBit := ((c>>3)&1)<<1 | (c & 1)        // B' and b
 	return uint8(rBit * 85), uint8(gBit * 85), uint8(bBit * 85)
 }
 

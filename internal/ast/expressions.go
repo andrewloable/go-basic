@@ -41,8 +41,8 @@ type NumberLiteral struct {
 }
 
 func (n *NumberLiteral) expressionNode()      {}
-func (n *NumberLiteral) TokenLiteral() string  { return n.OriginalText }
-func (n *NumberLiteral) Pos() Position         { return n.BasePos }
+func (n *NumberLiteral) TokenLiteral() string { return n.OriginalText }
+func (n *NumberLiteral) Pos() Position        { return n.BasePos }
 
 // StringLiteral represents a quoted string constant.
 type StringLiteral struct {
@@ -51,8 +51,8 @@ type StringLiteral struct {
 }
 
 func (n *StringLiteral) expressionNode()      {}
-func (n *StringLiteral) TokenLiteral() string  { return n.Value }
-func (n *StringLiteral) Pos() Position         { return n.BasePos }
+func (n *StringLiteral) TokenLiteral() string { return n.Value }
+func (n *StringLiteral) Pos() Position        { return n.BasePos }
 
 // Identifier represents a variable or named reference (e.g. x, count%, name$).
 //
@@ -79,8 +79,8 @@ type Identifier struct {
 }
 
 func (n *Identifier) expressionNode()      {}
-func (n *Identifier) TokenLiteral() string  { return n.Name }
-func (n *Identifier) Pos() Position         { return n.BasePos }
+func (n *Identifier) TokenLiteral() string { return n.Name }
+func (n *Identifier) Pos() Position        { return n.BasePos }
 
 // BinaryExpr represents an infix expression (e.g. a + b, x AND y, i >= 10).
 //
@@ -107,8 +107,8 @@ type BinaryExpr struct {
 }
 
 func (n *BinaryExpr) expressionNode()      {}
-func (n *BinaryExpr) TokenLiteral() string  { return n.Operator }
-func (n *BinaryExpr) Pos() Position         { return n.BasePos }
+func (n *BinaryExpr) TokenLiteral() string { return n.Operator }
+func (n *BinaryExpr) Pos() Position        { return n.BasePos }
 
 // UnaryExpr represents a prefix expression (e.g. -x, NOT flag).
 type UnaryExpr struct {
@@ -118,8 +118,8 @@ type UnaryExpr struct {
 }
 
 func (n *UnaryExpr) expressionNode()      {}
-func (n *UnaryExpr) TokenLiteral() string  { return n.Operator }
-func (n *UnaryExpr) Pos() Position         { return n.BasePos }
+func (n *UnaryExpr) TokenLiteral() string { return n.Operator }
+func (n *UnaryExpr) Pos() Position        { return n.BasePos }
 
 // UsingFunc is the name of the FunctionCall for a USING after other PRINT items:
 // PRINT "x"; USING f$; A. Its arguments are the format and the values, and its
@@ -146,8 +146,8 @@ type FunctionCall struct {
 }
 
 func (n *FunctionCall) expressionNode()      {}
-func (n *FunctionCall) TokenLiteral() string  { return n.Name }
-func (n *FunctionCall) Pos() Position         { return n.BasePos }
+func (n *FunctionCall) TokenLiteral() string { return n.Name }
+func (n *FunctionCall) Pos() Position        { return n.BasePos }
 
 // ArrayAccess represents an array element reference (e.g. a%(1), grid(r,c)).
 //
@@ -172,8 +172,8 @@ type ArrayAccess struct {
 }
 
 func (n *ArrayAccess) expressionNode()      {}
-func (n *ArrayAccess) TokenLiteral() string  { return n.Name }
-func (n *ArrayAccess) Pos() Position         { return n.BasePos }
+func (n *ArrayAccess) TokenLiteral() string { return n.Name }
+func (n *ArrayAccess) Pos() Position        { return n.BasePos }
 
 // GroupExpr represents a parenthesized expression (e.g. (a + b)).
 type GroupExpr struct {
@@ -182,8 +182,8 @@ type GroupExpr struct {
 }
 
 func (n *GroupExpr) expressionNode()      {}
-func (n *GroupExpr) TokenLiteral() string  { return "(" }
-func (n *GroupExpr) Pos() Position         { return n.BasePos }
+func (n *GroupExpr) TokenLiteral() string { return "(" }
+func (n *GroupExpr) Pos() Position        { return n.BasePos }
 
 // FnCallExpression represents FN name(args) in expression context.
 type FnCallExpression struct {
@@ -193,8 +193,8 @@ type FnCallExpression struct {
 }
 
 func (n *FnCallExpression) expressionNode()      {}
-func (n *FnCallExpression) TokenLiteral() string  { return "FN" }
-func (n *FnCallExpression) Pos() Position         { return n.BasePos }
+func (n *FnCallExpression) TokenLiteral() string { return "FN" }
+func (n *FnCallExpression) Pos() Position        { return n.BasePos }
 
 // FieldAccessExpression represents struct/TYPE member access: expr.field
 // In Turbo BASIC, the TYPE keyword defines record types whose fields are
@@ -206,5 +206,5 @@ type FieldAccessExpression struct {
 }
 
 func (n *FieldAccessExpression) expressionNode()      {}
-func (n *FieldAccessExpression) TokenLiteral() string  { return "." }
-func (n *FieldAccessExpression) Pos() Position         { return n.BasePos }
+func (n *FieldAccessExpression) TokenLiteral() string { return "." }
+func (n *FieldAccessExpression) Pos() Position        { return n.BasePos }

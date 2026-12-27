@@ -56,10 +56,10 @@ func mmlNoteFreq(note byte, sharps int, octave int) float64 {
 
 // mmlState holds the current state of the MML interpreter.
 type mmlState struct {
-	octave      int     // current octave (0-6, default 4); octave 3 starts with middle C
-	length      int     // default note length (1-64, default 4 = quarter)
-	tempo       int     // quarter notes per minute (32-255, default 120)
-	musicStyle  float64 // note duration fraction (MN=7/8, ML=1, MS=3/4)
+	octave     int     // current octave (0-6, default 4); octave 3 starts with middle C
+	length     int     // default note length (1-64, default 4 = quarter)
+	tempo      int     // quarter notes per minute (32-255, default 120)
+	musicStyle float64 // note duration fraction (MN=7/8, ML=1, MS=3/4)
 }
 
 // playState is kept from one PLAY statement to the next.

@@ -159,7 +159,7 @@ func TestParamDataTypeAllVariants(t *testing.T) {
 		{"STRING", "x", TypeString},
 		{"$", "x", TypeString},
 		{"", "count%", TypeInteger}, // fallback via suffix
-		{"", "ratio", TypeSingle},  // fallback default
+		{"", "ratio", TypeSingle},   // fallback default
 	}
 	for _, tc := range tests {
 		got := paramDataType(tc.typeStr, tc.name, st)
@@ -187,7 +187,7 @@ func TestResolveReturnTypeAllVariants(t *testing.T) {
 		{"STRING", "fn", TypeString},
 		{"$", "fn", TypeString},
 		{"", "fnResult%", TypeInteger}, // fallback via suffix
-		{"", "fnResult", TypeSingle},  // fallback default
+		{"", "fnResult", TypeSingle},   // fallback default
 	}
 	for _, tc := range tests {
 		got := resolveReturnType(tc.retType, tc.name, st)

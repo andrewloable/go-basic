@@ -440,4 +440,3 @@ func Cvd(s string) (float64, error) {
 	bits := binary.LittleEndian.Uint64([]byte(s[:8]))
 	return math.Float64frombits(bits), nil
 }
-

@@ -48,7 +48,7 @@ The primary backend is the **Go transpiler** (codegen). The bytecode VM is secon
 | `internal/semantic/` | Type inference, symbol table | `analyzer.go` |
 | `internal/codegen/` | Go transpiler | `codegen.go` (~1700 lines) |
 | `internal/vm/` | Bytecode compiler + interpreter | `compiler.go`, `vm.go`, `opcodes.go` |
-| `internal/runtime/` | Go runtime library | `math.go`, `strings.go`, `system.go`, `io.go`, `fileio.go`, `errors.go` |
+| `runtime/` | Go runtime library | `math.go`, `strings.go`, `system.go`, `io.go`, `fileio.go`, `errors.go` |
 | `examples/` | Generated `.go` output files | 65 files from `.bas` sources |
 | `testdata/bas/` | Source `.bas` test files | 65 Turbo BASIC programs |
 
@@ -90,7 +90,7 @@ Statement nodes) and `emitExpr()` (type-switch on Expression nodes). Output sect
 
 ### Runtime Library Pattern
 
-BASIC builtins that have no direct Go equivalent are implemented in `internal/runtime/` and
+BASIC builtins that have no direct Go equivalent are implemented in `runtime/` and
 called with the `rt` import alias: `rt.Left(s, n)`, `rt.Sin(x)`, `rt.Timer()`.
 
 ## Development Workflow

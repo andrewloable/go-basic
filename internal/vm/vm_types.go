@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/runtime"
+	"github.com/loabletech/go-basic/runtime"
 )
 
 // ---------------------------------------------------------------------------
@@ -36,8 +36,8 @@ type ValueType byte
 
 const (
 	ValInt    ValueType = iota // Integer — active field is Int (int64)
-	ValFloat                  // Float   — active field is Float (float64)
-	ValString                 // String  — active field is Str (string)
+	ValFloat                   // Float   — active field is Float (float64)
+	ValString                  // String  — active field is Str (string)
 )
 
 // Value is the tagged union that lives on the operand stack and in variables.
@@ -197,19 +197,19 @@ func (inst Instruction) String() string {
 // A Chunk is the unit of compiled code passed to the VM.  It contains three
 // parallel arrays that must stay in sync:
 //
-//   Code      — the instruction stream; each element is one VM operation.
-//               The instruction pointer (vm.ip) is an index into this slice.
+//	Code      — the instruction stream; each element is one VM operation.
+//	            The instruction pointer (vm.ip) is an index into this slice.
 //
-//   Constants — the constant pool; a flat list of all Values that were known
-//               at compile time (number literals, string literals, variable
-//               name strings).  Instructions reference constants by index so
-//               the Values themselves are stored only once even if referenced
-//               many times.
+//	Constants — the constant pool; a flat list of all Values that were known
+//	            at compile time (number literals, string literals, variable
+//	            name strings).  Instructions reference constants by index so
+//	            the Values themselves are stored only once even if referenced
+//	            many times.
 //
-//   Lines     — one source-line number per instruction (same length as Code).
-//               This lets runtimeError() report "error at line N" by looking
-//               up Lines[ip-1].  The debug info costs very little space and
-//               makes error messages enormously more useful.
+//	Lines     — one source-line number per instruction (same length as Code).
+//	            This lets runtimeError() report "error at line N" by looking
+//	            up Lines[ip-1].  The debug info costs very little space and
+//	            makes error messages enormously more useful.
 type Chunk struct {
 	Code      []Instruction // the instruction stream
 	Constants []Value       // constant pool
@@ -290,7 +290,7 @@ type CallFrame struct {
 	// they are nil for a GOSUB at module level.
 	locals  map[string]Value
 	arrays  map[string]*arrayValue
-	params  []paramValue // by-reference parameters as they were passed
+	params  []paramValue      // by-reference parameters as they were passed
 	refs    map[string]varRef // parameters that are another name of a variable
 	isGosub bool
 }

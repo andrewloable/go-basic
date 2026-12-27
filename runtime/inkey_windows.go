@@ -8,16 +8,16 @@ import (
 )
 
 var (
-	kernel32               = syscall.NewLazyDLL("kernel32.dll")
-	procGetStdHandle       = kernel32.NewProc("GetStdHandle")
-	procGetConsoleMode     = kernel32.NewProc("GetConsoleMode")
-	procSetConsoleMode     = kernel32.NewProc("SetConsoleMode")
-	procPeekConsoleInputW  = kernel32.NewProc("PeekConsoleInputW")
-	procReadConsoleInputW  = kernel32.NewProc("ReadConsoleInputW")
+	kernel32              = syscall.NewLazyDLL("kernel32.dll")
+	procGetStdHandle      = kernel32.NewProc("GetStdHandle")
+	procGetConsoleMode    = kernel32.NewProc("GetConsoleMode")
+	procSetConsoleMode    = kernel32.NewProc("SetConsoleMode")
+	procPeekConsoleInputW = kernel32.NewProc("PeekConsoleInputW")
+	procReadConsoleInputW = kernel32.NewProc("ReadConsoleInputW")
 
-	stdinHandle   syscall.Handle
-	origConsMode  uint32
-	consoleSetup  bool
+	stdinHandle  syscall.Handle
+	origConsMode uint32
+	consoleSetup bool
 )
 
 const (
@@ -162,26 +162,46 @@ func pollKey() string {
 // mapWindowsScanCode maps Windows virtual scan codes to QBasic two-byte strings.
 func mapWindowsScanCode(scan uint16) string {
 	switch scan {
-	case 0x48: return "\x00\x48" // Up arrow
-	case 0x50: return "\x00\x50" // Down arrow
-	case 0x4D: return "\x00\x4D" // Right arrow
-	case 0x4B: return "\x00\x4B" // Left arrow
-	case 0x47: return "\x00\x47" // Home
-	case 0x4F: return "\x00\x4F" // End
-	case 0x49: return "\x00\x49" // Page Up
-	case 0x51: return "\x00\x51" // Page Down
-	case 0x52: return "\x00\x52" // Insert
-	case 0x53: return "\x00\x53" // Delete
-	case 0x3B: return "\x00\x3B" // F1
-	case 0x3C: return "\x00\x3C" // F2
-	case 0x3D: return "\x00\x3D" // F3
-	case 0x3E: return "\x00\x3E" // F4
-	case 0x3F: return "\x00\x3F" // F5
-	case 0x40: return "\x00\x40" // F6
-	case 0x41: return "\x00\x41" // F7
-	case 0x42: return "\x00\x42" // F8
-	case 0x43: return "\x00\x43" // F9
-	case 0x44: return "\x00\x44" // F10
+	case 0x48:
+		return "\x00\x48" // Up arrow
+	case 0x50:
+		return "\x00\x50" // Down arrow
+	case 0x4D:
+		return "\x00\x4D" // Right arrow
+	case 0x4B:
+		return "\x00\x4B" // Left arrow
+	case 0x47:
+		return "\x00\x47" // Home
+	case 0x4F:
+		return "\x00\x4F" // End
+	case 0x49:
+		return "\x00\x49" // Page Up
+	case 0x51:
+		return "\x00\x51" // Page Down
+	case 0x52:
+		return "\x00\x52" // Insert
+	case 0x53:
+		return "\x00\x53" // Delete
+	case 0x3B:
+		return "\x00\x3B" // F1
+	case 0x3C:
+		return "\x00\x3C" // F2
+	case 0x3D:
+		return "\x00\x3D" // F3
+	case 0x3E:
+		return "\x00\x3E" // F4
+	case 0x3F:
+		return "\x00\x3F" // F5
+	case 0x40:
+		return "\x00\x40" // F6
+	case 0x41:
+		return "\x00\x41" // F7
+	case 0x42:
+		return "\x00\x42" // F8
+	case 0x43:
+		return "\x00\x43" // F9
+	case 0x44:
+		return "\x00\x44" // F10
 	}
 	return ""
 }

@@ -332,7 +332,7 @@ func TestViewPortFillOutOfBounds(t *testing.T) {
 
 func TestViewPortNilFramebuffer(t *testing.T) {
 	// When Framebuffer is nil, fillColor branch skips filling.
-	ScreenMode(0) // mode 0 has no framebuffer
+	ScreenMode(0)                 // mode 0 has no framebuffer
 	ViewPort(0, 0, 10, 10, 1, -1) // should not panic
 }
 

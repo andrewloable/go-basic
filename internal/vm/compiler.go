@@ -118,15 +118,15 @@ type Compiler struct {
 	subPatches []subPatch
 
 	// Variable scope.
-	isLocal    map[int32]bool   // constant pool indexes of local names (procInfo.locals)
-	shared     map[string]bool  // names that every SUB/FUNCTION shares (DIM SHARED)
-	arrayNames map[string]bool  // names declared as arrays anywhere
-	refTemps   int              // counter for by-reference temporaries
-	temps      int              // counter for the temporaries of newTemp
+	isLocal    map[int32]bool  // constant pool indexes of local names (procInfo.locals)
+	shared     map[string]bool // names that every SUB/FUNCTION shares (DIM SHARED)
+	arrayNames map[string]bool // names declared as arrays anywhere
+	refTemps   int             // counter for by-reference temporaries
+	temps      int             // counter for the temporaries of newTemp
 
 	// Declared types, by the constant pool index of the variable (see compile_types.go).
-	varTypes map[int32]byte   // type suffix from an AS clause
-	recVars  map[int32]string // name of the TYPE of a record variable
+	varTypes map[int32]byte           // type suffix from an AS clause
+	recVars  map[int32]string         // name of the TYPE of a record variable
 	fixedLen map[int32]ast.Expression // n of a STRING * n variable
 
 	// constMap holds compile-time constants from CONST statements.
@@ -180,21 +180,21 @@ type subPatch struct {
 // will still work but without access to semantic information.
 func NewCompiler(table *semantic.SymbolTable) *Compiler {
 	return &Compiler{
-		chunk:         &Chunk{},
-		table:         table,
-		varIndex:      make(map[string]int32),
-		labelAddrs:    make(map[string]int),
-		procs:         make(map[string]*procInfo),
-		defFns:        make(map[string]*procInfo),
-		dataLabels:    make(map[string]int),
-		varTypes:      make(map[int32]byte),
-		recVars:       make(map[int32]string),
-		isLocal:       make(map[int32]bool),
-		shared:        make(map[string]bool),
-		arrayNames:    make(map[string]bool),
-		constMap:      make(map[string]Value),
-		typeDefMap:    make(map[string][]ast.TypeField),
-		fixedLen:      make(map[int32]ast.Expression),
+		chunk:      &Chunk{},
+		table:      table,
+		varIndex:   make(map[string]int32),
+		labelAddrs: make(map[string]int),
+		procs:      make(map[string]*procInfo),
+		defFns:     make(map[string]*procInfo),
+		dataLabels: make(map[string]int),
+		varTypes:   make(map[int32]byte),
+		recVars:    make(map[int32]string),
+		isLocal:    make(map[int32]bool),
+		shared:     make(map[string]bool),
+		arrayNames: make(map[string]bool),
+		constMap:   make(map[string]Value),
+		typeDefMap: make(map[string][]ast.TypeField),
+		fixedLen:   make(map[int32]ast.Expression),
 	}
 }
 
@@ -207,25 +207,28 @@ func NewCompiler(table *semantic.SymbolTable) *Compiler {
 // Two-pass compilation pipeline:
 //
 // Pass 1 — collectData():
-//   BASIC DATA statements declare literal values that READ consumes at runtime.
-//   The data values can appear anywhere in the source (even after a READ that
-//   uses them), so a single pass cannot handle them inline.  Pass 1 scans the
-//   entire statement list, extracts every DATA literal, and appends it to
-//   c.dataPool in source order.  The VM receives this pool before execution
-//   via VM.SetDataPool().
+//
+//	BASIC DATA statements declare literal values that READ consumes at runtime.
+//	The data values can appear anywhere in the source (even after a READ that
+//	uses them), so a single pass cannot handle them inline.  Pass 1 scans the
+//	entire statement list, extracts every DATA literal, and appends it to
+//	c.dataPool in source order.  The VM receives this pool before execution
+//	via VM.SetDataPool().
 //
 // Pass 2 — compileStatement() loop:
-//   Each statement in the AST is compiled in order, emitting zero or more
-//   Instruction values into c.chunk.Code.  Expression sub-trees are compiled
-//   recursively (see compile_expressions.go).  Jump instructions that reference
-//   not-yet-emitted code use placeholder operands of 0 and are recorded in
-//   labelPatches / subPatches for the post-pass below.
+//
+//	Each statement in the AST is compiled in order, emitting zero or more
+//	Instruction values into c.chunk.Code.  Expression sub-trees are compiled
+//	recursively (see compile_expressions.go).  Jump instructions that reference
+//	not-yet-emitted code use placeholder operands of 0 and are recorded in
+//	labelPatches / subPatches for the post-pass below.
 //
 // Post-pass — backpatch forward references:
-//   After all bytecode is emitted, every recorded forward-jump placeholder is
-//   resolved: the compiler looks up the target name in labelAddrs / procs
-//   (populated when the target label/SUB was compiled) and writes the real
-//   instruction index into the placeholder operand.
+//
+//	After all bytecode is emitted, every recorded forward-jump placeholder is
+//	resolved: the compiler looks up the target name in labelAddrs / procs
+//	(populated when the target label/SUB was compiled) and writes the real
+//	instruction index into the placeholder operand.
 func (c *Compiler) Compile(program *ast.Program) (*Chunk, error) {
 	if program == nil {
 		return nil, fmt.Errorf("compiler: nil program")

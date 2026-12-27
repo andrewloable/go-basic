@@ -276,9 +276,9 @@ func TestTextWriterIncompleteCSI(t *testing.T) {
 
 func TestAnsiFgToBasic(t *testing.T) {
 	tests := []struct {
-		code    int
-		want    byte
-		wantOK  bool
+		code   int
+		want   byte
+		wantOK bool
 	}{
 		{30, 0, true},
 		{97, 15, true},
@@ -294,9 +294,9 @@ func TestAnsiFgToBasic(t *testing.T) {
 
 func TestAnsiBgToBasic(t *testing.T) {
 	tests := []struct {
-		code    int
-		want    byte
-		wantOK  bool
+		code   int
+		want   byte
+		wantOK bool
 	}{
 		{40, 0, true},
 		{107, 15, true},

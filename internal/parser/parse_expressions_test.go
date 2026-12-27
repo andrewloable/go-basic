@@ -212,7 +212,7 @@ func TestParseRelationalOperators(t *testing.T) {
 
 func TestTokenPrecedenceAllOperators(t *testing.T) {
 	tests := []string{
-		"x% = a% IMP b% EQV c%",      // IMP, EQV
+		"x% = a% IMP b% EQV c%",       // IMP, EQV
 		"x% = a% XOR b% OR c% AND d%", // XOR, OR, AND
 		"x% = a% + b% - c%",           // ADD (PLUS, MINUS)
 		"x% = a% MOD b%",              // MOD

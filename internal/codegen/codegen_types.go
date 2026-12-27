@@ -47,7 +47,7 @@ import (
 // mangleName converts a BASIC variable name (possibly with type suffix) to a
 // valid Go identifier.
 //
-// TUTORIAL — Why name mangling is necessary
+// # TUTORIAL — Why name mangling is necessary
 //
 // Name mangling is a technique used by virtually all compilers that must map
 // source-language identifiers to target-language identifiers when the two
@@ -55,31 +55,31 @@ import (
 //
 // This function handles two incompatibilities:
 //
-// 1. BASIC type-sigil characters are not valid in Go identifiers.
-//    BASIC encodes type information in the variable name itself using a
-//    trailing punctuation character (called a "sigil" or "type suffix"):
-//      COUNT%   → integer variable
-//      NAME$    → string variable
-//      TOTAL&   → long integer variable
-//    Go identifiers can only contain letters, digits, and underscores. The
-//    mangler replaces each sigil with a readable suffix string:
-//      COUNT%   → COUNT_pct   (% → _pct for "percent", the actual character)
-//      NAME$    → NAME_str    ($ → _str for "string")
-//      TOTAL&   → TOTAL_lng   (& → _lng for "long")
-//    The suffix choices are arbitrary but consistent — what matters is that
-//    every use of the same BASIC name maps to the same Go name.
+//  1. BASIC type-sigil characters are not valid in Go identifiers.
+//     BASIC encodes type information in the variable name itself using a
+//     trailing punctuation character (called a "sigil" or "type suffix"):
+//     COUNT%   → integer variable
+//     NAME$    → string variable
+//     TOTAL&   → long integer variable
+//     Go identifiers can only contain letters, digits, and underscores. The
+//     mangler replaces each sigil with a readable suffix string:
+//     COUNT%   → COUNT_pct   (% → _pct for "percent", the actual character)
+//     NAME$    → NAME_str    ($ → _str for "string")
+//     TOTAL&   → TOTAL_lng   (& → _lng for "long")
+//     The suffix choices are arbitrary but consistent — what matters is that
+//     every use of the same BASIC name maps to the same Go name.
 //
-// 2. Go reserved words must not be used as identifiers.
-//    BASIC programs freely use names like RETURN, FOR, TYPE, STRING because
-//    they are not reserved in BASIC. These names are reserved in Go. The
-//    mangler prepends "b_" (for "BASIC") to avoid the collision:
-//      RETURN   → b_return
-//      TYPE     → b_type
-//      STRING   → b_string
-//    The "b_" prefix was chosen to be short, readable, and unlikely to clash
-//    with real BASIC variable names (which rarely start with "b_").
+//  2. Go reserved words must not be used as identifiers.
+//     BASIC programs freely use names like RETURN, FOR, TYPE, STRING because
+//     they are not reserved in BASIC. These names are reserved in Go. The
+//     mangler prepends "b_" (for "BASIC") to avoid the collision:
+//     RETURN   → b_return
+//     TYPE     → b_type
+//     STRING   → b_string
+//     The "b_" prefix was chosen to be short, readable, and unlikely to clash
+//     with real BASIC variable names (which rarely start with "b_").
 //
-// TUTORIAL — Consistency requirement
+// # TUTORIAL — Consistency requirement
 //
 // The most important property of a name mangler is consistency: every
 // occurrence of the same source name must produce the same mangled name.
@@ -248,7 +248,7 @@ func goType(dt semantic.DataType) string {
 
 // goTypeForIdent resolves the Go type for a BASIC variable name.
 //
-// TUTORIAL — Two-tier type resolution
+// # TUTORIAL — Two-tier type resolution
 //
 // Type resolution follows a priority chain:
 //  1. If a SymbolTable is available (normal compilation), consult it.
@@ -354,7 +354,7 @@ func goTypeFromSuffix(name string) string {
 
 // zeroValueForType returns the Go zero-value literal for a given Go type.
 //
-// TUTORIAL — Zero-value initialization
+// # TUTORIAL — Zero-value initialization
 //
 // Every typed language has a concept of a "default" or "zero" value for each
 // type — the value a variable holds before it is explicitly assigned.

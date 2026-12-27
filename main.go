@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -33,8 +32,11 @@ Description:
   Reads a Turbo BASIC or QBasic source file (.bas), parses it, performs
   semantic analysis, and generates equivalent Go source code.
 
+  compile needs the Go toolchain (https://go.dev/dl/). The first compile on a
+  computer also needs network access to download the graphics and audio modules.
+
   The generated Go code depends on the runtime library at:
-    github.com/loabletech/go-basic/internal/runtime
+    github.com/loabletech/go-basic/runtime
 `
 
 const detailedHelp = `Supported BASIC Features:
@@ -66,10 +68,11 @@ Examples:
   go-basic compile hello.bas                   Compile to ./hello binary
   go-basic compile hello.bas -o myapp          Compile with custom output name
 
-  # Manual build workflow:
+  # Manual build workflow (needs a published go-basic version that has the
+  # package github.com/loabletech/go-basic/runtime):
   mkdir out && cd out && go mod init myapp
   go-basic transpile ../hello.bas -o main.go
-  go mod edit -require github.com/loabletech/go-basic@latest
+  go get github.com/loabletech/go-basic/runtime@latest
   go build -o myapp . && ./myapp
 `
 
@@ -200,7 +203,6 @@ func main() {
 			os.Exit(1)
 		}
 		inputFile := args[2]
-		goSrc := mustTranspile(inputFile, force)
 
 		// Determine output binary name.
 		outputBin := flagValue(args[3:], "-o")
@@ -212,25 +214,12 @@ func main() {
 			}
 		}
 
-		// Write main.go inside the project tree (temporarily) so it can
-		// import internal packages without module boundary issues.
-		modRoot, _ := os.Getwd()
-		buildDir := filepath.Join(modRoot, ".go-basic-build")
-		os.MkdirAll(buildDir, 0755)
-		defer os.RemoveAll(buildDir)
-
-		buildMain := filepath.Join(buildDir, "main.go")
-		if err := os.WriteFile(buildMain, []byte(goSrc), 0644); err != nil {
-			fmt.Fprintln(os.Stderr, "error:", err)
-			os.Exit(1)
+		var warnings io.Writer
+		if force {
+			warnings = os.Stderr
 		}
-
-		absOut, _ := filepath.Abs(outputBin)
-		buildCmd := exec.Command("go", "build", "-o", absOut, ".")
-		buildCmd.Dir = buildDir
-		buildCmd.Stderr = os.Stderr
-		if err := buildCmd.Run(); err != nil {
-			fmt.Fprintf(os.Stderr, "error: go build failed: %v\n", err)
+		if err := compileFile(inputFile, outputBin, warnings); err != nil {
+			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 

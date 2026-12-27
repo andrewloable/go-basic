@@ -109,21 +109,21 @@ import "fmt"
 //
 // It is an integer (not a string) for three reasons:
 //
-//   1. Speed — comparing two integers is a single CPU instruction. Comparing
-//      two strings requires scanning up to N bytes and may cause a cache miss.
-//      The parser compares token types millions of times per second, so this
-//      matters in practice.
+//  1. Speed — comparing two integers is a single CPU instruction. Comparing
+//     two strings requires scanning up to N bytes and may cause a cache miss.
+//     The parser compares token types millions of times per second, so this
+//     matters in practice.
 //
-//   2. Switch dispatch — Go (and most compiled languages) can compile a switch
-//      on a dense integer range into a jump table: O(1) dispatch regardless of
-//      how many cases there are. A switch on strings compiles to a linear scan
-//      or a hash lookup — both slower.
+//  2. Switch dispatch — Go (and most compiled languages) can compile a switch
+//     on a dense integer range into a jump table: O(1) dispatch regardless of
+//     how many cases there are. A switch on strings compiles to a linear scan
+//     or a hash lookup — both slower.
 //
-//   3. Separation of concerns — token type and token text are independent.
-//      Storing both as an integer tag (type) and a string slice (literal) lets
-//      the parser make decisions based on type alone, without reading the text.
-//      The text is only consulted when the actual value matters (e.g., to get
-//      the digits of a number literal or the content of a string literal).
+//  3. Separation of concerns — token type and token text are independent.
+//     Storing both as an integer tag (type) and a string slice (literal) lets
+//     the parser make decisions based on type alone, without reading the text.
+//     The text is only consulted when the actual value matters (e.g., to get
+//     the digits of a number literal or the content of a string literal).
 type TokenType int
 
 const (
@@ -421,19 +421,19 @@ const (
 	// treating them as user code.
 
 	// Metacommands
-	TOKEN_META_DYNAMIC  // $DYNAMIC
-	TOKEN_META_STATIC   // $STATIC
-	TOKEN_META_INCLUDE  // $INCLUDE
-	TOKEN_META_IF       // $IF
-	TOKEN_META_ELSEIF   // $ELSEIF
-	TOKEN_META_ELSE     // $ELSE
-	TOKEN_META_ENDIF    // $ENDIF
-	TOKEN_META_COM      // $COM
-	TOKEN_META_SOUND    // $SOUND
-	TOKEN_META_STACK    // $STACK
-	TOKEN_META_SEGMENT  // $SEGMENT
-	TOKEN_META_INLINE   // $INLINE
-	TOKEN_META_EVENT    // $EVENT
+	TOKEN_META_DYNAMIC // $DYNAMIC
+	TOKEN_META_STATIC  // $STATIC
+	TOKEN_META_INCLUDE // $INCLUDE
+	TOKEN_META_IF      // $IF
+	TOKEN_META_ELSEIF  // $ELSEIF
+	TOKEN_META_ELSE    // $ELSE
+	TOKEN_META_ENDIF   // $ENDIF
+	TOKEN_META_COM     // $COM
+	TOKEN_META_SOUND   // $SOUND
+	TOKEN_META_STACK   // $STACK
+	TOKEN_META_SEGMENT // $SEGMENT
+	TOKEN_META_INLINE  // $INLINE
+	TOKEN_META_EVENT   // $EVENT
 )
 
 // Token is the fundamental unit of communication between the lexer and the parser.
@@ -446,12 +446,12 @@ const (
 //
 // Fields:
 //
-//   Type    — the category; used for all grammar decisions (O(1) int compare)
-//   Literal — the exact source text; used only when the value matters, e.g.:
-//             - number literals: the digit string to be parsed to float64
-//             - string literals: the content between the quotes (post-escape)
-//             - identifiers: the variable/function name
-//   Line, Column — source coordinates for error messages ("5:12: unexpected token")
+//	Type    — the category; used for all grammar decisions (O(1) int compare)
+//	Literal — the exact source text; used only when the value matters, e.g.:
+//	          - number literals: the digit string to be parsed to float64
+//	          - string literals: the content between the quotes (post-escape)
+//	          - identifiers: the variable/function name
+//	Line, Column — source coordinates for error messages ("5:12: unexpected token")
 type Token struct {
 	Type    TokenType // the token's category (see the TokenType constants above)
 	Literal string    // exact source text consumed to produce this token
@@ -614,7 +614,7 @@ var keywords = map[string]TokenType{
 // returns the keyword's TokenType if the word is a reserved BASIC keyword, or
 // TOKEN_IDENTIFIER if it is a user-defined name.
 //
-// Tutorial note — why upper-case normalisation happens here
+// # Tutorial note — why upper-case normalisation happens here
 //
 // Turbo BASIC is case-insensitive: "print", "Print", and "PRINT" are all the
 // same keyword. Rather than storing every possible case variant in the keywords

@@ -1,9 +1,10 @@
 package vm
 
-import ( "math"
+import (
+	"math"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/runtime"
+	"github.com/loabletech/go-basic/runtime"
 )
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 package vm
 
-import "github.com/loabletech/go-basic/internal/runtime"
+import "github.com/loabletech/go-basic/runtime"
 
 // ---------------------------------------------------------------------------
 // I/O opcode handlers

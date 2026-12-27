@@ -13,7 +13,7 @@ type ScreenStatement struct {
 	VisualPage  Expression
 }
 
-func (n *ScreenStatement) statementNode()      {}
+func (n *ScreenStatement) statementNode()       {}
 func (n *ScreenStatement) TokenLiteral() string { return "SCREEN" }
 func (n *ScreenStatement) Pos() Position        { return n.BasePos }
 
@@ -25,7 +25,7 @@ type ColorStatement struct {
 	Border     Expression
 }
 
-func (n *ColorStatement) statementNode()      {}
+func (n *ColorStatement) statementNode()       {}
 func (n *ColorStatement) TokenLiteral() string { return "COLOR" }
 func (n *ColorStatement) Pos() Position        { return n.BasePos }
 
@@ -39,7 +39,7 @@ type PsetStatement struct {
 	IsPreset bool
 }
 
-func (n *PsetStatement) statementNode()      {}
+func (n *PsetStatement) statementNode()       {}
 func (n *PsetStatement) TokenLiteral() string { return "PSET" }
 func (n *PsetStatement) Pos() Position        { return n.BasePos }
 
@@ -51,13 +51,13 @@ type LineStmt struct {
 	X2      Expression
 	Y2      Expression
 	Color   Expression
-	BoxMode string // "", "B", "BF"
+	BoxMode string     // "", "B", "BF"
 	Style   Expression // 16-bit line pattern, or nil
-	IsStep  bool   // STEP before the first point
-	IsStep2 bool   // STEP before the second point: relative to the first one
+	IsStep  bool       // STEP before the first point
+	IsStep2 bool       // STEP before the second point: relative to the first one
 }
 
-func (n *LineStmt) statementNode()      {}
+func (n *LineStmt) statementNode()       {}
 func (n *LineStmt) TokenLiteral() string { return "LINE" }
 func (n *LineStmt) Pos() Position        { return n.BasePos }
 
@@ -74,7 +74,7 @@ type CircleStmt struct {
 	IsStep  bool
 }
 
-func (n *CircleStmt) statementNode()      {}
+func (n *CircleStmt) statementNode()       {}
 func (n *CircleStmt) TokenLiteral() string { return "CIRCLE" }
 func (n *CircleStmt) Pos() Position        { return n.BasePos }
 
@@ -88,7 +88,7 @@ type PaintStmt struct {
 	IsStep      bool
 }
 
-func (n *PaintStmt) statementNode()      {}
+func (n *PaintStmt) statementNode()       {}
 func (n *PaintStmt) TokenLiteral() string { return "PAINT" }
 func (n *PaintStmt) Pos() Position        { return n.BasePos }
 
@@ -98,7 +98,7 @@ type DrawStmt struct {
 	CommandString Expression
 }
 
-func (n *DrawStmt) statementNode()      {}
+func (n *DrawStmt) statementNode()       {}
 func (n *DrawStmt) TokenLiteral() string { return "DRAW" }
 func (n *DrawStmt) Pos() Position        { return n.BasePos }
 
@@ -107,7 +107,7 @@ type BeepStatement struct {
 	BasePos Position
 }
 
-func (n *BeepStatement) statementNode()      {}
+func (n *BeepStatement) statementNode()       {}
 func (n *BeepStatement) TokenLiteral() string { return "BEEP" }
 func (n *BeepStatement) Pos() Position        { return n.BasePos }
 
@@ -118,7 +118,7 @@ type SoundStatement struct {
 	Duration  Expression
 }
 
-func (n *SoundStatement) statementNode()      {}
+func (n *SoundStatement) statementNode()       {}
 func (n *SoundStatement) TokenLiteral() string { return "SOUND" }
 func (n *SoundStatement) Pos() Position        { return n.BasePos }
 
@@ -128,7 +128,7 @@ type PlayStatement struct {
 	CommandString Expression
 }
 
-func (n *PlayStatement) statementNode()      {}
+func (n *PlayStatement) statementNode()       {}
 func (n *PlayStatement) TokenLiteral() string { return "PLAY" }
 func (n *PlayStatement) Pos() Position        { return n.BasePos }
 
@@ -139,7 +139,7 @@ type LocateStatement struct {
 	Col     Expression
 }
 
-func (n *LocateStatement) statementNode()      {}
+func (n *LocateStatement) statementNode()       {}
 func (n *LocateStatement) TokenLiteral() string { return "LOCATE" }
 func (n *LocateStatement) Pos() Position        { return n.BasePos }
 
@@ -149,7 +149,7 @@ type ClsStatement struct {
 	Mode    Expression // nil for default
 }
 
-func (n *ClsStatement) statementNode()      {}
+func (n *ClsStatement) statementNode()       {}
 func (n *ClsStatement) TokenLiteral() string { return "CLS" }
 func (n *ClsStatement) Pos() Position        { return n.BasePos }
 
@@ -169,7 +169,7 @@ type ViewStatement struct {
 	Bottom      Expression
 }
 
-func (n *ViewStatement) statementNode()      {}
+func (n *ViewStatement) statementNode()       {}
 func (n *ViewStatement) TokenLiteral() string { return "VIEW" }
 func (n *ViewStatement) Pos() Position        { return n.BasePos }
 
@@ -195,7 +195,7 @@ type SwapStatement struct {
 	Var2    Expression
 }
 
-func (n *SwapStatement) statementNode()      {}
+func (n *SwapStatement) statementNode()       {}
 func (n *SwapStatement) TokenLiteral() string { return "SWAP" }
 func (n *SwapStatement) Pos() Position        { return n.BasePos }
 
@@ -206,7 +206,7 @@ type IncrStatement struct {
 	Amount   Expression // nil means 1
 }
 
-func (n *IncrStatement) statementNode()      {}
+func (n *IncrStatement) statementNode()       {}
 func (n *IncrStatement) TokenLiteral() string { return "INCR" }
 func (n *IncrStatement) Pos() Position        { return n.BasePos }
 
@@ -217,7 +217,7 @@ type DecrStatement struct {
 	Amount   Expression // nil means 1
 }
 
-func (n *DecrStatement) statementNode()      {}
+func (n *DecrStatement) statementNode()       {}
 func (n *DecrStatement) TokenLiteral() string { return "DECR" }
 func (n *DecrStatement) Pos() Position        { return n.BasePos }
 
@@ -227,7 +227,7 @@ type RemStatement struct {
 	Text    string
 }
 
-func (n *RemStatement) statementNode()      {}
+func (n *RemStatement) statementNode()       {}
 func (n *RemStatement) TokenLiteral() string { return "REM" }
 func (n *RemStatement) Pos() Position        { return n.BasePos }
 
@@ -237,7 +237,7 @@ type LabelStatement struct {
 	Name    string
 }
 
-func (n *LabelStatement) statementNode()      {}
+func (n *LabelStatement) statementNode()       {}
 func (n *LabelStatement) TokenLiteral() string { return n.Name }
 func (n *LabelStatement) Pos() Position        { return n.BasePos }
 
@@ -247,7 +247,7 @@ type LineNumberStatement struct {
 	Number  int
 }
 
-func (n *LineNumberStatement) statementNode()      {}
+func (n *LineNumberStatement) statementNode()       {}
 func (n *LineNumberStatement) TokenLiteral() string { return "LINE_NUMBER" }
 func (n *LineNumberStatement) Pos() Position        { return n.BasePos }
 
@@ -257,7 +257,7 @@ type OnErrorGotoStatement struct {
 	Target  string // label name, or "0" to disable
 }
 
-func (n *OnErrorGotoStatement) statementNode()      {}
+func (n *OnErrorGotoStatement) statementNode()       {}
 func (n *OnErrorGotoStatement) TokenLiteral() string { return "ON ERROR GOTO" }
 func (n *OnErrorGotoStatement) Pos() Position        { return n.BasePos }
 
@@ -267,7 +267,7 @@ type ResumeStatement struct {
 	Type    string // "", "NEXT", or a label name
 }
 
-func (n *ResumeStatement) statementNode()      {}
+func (n *ResumeStatement) statementNode()       {}
 func (n *ResumeStatement) TokenLiteral() string { return "RESUME" }
 func (n *ResumeStatement) Pos() Position        { return n.BasePos }
 
@@ -277,7 +277,7 @@ type ErrorStatement struct {
 	Code    Expression
 }
 
-func (n *ErrorStatement) statementNode()      {}
+func (n *ErrorStatement) statementNode()       {}
 func (n *ErrorStatement) TokenLiteral() string { return "ERROR" }
 func (n *ErrorStatement) Pos() Position        { return n.BasePos }
 
@@ -289,7 +289,7 @@ type OnEventGosubStatement struct {
 	Target     string
 }
 
-func (n *OnEventGosubStatement) statementNode()      {}
+func (n *OnEventGosubStatement) statementNode()       {}
 func (n *OnEventGosubStatement) TokenLiteral() string { return "ON" }
 func (n *OnEventGosubStatement) Pos() Position        { return n.BasePos }
 
@@ -300,7 +300,7 @@ type PokeStatement struct {
 	Value   Expression
 }
 
-func (n *PokeStatement) statementNode()      {}
+func (n *PokeStatement) statementNode()       {}
 func (n *PokeStatement) TokenLiteral() string { return "POKE" }
 func (n *PokeStatement) Pos() Position        { return n.BasePos }
 
@@ -311,7 +311,7 @@ type OnComputedGotoStatement struct {
 	Targets []string
 }
 
-func (n *OnComputedGotoStatement) statementNode()      {}
+func (n *OnComputedGotoStatement) statementNode()       {}
 func (n *OnComputedGotoStatement) TokenLiteral() string { return "ON GOTO" }
 func (n *OnComputedGotoStatement) Pos() Position        { return n.BasePos }
 
@@ -322,7 +322,7 @@ type OnComputedGosubStatement struct {
 	Targets []string
 }
 
-func (n *OnComputedGosubStatement) statementNode()      {}
+func (n *OnComputedGosubStatement) statementNode()       {}
 func (n *OnComputedGosubStatement) TokenLiteral() string { return "ON GOSUB" }
 func (n *OnComputedGosubStatement) Pos() Position        { return n.BasePos }
 
@@ -332,7 +332,7 @@ type RandomizeStatement struct {
 	Seed    Expression // nil means RANDOMIZE with no arg (use timer)
 }
 
-func (s *RandomizeStatement) statementNode()      {}
+func (s *RandomizeStatement) statementNode()       {}
 func (s *RandomizeStatement) TokenLiteral() string { return "RANDOMIZE" }
 func (s *RandomizeStatement) Pos() Position        { return s.BasePos }
 
@@ -349,7 +349,7 @@ type GraphicsGetStatement struct {
 	IsStep2  bool       // STEP before the second point: relative to the first one
 }
 
-func (n *GraphicsGetStatement) statementNode()      {}
+func (n *GraphicsGetStatement) statementNode()       {}
 func (n *GraphicsGetStatement) TokenLiteral() string { return "GET" }
 func (n *GraphicsGetStatement) Pos() Position        { return n.BasePos }
 
@@ -364,7 +364,7 @@ type GraphicsPutStatement struct {
 	IsStep   bool
 }
 
-func (n *GraphicsPutStatement) statementNode()      {}
+func (n *GraphicsPutStatement) statementNode()       {}
 func (n *GraphicsPutStatement) TokenLiteral() string { return "PUT" }
 func (n *GraphicsPutStatement) Pos() Position        { return n.BasePos }
 
@@ -377,6 +377,6 @@ type PaletteStatement struct {
 	Array   Expression // only for USING: an array, or its element to start at
 }
 
-func (n *PaletteStatement) statementNode()      {}
+func (n *PaletteStatement) statementNode()       {}
 func (n *PaletteStatement) TokenLiteral() string { return "PALETTE" }
 func (n *PaletteStatement) Pos() Position        { return n.BasePos }

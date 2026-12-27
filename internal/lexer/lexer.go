@@ -99,13 +99,14 @@ func New(input string) *Lexer {
 // "two-pointer sliding window" and is a classic technique for implementing
 // one-character lookahead without a separate buffer:
 //
-//   pos      — points at the byte currently stored in l.ch (already read)
-//   readPos  — points at the NEXT byte to be read
+//	pos      — points at the byte currently stored in l.ch (already read)
+//	readPos  — points at the NEXT byte to be read
 //
 // After readChar() returns:
-//   old readPos → new pos
-//   new readPos → old readPos + 1
-//   l.ch        → the byte at new pos (or 0 if past end)
+//
+//	old readPos → new pos
+//	new readPos → old readPos + 1
+//	l.ch        → the byte at new pos (or 0 if past end)
 //
 // Setting l.ch = 0 at end-of-input is a sentinel value (NUL byte). All
 // character-class predicates (isLetter, isDigit) return false for 0, so the
@@ -133,10 +134,10 @@ func (l *Lexer) atEOF() bool { return l.pos >= len(l.input) }
 // This is the one-character lookahead that lets the lexer resolve ambiguities
 // involving two-character tokens:
 //
-//   '<'  followed by '>'  → TOKEN_NE  ("<>")
-//   '<'  followed by '='  → TOKEN_LE  ("<=")
-//   '&'  followed by 'H'  → start of hex literal ("&H...")
-//   first digit of float  → peek after '.' to distinguish "1.5" from ".."
+//	'<'  followed by '>'  → TOKEN_NE  ("<>")
+//	'<'  followed by '='  → TOKEN_LE  ("<=")
+//	'&'  followed by 'H'  → start of hex literal ("&H...")
+//	first digit of float  → peek after '.' to distinguish "1.5" from ".."
 //
 // peekChar() reads directly from l.input[l.readPos] without modifying pos,
 // readPos, or ch, so the cursor position is unchanged after the call. The
@@ -469,9 +470,9 @@ func (l *Lexer) readNumber() Token {
 // Turbo BASIC uses an '&' prefix followed by a radix letter to write integer
 // constants in bases other than 10:
 //
-//   &Hnn  – hexadecimal (base 16): digits 0-9, A-F
-//   &Onn  – octal       (base  8): digits 0-7
-//   &Bnn  – binary      (base  2): digits 0-1
+//	&Hnn  – hexadecimal (base 16): digits 0-9, A-F
+//	&Onn  – octal       (base  8): digits 0-7
+//	&Bnn  – binary      (base  2): digits 0-1
 //
 // The dispatch in NextToken already confirmed that the character after '&' is
 // one of H/h/O/o/B/b, so this function can unconditionally consume '&' and
@@ -681,9 +682,9 @@ func (l *Lexer) readMetacommand() Token {
 //
 // For example, when the current character is '<':
 //
-//   peekChar() == '>'  → consume both, emit TOKEN_NE (literal "<>")
-//   peekChar() == '='  → consume both, emit TOKEN_LE (literal "<=")
-//   anything else      → consume only '<', emit TOKEN_LT (literal "<")
+//	peekChar() == '>'  → consume both, emit TOKEN_NE (literal "<>")
+//	peekChar() == '='  → consume both, emit TOKEN_LE (literal "<=")
+//	anything else      → consume only '<', emit TOKEN_LT (literal "<")
 //
 // This eager (maximal-munch) strategy — always consume the longest valid token
 // — is the standard rule for lexers and prevents ambiguity.

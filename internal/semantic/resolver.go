@@ -104,21 +104,22 @@ func NewResolver(prog *ast.Program) *Resolver {
 // Pass 1 (forward declarations) solves the "forward reference" problem: in
 // BASIC, a program can call a SUB before the SUB is defined in the source file:
 //
-//   CALL MySub()         ' call appears before definition
-//   ...
-//   SUB MySub()          ' definition is here
-//   END SUB
+//	CALL MySub()         ' call appears before definition
+//	...
+//	SUB MySub()          ' definition is here
+//	END SUB
 //
 // If we tried to resolve "MySub" in a single forward pass, we would reach the
 // CALL before we have registered "MySub" as a symbol, and we would incorrectly
 // report it as undefined.
 //
 // The two-pass solution:
-//   Pass 1: scan the entire program and register all SUB, FUNCTION, LABEL, and
-//           DEF FN declarations in the global scope. After this pass, every
-//           callable name is known.
-//   Pass 2: walk every statement in full. When we encounter the CALL, "MySub"
-//           is already in the symbol table from Pass 1, so it resolves correctly.
+//
+//	Pass 1: scan the entire program and register all SUB, FUNCTION, LABEL, and
+//	        DEF FN declarations in the global scope. After this pass, every
+//	        callable name is known.
+//	Pass 2: walk every statement in full. When we encounter the CALL, "MySub"
+//	        is already in the symbol table from Pass 1, so it resolves correctly.
 //
 // Two-pass analysis is a standard technique in compilers. Languages that
 // require forward declarations (like early C) sidestep the problem by making

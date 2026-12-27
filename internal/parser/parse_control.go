@@ -12,9 +12,9 @@ import (
 // The disambiguation between the two forms is made by looking at the token
 // immediately after THEN:
 //
-//   IF cond THEN<EOL>   → block form  (THEN is the last token on the line,
-//                         apart from a comment)
-//   IF cond THEN stmt   → single-line (THEN is followed by something else)
+//	IF cond THEN<EOL>   → block form  (THEN is the last token on the line,
+//	                      apart from a comment)
+//	IF cond THEN stmt   → single-line (THEN is followed by something else)
 //
 // A single token of lookahead (curToken after advancing past THEN) is enough
 // to make this decision — a classic example of LL(1) parsing where one token

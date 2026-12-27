@@ -385,8 +385,8 @@ func (g *CodeGenerator) emitUnaryExpr(e *ast.UnaryExpr) string {
 // BASIC has a large library of built-in functions (ABS, SIN, LEFT$, etc.)
 // that must be available in every program.  In a native-code compiler these
 // would be part of the language runtime linked directly into the binary.  In
-// this transpiler they live in the separate "internal/runtime" (aliased "rt")
-// package, which is unconditionally imported into every generated file.
+// this transpiler they live in the separate runtime package (aliased "rt"),
+// which is unconditionally imported into every generated file.
 //
 // The dispatch strategy is a large switch on the upper-cased function name.
 // Each known built-in case emits the corresponding "rt.FuncName(…)" call,
@@ -408,13 +408,13 @@ func (g *CodeGenerator) emitUnaryExpr(e *ast.UnaryExpr) string {
 // library calls. In the generated Go, there is no such built-in support, so
 // we need a bridge.
 //
-// The bridge is the internal/runtime package. It is a purpose-built Go library
+// The bridge is the runtime package. It is a purpose-built Go library
 // that implements all BASIC built-ins as regular Go functions. This approach is
 // called a "runtime library" pattern and is used by virtually all compilers and
 // transpilers:
 //   - C has libc (printf, malloc, strcpy, ...)
 //   - Java has java.lang (Math, String, ...)
-//   - This transpiler has internal/runtime (rt.Sin, rt.Left, rt.Chr, ...)
+//   - This transpiler has runtime (rt.Sin, rt.Left, rt.Chr, ...)
 //
 // The emitFunctionCall switch is the mapping table between the BASIC built-in
 // name and its runtime equivalent. For functions where the mapping is trivial

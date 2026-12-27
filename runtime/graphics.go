@@ -738,8 +738,8 @@ func Draw(cmd string) {
 		}
 
 		// Check for B (blank/no-draw) or N (no-advance) prefix
-		noMove := false   // N prefix: draw but return to start
-		noDraw := false   // B prefix: move but don't draw
+		noMove := false // N prefix: draw but return to start
+		noDraw := false // B prefix: move but don't draw
 		startX := s.CursorX
 		startY := s.CursorY
 
@@ -1154,11 +1154,12 @@ func ViewPrint(top, bottom float64) {
 // for the current screen mode, matching QBasic's GET/PUT array format.
 //
 // QBasic stores sprite data in a planar format for EGA/VGA modes:
-//   SCREEN 1  (CGA):   2 bits/pixel/plane, 1 plane
-//   SCREEN 2  (CGA):   1 bit/pixel/plane,  1 plane
-//   SCREEN 7  (EGA):   1 bit/pixel/plane,  4 planes
-//   SCREEN 8,9,12 (EGA/VGA16): 1 bit/pixel/plane, 4 planes
-//   SCREEN 13 (VGA256): 8 bits/pixel/plane, 1 plane
+//
+//	SCREEN 1  (CGA):   2 bits/pixel/plane, 1 plane
+//	SCREEN 2  (CGA):   1 bit/pixel/plane,  1 plane
+//	SCREEN 7  (EGA):   1 bit/pixel/plane,  4 planes
+//	SCREEN 8,9,12 (EGA/VGA16): 1 bit/pixel/plane, 4 planes
+//	SCREEN 13 (VGA256): 8 bits/pixel/plane, 1 plane
 func screenPlaneInfo() (bppPerPlane int, planes int) {
 	switch CurrentScreen.Mode {
 	case 1:
@@ -1211,7 +1212,9 @@ func GraphicsGet[T SpriteElement](fx1, fy1, fx2, fy2 float64, arr *[]T) {
 }
 
 // SpriteElement is an element type of the arrays of GET and PUT.
-type SpriteElement interface{ int16 | int32 | float32 | float64 }
+type SpriteElement interface {
+	int16 | int32 | float32 | float64
+}
 
 // graphicsGet is GraphicsGet for []int32. It returns the number of bytes used.
 func graphicsGet(fx1, fy1, fx2, fy2 float64, arr *[]int32) int {

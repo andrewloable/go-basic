@@ -16,10 +16,10 @@ internal/
   semantic/          Type inference, symbol table
   codegen/           Go transpiler: AST → .go source files
   vm/                Bytecode compiler + stack-based VM interpreter
-  runtime/           Go runtime library (math, strings, I/O, files, errors)
   integration/       Integration tests
   testutil/          Shared test utilities
   benchmark/         Performance benchmarks
+runtime/             Go runtime library (math, strings, I/O, files, errors), imported by generated code
 testdata/bas/        65 Turbo BASIC source programs
 examples/            Generated Go output files
 docs/                Project documentation
@@ -28,7 +28,7 @@ docs/                Project documentation
 ## Key Conventions
 
 - **Name mangling**: BASIC `%→_pct`, `&→_lng`, `!→_sng`, `#→_dbl`, `$→_str`. Go reserved words get `b_` prefix.
-- **Runtime prefix**: `rt` import alias for `internal/runtime` calls (e.g., `rt.Sin()`, `rt.Left()`).
+- **Runtime prefix**: `rt` import alias for `runtime` calls (e.g., `rt.Sin()`, `rt.Left()`).
 - **Type mapping**: `%→int16`, `&→int32`, `!→float32`, `#→float64`, `$→string`, default `float32`.
 - **Test**: `go test ./...` runs all 10 test packages. Parser has 24 regression tests (TestRegression*).
 - **Build**: `go build ./cmd/basicc/` then `./basicc transpile testdata/bas/hello.bas`.

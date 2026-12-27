@@ -37,7 +37,7 @@ func TestEmptyProgram(t *testing.T) {
 		t.Error("output missing 'func main()'")
 	}
 	// Should import the runtime.
-	if !strings.Contains(out, `rt "github.com/loabletech/go-basic/internal/runtime"`) {
+	if !strings.Contains(out, `rt "github.com/loabletech/go-basic/runtime"`) {
 		t.Error("output missing runtime import")
 	}
 }

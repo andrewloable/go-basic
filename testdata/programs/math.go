@@ -5,7 +5,7 @@ import (
 	"math"
 	"os"
 
-	rt "github.com/loabletech/go-basic/internal/runtime"
+	rt "github.com/loabletech/go-basic/runtime"
 )
 
 // Suppress unused import warnings.

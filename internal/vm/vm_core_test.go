@@ -13,11 +13,11 @@ func TestPushPop(t *testing.T) {
 	chunk := makeChunk(
 		[]Value{IntVal(42), FloatVal(3.14), StringVal("hello")},
 		[]Instruction{
-			{Op: OpPush, Operand: 0},  // push 42
-			{Op: OpPush, Operand: 1},  // push 3.14
-			{Op: OpPush, Operand: 2},  // push "hello"
-			{Op: OpPop},               // pop "hello"
-			{Op: OpPop},               // pop 3.14
+			{Op: OpPush, Operand: 0}, // push 42
+			{Op: OpPush, Operand: 1}, // push 3.14
+			{Op: OpPush, Operand: 2}, // push "hello"
+			{Op: OpPop},              // pop "hello"
+			{Op: OpPop},              // pop 3.14
 			{Op: OpHalt},
 		},
 	)
@@ -74,9 +74,9 @@ func TestLoadStore(t *testing.T) {
 	chunk := makeChunk(
 		[]Value{IntVal(42), StringVal("x")},
 		[]Instruction{
-			{Op: OpPush, Operand: 0},   // push 42
-			{Op: OpStore, Operand: 1},  // store into "x"
-			{Op: OpLoad, Operand: 1},   // load "x"
+			{Op: OpPush, Operand: 0},  // push 42
+			{Op: OpStore, Operand: 1}, // store into "x"
+			{Op: OpLoad, Operand: 1},  // load "x"
 			{Op: OpHalt},
 		},
 	)

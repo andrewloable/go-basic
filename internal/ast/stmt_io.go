@@ -14,7 +14,7 @@ type PrintStatement struct {
 	IsWrite        bool       // WRITE: commas between the values and quoted strings
 }
 
-func (n *PrintStatement) statementNode()      {}
+func (n *PrintStatement) statementNode()       {}
 func (n *PrintStatement) TokenLiteral() string { return "PRINT" }
 func (n *PrintStatement) Pos() Position        { return n.BasePos }
 
@@ -24,7 +24,7 @@ type DataStatement struct {
 	Values  []Expression
 }
 
-func (n *DataStatement) statementNode()      {}
+func (n *DataStatement) statementNode()       {}
 func (n *DataStatement) TokenLiteral() string { return "DATA" }
 func (n *DataStatement) Pos() Position        { return n.BasePos }
 
@@ -41,7 +41,7 @@ type ReadStatement struct {
 	StayOnLine  bool   // INPUT ; x: the Enter key does not move the cursor
 }
 
-func (n *ReadStatement) statementNode()      {}
+func (n *ReadStatement) statementNode()       {}
 func (n *ReadStatement) TokenLiteral() string { return "READ" }
 func (n *ReadStatement) Pos() Position        { return n.BasePos }
 
@@ -51,7 +51,7 @@ type RestoreStatement struct {
 	Target  string // label or empty
 }
 
-func (n *RestoreStatement) statementNode()      {}
+func (n *RestoreStatement) statementNode()       {}
 func (n *RestoreStatement) TokenLiteral() string { return "RESTORE" }
 func (n *RestoreStatement) Pos() Position        { return n.BasePos }
 
@@ -64,7 +64,7 @@ type OpenStatement struct {
 	RecLen   Expression
 }
 
-func (n *OpenStatement) statementNode()      {}
+func (n *OpenStatement) statementNode()       {}
 func (n *OpenStatement) TokenLiteral() string { return "OPEN" }
 func (n *OpenStatement) Pos() Position        { return n.BasePos }
 
@@ -74,7 +74,7 @@ type CloseStatement struct {
 	FileNums []Expression // nil = close all
 }
 
-func (n *CloseStatement) statementNode()      {}
+func (n *CloseStatement) statementNode()       {}
 func (n *CloseStatement) TokenLiteral() string { return "CLOSE" }
 func (n *CloseStatement) Pos() Position        { return n.BasePos }
 
@@ -87,7 +87,7 @@ type FileInputStatement struct {
 	IsBinaryGet bool // true when this came from GET$ (binary read)
 }
 
-func (n *FileInputStatement) statementNode()      {}
+func (n *FileInputStatement) statementNode()       {}
 func (n *FileInputStatement) TokenLiteral() string { return "INPUT#" }
 func (n *FileInputStatement) Pos() Position        { return n.BasePos }
 
@@ -102,7 +102,7 @@ type FilePrintStatement struct {
 	IsBinaryPut    bool // true when this came from PUT$ (binary write)
 }
 
-func (n *FilePrintStatement) statementNode()      {}
+func (n *FilePrintStatement) statementNode()       {}
 func (n *FilePrintStatement) TokenLiteral() string { return "PRINT#" }
 func (n *FilePrintStatement) Pos() Position        { return n.BasePos }
 
@@ -113,7 +113,7 @@ type FileWriteStatement struct {
 	Expressions []Expression
 }
 
-func (n *FileWriteStatement) statementNode()      {}
+func (n *FileWriteStatement) statementNode()       {}
 func (n *FileWriteStatement) TokenLiteral() string { return "WRITE#" }
 func (n *FileWriteStatement) Pos() Position        { return n.BasePos }
 
@@ -125,7 +125,7 @@ type GetStatement struct {
 	Variable    Expression
 }
 
-func (n *GetStatement) statementNode()      {}
+func (n *GetStatement) statementNode()       {}
 func (n *GetStatement) TokenLiteral() string { return "GET" }
 func (n *GetStatement) Pos() Position        { return n.BasePos }
 
@@ -137,7 +137,7 @@ type PutStatement struct {
 	Variable    Expression
 }
 
-func (n *PutStatement) statementNode()      {}
+func (n *PutStatement) statementNode()       {}
 func (n *PutStatement) TokenLiteral() string { return "PUT" }
 func (n *PutStatement) Pos() Position        { return n.BasePos }
 
@@ -148,7 +148,7 @@ type SeekStatement struct {
 	Position Expression
 }
 
-func (n *SeekStatement) statementNode()      {}
+func (n *SeekStatement) statementNode()       {}
 func (n *SeekStatement) TokenLiteral() string { return "SEEK" }
 func (n *SeekStatement) Pos() Position        { return n.BasePos }
 
@@ -159,7 +159,7 @@ type FieldStatement struct {
 	Fields  []FieldDef
 }
 
-func (n *FieldStatement) statementNode()      {}
+func (n *FieldStatement) statementNode()       {}
 func (n *FieldStatement) TokenLiteral() string { return "FIELD" }
 func (n *FieldStatement) Pos() Position        { return n.BasePos }
 
@@ -179,7 +179,7 @@ type LsetStatement struct {
 	Value    Expression
 }
 
-func (n *LsetStatement) statementNode()      {}
+func (n *LsetStatement) statementNode()       {}
 func (n *LsetStatement) TokenLiteral() string { return "LSET" }
 func (n *LsetStatement) Pos() Position        { return n.BasePos }
 
@@ -191,7 +191,7 @@ type RsetStatement struct {
 	Value    Expression
 }
 
-func (n *RsetStatement) statementNode()      {}
+func (n *RsetStatement) statementNode()       {}
 func (n *RsetStatement) TokenLiteral() string { return "RSET" }
 func (n *RsetStatement) Pos() Position        { return n.BasePos }
 
@@ -201,7 +201,7 @@ type KillStatement struct {
 	Filename Expression
 }
 
-func (n *KillStatement) statementNode()      {}
+func (n *KillStatement) statementNode()       {}
 func (n *KillStatement) TokenLiteral() string { return "KILL" }
 func (n *KillStatement) Pos() Position        { return n.BasePos }
 
@@ -212,7 +212,7 @@ type NameStatement struct {
 	NewName Expression
 }
 
-func (n *NameStatement) statementNode()      {}
+func (n *NameStatement) statementNode()       {}
 func (n *NameStatement) TokenLiteral() string { return "NAME" }
 func (n *NameStatement) Pos() Position        { return n.BasePos }
 
@@ -222,7 +222,7 @@ type ChdirStatement struct {
 	Path    Expression
 }
 
-func (n *ChdirStatement) statementNode()      {}
+func (n *ChdirStatement) statementNode()       {}
 func (n *ChdirStatement) TokenLiteral() string { return "CHDIR" }
 func (n *ChdirStatement) Pos() Position        { return n.BasePos }
 
@@ -232,7 +232,7 @@ type MkdirStatement struct {
 	Path    Expression
 }
 
-func (n *MkdirStatement) statementNode()      {}
+func (n *MkdirStatement) statementNode()       {}
 func (n *MkdirStatement) TokenLiteral() string { return "MKDIR" }
 func (n *MkdirStatement) Pos() Position        { return n.BasePos }
 
@@ -242,6 +242,6 @@ type RmdirStatement struct {
 	Path    Expression
 }
 
-func (n *RmdirStatement) statementNode()      {}
+func (n *RmdirStatement) statementNode()       {}
 func (n *RmdirStatement) TokenLiteral() string { return "RMDIR" }
 func (n *RmdirStatement) Pos() Position        { return n.BasePos }

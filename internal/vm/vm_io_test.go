@@ -71,10 +71,10 @@ func TestDataReadRestore(t *testing.T) {
 	chunk := makeChunk(
 		[]Value{StringVal("a"), StringVal("b")},
 		[]Instruction{
-			{Op: OpRead, Operand: 0},    // read into "a"
-			{Op: OpRead, Operand: 1},    // read into "b"
+			{Op: OpRead, Operand: 0},     // read into "a"
+			{Op: OpRead, Operand: 1},     // read into "b"
 			{Op: OpRestore, Operand: -1}, // restore to beginning
-			{Op: OpRead, Operand: 0},    // read into "a" again
+			{Op: OpRead, Operand: 0},     // read into "a" again
 			{Op: OpHalt},
 		},
 	)

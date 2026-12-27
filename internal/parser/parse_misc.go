@@ -193,10 +193,10 @@ func (p *Parser) parsePaletteStatement() ast.Statement {
 // immediately know what construct it is looking at. It delegates here to
 // disambiguate:
 //
-//   Integer token     → line number statement (old-style BASIC line numbering)
-//   WRITE# / GET$ / PUT$ → special file I/O forms fused with a suffix token
-//   identifier = expr → assignment (handled by parseAssignment)
-//   identifier args   → implicit sub-call without CALL keyword (same as CALL)
+//	Integer token     → line number statement (old-style BASIC line numbering)
+//	WRITE# / GET$ / PUT$ → special file I/O forms fused with a suffix token
+//	identifier = expr → assignment (handled by parseAssignment)
+//	identifier args   → implicit sub-call without CALL keyword (same as CALL)
 //
 // The file I/O special cases (WRITE#, GET$, PUT$) arise because the lexer
 // attaches the '#' or '$' character to the keyword as a type suffix, producing
@@ -318,15 +318,15 @@ func newCall(pos ast.Position, name string, args []ast.Expression) ast.Statement
 // (END IF, END SELECT, END SUB, END FUNCTION, END DEF, END TYPE).
 // A bare END on its own line is a program-termination statement, not a block closer.
 //
-// Tutorial note — why END is ambiguous
+// # Tutorial note — why END is ambiguous
 //
 // "END" in BASIC has two completely different meanings:
 //
-//   1. Program terminator:   END          (stops the program, like os.Exit)
-//   2. Block closer:         END IF       (closes an IF block)
-//                            END SUB      (closes a SUB declaration)
-//                            END FUNCTION (closes a FUNCTION declaration)
-//                            … and so on
+//  1. Program terminator:   END          (stops the program, like os.Exit)
+//  2. Block closer:         END IF       (closes an IF block)
+//     END SUB      (closes a SUB declaration)
+//     END FUNCTION (closes a FUNCTION declaration)
+//     … and so on
 //
 // The parser must look one token ahead (peekToken) to tell the two cases apart.
 // isEndBlock() encapsulates this lookahead so that parseBlockUntil() can call
@@ -354,10 +354,10 @@ func (p *Parser) isEndBlock() bool {
 // and in each case the caller passes the specific token(s) that mark the end
 // of that block:
 //
-//   parseBlockUntil(TOKEN_NEXT)          → reads the body of a FOR loop
-//   parseBlockUntil(TOKEN_WEND)          → reads the body of a WHILE loop
-//   parseBlockUntil(TOKEN_END)           → reads the body of a SUB or FUNCTION
-//   parseBlockUntil(TOKEN_ELSE, TOKEN_ELSEIF, TOKEN_END) → reads an IF branch
+//	parseBlockUntil(TOKEN_NEXT)          → reads the body of a FOR loop
+//	parseBlockUntil(TOKEN_WEND)          → reads the body of a WHILE loop
+//	parseBlockUntil(TOKEN_END)           → reads the body of a SUB or FUNCTION
+//	parseBlockUntil(TOKEN_ELSE, TOKEN_ELSEIF, TOKEN_END) → reads an IF branch
 //
 // The variadic terminators ...TokenType design allows different constructs to
 // share a single generic block reader without creating separate specialised

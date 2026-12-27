@@ -15,7 +15,7 @@ becomes:
 ```go
 package main
 
-import rt "github.com/loabletech/go-basic/internal/runtime"
+import rt "github.com/loabletech/go-basic/runtime"
 
 func main() {
     rt.Out.Item("HELLO WORLD")
@@ -130,6 +130,8 @@ Transpiles the `.bas` file to Go and builds it into a standalone executable in o
 ./gorilla
 ```
 
+`compile` works in any directory: the tool contains the sources of the runtime library. It needs the [Go toolchain](https://go.dev/dl/). The first compile on a computer also needs network access (or a filled Go module cache), because Go downloads the Ebiten and Oto modules, and it takes longer than later ones.
+
 #### `transpile` — Transpile to Go source code
 
 Generates Go source code from a BASIC program. Useful for inspecting the generated code, making manual edits, or integrating into a larger Go project.
@@ -173,10 +175,12 @@ If you prefer to transpile and build separately (e.g., to customize the Go code 
 mkdir myproject && cd myproject
 go mod init myapp
 ../go-basic transpile ../examples/gorilla.bas -o main.go
-go mod edit -require github.com/loabletech/go-basic@latest
+go get github.com/loabletech/go-basic/runtime@latest
 go build -o myapp .
 ./myapp
 ```
+
+This works only with a published version of go-basic that has the package `github.com/loabletech/go-basic/runtime`. In older versions the package was internal, and Go does not let other modules import it. Without such a version, use `go-basic compile`.
 
 ## How It Works
 
@@ -196,7 +200,7 @@ Source (.bas)  →  Lexer  →  Parser  →  Semantic Analysis  →  Code Genera
 
 **Code Generator** (`internal/codegen/`) — Tree-walking transpiler that emits Go source code. Maps BASIC constructs to Go equivalents. Uses a runtime library for BASIC-specific features.
 
-**Runtime** (`internal/runtime/`) — Pure Go implementations of BASIC builtins: math functions, string operations, file I/O, formatted output, and system functions.
+**Runtime** (`runtime/`) — Pure Go implementations of BASIC builtins: math functions, string operations, file I/O, formatted output, and system functions.
 
 **Bytecode VM** (`internal/vm/`) — Alternative backend. Compiles AST to stack-based bytecode and interprets it directly.
 
@@ -204,6 +208,8 @@ Source (.bas)  →  Lexer  →  Parser  →  Semantic Analysis  →  Code Genera
 
 ```
 main.go               CLI entry point (transpile / compile)
+compile.go            Builds a generated program in a temporary module
+embed.go              Runtime sources that are embedded in the tool
 internal/
   lexer/              Tokenizer
   parser/             Recursive descent + Pratt parser
@@ -211,17 +217,17 @@ internal/
   semantic/           Type inference and symbol table
   codegen/            Go code generator (transpiler)
   vm/                 Bytecode compiler and interpreter
-  runtime/            BASIC runtime library
-    math.go           ABS, SIN, SQR, RND, etc.
-    strings.go        LEFT$, MID$, CHR$, STR$, etc.
-    print.go          PRINT items, zones and number text
-    io.go             PRINT USING, LOCATE, CLS, COLOR
-    fileio.go         File I/O (OPEN, CLOSE, PRINT#, etc.)
-    graphics.go       SCREEN, PSET, LINE, CIRCLE, PAINT, GET/PUT, etc.
-    system.go         TIMER, DATE$, ENVIRON$, etc.
-    errors.go         ON ERROR / RESUME support
   integration/        End-to-end tests
   benchmark/          Performance benchmarks
+runtime/              BASIC runtime library, imported by generated programs
+  math.go             ABS, SIN, SQR, RND, etc.
+  strings.go          LEFT$, MID$, CHR$, STR$, etc.
+  print.go            PRINT items, zones and number text
+  io.go               PRINT USING, LOCATE, CLS, COLOR
+  fileio.go           File I/O (OPEN, CLOSE, PRINT#, etc.)
+  graphics.go         SCREEN, PSET, LINE, CIRCLE, PAINT, GET/PUT, etc.
+  system.go           TIMER, DATE$, ENVIRON$, etc.
+  errors.go           ON ERROR / RESUME support
 examples/             BASIC source programs and generated Go output
 docs/                 Documentation
 images/               Screenshots and demos

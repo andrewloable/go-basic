@@ -1,0 +1,3 @@
+# Windows must check out the same bytes as the other systems: tests compare
+# generated text with the .expected files, and the runtime sources are embedded.
+* text=auto eol=lf

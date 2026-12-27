@@ -159,7 +159,7 @@ func (r *Resolver) addError(line, col int, format string, args ...interface{}) {
 // resolveElementType determines the DataType from an AS type keyword, a type
 // suffix, or the default resolution rules.
 //
-// TUTORIAL — Multiple ways to declare a type in BASIC
+// # TUTORIAL — Multiple ways to declare a type in BASIC
 //
 // BASIC offers three ways to specify the type of a variable or array element:
 //

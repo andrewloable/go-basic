@@ -115,6 +115,7 @@ READ B!
 
 	t.Logf("Generated code:\n%s", out)
 }
+
 // TestBinaryExprTypePromotion verifies that emitBinaryExpr inserts widening
 // casts when operands have mismatched numeric types.
 func TestBinaryExprTypePromotion(t *testing.T) {
