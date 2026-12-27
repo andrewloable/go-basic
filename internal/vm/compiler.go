@@ -122,6 +122,7 @@ type Compiler struct {
 	shared     map[string]bool // names that every SUB/FUNCTION shares (DIM SHARED)
 	arrayNames map[string]bool // names declared as arrays anywhere
 	refTemps   int             // counter for by-reference temporaries
+	storing    bool            // see asTarget
 	temps      int             // counter for the temporaries of newTemp
 
 	// Declared types, by the constant pool index of the variable (see compile_types.go).

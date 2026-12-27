@@ -49,6 +49,9 @@ func (c *checker) constType(s *checkScope, name string) valueType {
 func (c *checker) constStatement(s *checkScope, st *ast.ConstStatement) {
 	name := strings.ToUpper(st.Name)
 	c.printable(s, st.Value)
+	if id := c.variableIn(s, st.Value); id != nil {
+		c.errorf(id.BasePos, "the value is not a constant expression: %s is no constant", id.Name+id.TypeSuffix)
+	}
 	if p := c.procedureNamed(name); p != nil {
 		c.duplicateProc(st.BasePos, st.Name, p)
 	} else if s.params[name] {
@@ -124,12 +127,22 @@ func (c *checker) stringLength(s *checkScope, e ast.Expression) {
 	}
 }
 
-// variableIn returns a name in the expression that is no constant, or nil.
+// variableIn returns a name in the expression that is no constant and no
+// built-in function, or nil.
 func (c *checker) variableIn(s *checkScope, e ast.Expression) *ast.Identifier {
 	switch e := e.(type) {
 	case *ast.Identifier:
-		if s.constant(strings.ToUpper(e.Name+e.TypeSuffix)) == nil {
+		name := strings.ToUpper(e.Name + e.TypeSuffix)
+		if _, builtin := builtinVariable(name); !builtin && s.constant(name) == nil {
 			return e
+		}
+	case *ast.ArrayAccess:
+		return &ast.Identifier{BasePos: e.BasePos, Name: e.Name, TypeSuffix: e.TypeSuffix}
+	case *ast.FunctionCall:
+		for _, arg := range e.Args {
+			if id := c.variableIn(s, arg); id != nil {
+				return id
+			}
 		}
 	case *ast.GroupExpr:
 		return c.variableIn(s, e.Inner)

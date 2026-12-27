@@ -99,8 +99,8 @@ type Parser struct {
 
 	recs recordNames // variables of a TYPE, see records.go
 
-	defaultSuffix map[ast.Position]bool // names that lose their suffix, see names.go
-	injected      []lexer.Token         // tokens to read before the next one of l
+	defaultSuffix map[ast.Position]string // names that get another suffix, see names.go
+	injected      []lexer.Token           // tokens to read before the next one of l
 
 	ownNames map[string]bool // see scanOwnNames
 	skipping bool            // in a $IF branch that is not compiled
@@ -206,9 +206,11 @@ func (p *Parser) nextToken() {
 		// (TYPE fields, FN names). It stays in the literal: A% and A$ differ.
 		base := strings.TrimRight(p.peekRaw, "%&!#$")
 		p.peekToken.Literal = p.spell(base)
-		if !p.defaultSuffix[ast.Position{Line: p.peekToken.Line, Column: p.peekToken.Column}] {
-			p.peekToken.Literal += p.peekRaw[len(base):]
+		suffix, changed := p.defaultSuffix[ast.Position{Line: p.peekToken.Line, Column: p.peekToken.Column}]
+		if !changed {
+			suffix = p.peekRaw[len(base):]
 		}
+		p.peekToken.Literal += suffix
 	}
 }
 

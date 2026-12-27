@@ -423,6 +423,8 @@ func (p *Parser) parseStatement() ast.Statement {
 		pos := p.curPos()
 		p.nextToken()
 		return &ast.RemStatement{BasePos: pos, Text: "TROFF"}
+	case lexer.TOKEN_KEY:
+		return p.parseKeyStatement()
 	case lexer.TOKEN_POKE:
 		return p.parsePokeStatement()
 	case lexer.TOKEN_WIDTH:

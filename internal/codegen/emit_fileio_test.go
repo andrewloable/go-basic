@@ -322,8 +322,8 @@ func TestEmitFileInputLineInputNumeric(t *testing.T) {
 	if !strings.Contains(out, "FileLineInput") {
 		t.Errorf("FILE LINE INPUT numeric: expected FileLineInput in output, got:\n%s", out)
 	}
-	if !strings.Contains(out, "ParseFloat") {
-		t.Errorf("FILE LINE INPUT numeric: expected ParseFloat in output, got:\n%s", out)
+	if !strings.Contains(out, "rt.Val(") {
+		t.Errorf("FILE LINE INPUT numeric: expected rt.Val( in output, got:\n%s", out)
 	}
 }
 

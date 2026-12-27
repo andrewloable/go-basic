@@ -24,6 +24,9 @@ func compile(inputFile, outputBin string) error {
 
 // compileFile is compile with an optional warnings writer, see transpileFile.
 func compileFile(inputFile, outputBin string, warnings io.Writer) error {
+	if err := checkOutput(inputFile, outputBin); err != nil {
+		return err
+	}
 	goSrc, err := transpileFile(inputFile, warnings)
 	if err != nil {
 		return err
@@ -71,11 +74,11 @@ func buildProgram(goSrc, outputBin string) error {
 	}
 
 	// -mod=readonly and GOWORK=off: settings of the user for other modules must
-	// not apply here. -trimpath: without it the build cache could not reuse the
+	// not apply here, and GO111MODULE=off would ignore go.mod. -trimpath: without it the build cache could not reuse the
 	// runtime package, because the directory has a new name each time.
 	cmd := exec.Command("go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-o", absOut, "./app")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOWORK=off")
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GO111MODULE=on")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("go build failed: %w\n%s", err, programErrors(string(out)))
 	}

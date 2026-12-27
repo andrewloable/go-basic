@@ -250,6 +250,12 @@ func (c *Compiler) findArrayProc(name string) *procInfo {
 // calls, or nil when the identifier is a variable.
 func (c *Compiler) findBareProc(name string) *procInfo {
 	key := strings.ToUpper(name)
+	if p := c.proc; p != nil && p.kind == procFunction && len(p.params) == 0 && c.isResult(p, key) {
+		if c.storing {
+			return nil
+		}
+		return p // a FUNCTION without parameters calls itself
+	}
 	if c.proc != nil && (c.proc.scope[key] != scopeDefault || c.isResult(c.proc, key)) {
 		return nil
 	}
@@ -266,6 +272,20 @@ func (c *Compiler) findBareProc(name string) *procInfo {
 		return nil
 	}
 	return p
+}
+
+// asTarget runs compile, which reads the old value of target for a statement that
+// stores into it: there the name of a FUNCTION is its result and not a call.
+func (c *Compiler) asTarget(target ast.Expression, compile func()) {
+	_, c.storing = target.(*ast.Identifier)
+	compile()
+	c.storing = false
+}
+
+// compileTargetRef is compileRefArg for a variable that the statement changes.
+func (c *Compiler) compileTargetRef(target ast.Expression, line int) (ref copyBack, ok bool) {
+	c.asTarget(target, func() { ref, ok = c.compileRefArg(target, line) })
+	return ref, ok
 }
 
 // ---------------------------------------------------------------------------

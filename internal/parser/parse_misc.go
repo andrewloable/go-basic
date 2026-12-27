@@ -226,8 +226,11 @@ func (p *Parser) parseIdentifierStatement() ast.Statement {
 		exprs := p.parseExpressionList()
 		return &ast.FileWriteStatement{BasePos: pos, FileNum: fileNum, Expressions: exprs}
 	case "PUT$":
-		// PUT$ filenum, data$ — binary file put
+		// PUT$ [#]filenum, data$ — binary file put
 		p.nextToken()
+		if p.curTokenIs(lexer.TOKEN_HASH) {
+			p.nextToken()
+		}
 		fileNum := p.parseExpression(PREC_LOWEST)
 		if p.curTokenIs(lexer.TOKEN_COMMA) {
 			p.nextToken()
@@ -235,8 +238,11 @@ func (p *Parser) parseIdentifierStatement() ast.Statement {
 		data := p.parseExpression(PREC_LOWEST)
 		return &ast.FilePrintStatement{BasePos: pos, FileNum: fileNum, Expressions: []ast.Expression{data}, IsBinaryPut: true}
 	case "GET$":
-		// GET$ filenum, length, var$ — binary file get
+		// GET$ [#]filenum, length, var$ — binary file get
 		p.nextToken()
+		if p.curTokenIs(lexer.TOKEN_HASH) {
+			p.nextToken()
+		}
 		fileNum := p.parseExpression(PREC_LOWEST)
 		var args []ast.Expression
 		for p.curTokenIs(lexer.TOKEN_COMMA) {
@@ -624,28 +630,8 @@ func (p *Parser) parsePlayDrawStatement(keyword string) ast.Statement {
 func (p *Parser) parseScreenStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip SCREEN
-	var mode ast.Expression
-	if !p.atStatementEnd() {
-		mode = p.parseExpression(PREC_LOWEST)
-	}
-	var cs, ap, vp ast.Expression
-	if p.curTokenIs(lexer.TOKEN_COMMA) {
-		p.nextToken()
-		if !p.curTokenIs(lexer.TOKEN_COMMA) {
-			cs = p.parseExpression(PREC_LOWEST)
-		}
-	}
-	if p.curTokenIs(lexer.TOKEN_COMMA) {
-		p.nextToken()
-		if !p.curTokenIs(lexer.TOKEN_COMMA) {
-			ap = p.parseExpression(PREC_LOWEST)
-		}
-	}
-	if p.curTokenIs(lexer.TOKEN_COMMA) {
-		p.nextToken()
-		vp = p.parseExpression(PREC_LOWEST)
-	}
-	return &ast.ScreenStatement{BasePos: pos, Mode: mode, ColorSwitch: cs, ActivePage: ap, VisualPage: vp}
+	args := p.parseOptionalArgs(4)
+	return &ast.ScreenStatement{BasePos: pos, Mode: args[0], ColorSwitch: args[1], ActivePage: args[2], VisualPage: args[3]}
 }
 
 func (p *Parser) parseOptionStatement() ast.Statement {
@@ -713,6 +699,19 @@ func (p *Parser) parseScopeStatement() ast.Statement {
 	isShared := false
 	if modifier == "COMMON" && p.curTokenIs(lexer.TOKEN_SHARED) {
 		isShared = true
+		p.nextToken()
+	}
+	if modifier == "COMMON" && p.curTokenIs(lexer.TOKEN_SLASH) {
+		// COMMON /NAME/ A: the name of the block matters only with CHAIN.
+		p.nextToken() // skip /
+		if p.curTokenIs(lexer.TOKEN_IDENTIFIER) {
+			p.nextToken()
+		}
+		if !p.curTokenIs(lexer.TOKEN_SLASH) {
+			p.addError("expected / after the block name of COMMON, got %s", lexer.TokenName(p.curToken.Type))
+			p.skipToEndOfLine()
+			return nil
+		}
 		p.nextToken()
 	}
 

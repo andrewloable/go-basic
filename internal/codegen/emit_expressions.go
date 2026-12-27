@@ -157,6 +157,9 @@ func (g *CodeGenerator) emitIdentifier(id *ast.Identifier) string {
 		g.needFileManager = true
 		return "float64(fm.FreeFile())"
 	}
+	if g.isSelfCall(id) {
+		return mangleName(g.curFuncName) + "()"
+	}
 	if g.isResultVar(id) {
 		return g.funcRetVar
 	}
@@ -205,6 +208,29 @@ func (g *CodeGenerator) isResultVar(id *ast.Identifier) bool {
 	}
 	// F$ in a numeric FUNCTION F is another variable.
 	return id.TypeSuffix == "" || isStringType(full) == (g.funcRetType == "string")
+}
+
+// isSelfCall reports whether id, the name of the FUNCTION being emitted, calls it
+// again. With parameters the name alone is always the result variable.
+func (g *CodeGenerator) isSelfCall(id *ast.Identifier) bool {
+	return g.callsSelf && !g.storing[id] && g.isResultVar(id)
+}
+
+// markStored notes the names that stmt stores into; see isSelfCall.
+func (g *CodeGenerator) markStored(stmt ast.Statement) {
+	if !g.callsSelf {
+		return
+	}
+	targets := storeTargets(stmt)
+	if s, ok := stmt.(*ast.FileInputStatement); ok && s.IsBinaryGet && len(targets) > 0 {
+		targets = targets[1:] // the first one is the length in GET$
+	}
+	if g.storing == nil {
+		g.storing = make(map[ast.Expression]bool)
+	}
+	for _, target := range targets {
+		g.storing[target] = true
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -594,7 +620,10 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 		}
 		return fmt.Sprintf("rt.Mkl(%s)", g.convertTo("int32", args[0], fc.Args[0]))
 	case "MKS$":
-		return fmt.Sprintf("rt.Mks(float32(%s))", g.oneArg(args))
+		if len(args) == 0 {
+			return "rt.Mks(0)"
+		}
+		return fmt.Sprintf("rt.Mks(%s)", g.convertTo("float32", args[0], fc.Args[0]))
 	case "MKD$":
 		return fmt.Sprintf("rt.Mkd(%s)", castF64(0))
 	case "CVI":
@@ -638,6 +667,9 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 	case "POS":
 		return "rt.Out.Pos()"
 	case ast.UsingFunc:
+		for i := 1; i < len(args); i++ {
+			args[i] = g.checkedValue(fc.Args[i], args[i])
+		}
 		return fmt.Sprintf("rt.PrintUsing(%s, []interface{}{%s})", g.argN(args, 0), strings.Join(args[1:], ", "))
 
 	// TAB / SPC.

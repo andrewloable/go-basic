@@ -60,7 +60,7 @@ func basicMain() {
 	rt.Out.Item(rt.Str(42))
 	rt.Out.Newline()
 	rt.Out.Item("VAL:      ")
-	rt.Out.Item(rt.Val("3.14"))
+	rt.Out.Item(rt.ToDouble(rt.Val("3.14")))
 	rt.Out.Newline()
 	rt.Out.Item("HEX$(255):")
 	rt.Out.Item(rt.Hex(int(255)))

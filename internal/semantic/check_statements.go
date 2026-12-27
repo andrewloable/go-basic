@@ -151,9 +151,9 @@ func (c *checker) statement(s *checkScope, stmt ast.Statement) {
 			c.textTarget(s, f.Target)
 		}
 	case *ast.LsetStatement:
-		c.lset(s, st.Target, st.Value)
+		c.lset(s, st.Target, st.Value, true)
 	case *ast.RsetStatement:
-		c.lset(s, st.Target, st.Value)
+		c.lset(s, st.Target, st.Value, false)
 	case *ast.KillStatement:
 		c.text(s, st.Filename)
 	case *ast.NameStatement:
@@ -164,6 +164,8 @@ func (c *checker) statement(s *checkScope, stmt ast.Statement) {
 		c.text(s, st.Path)
 	case *ast.RmdirStatement:
 		c.text(s, st.Path)
+	case *ast.ShellStatement:
+		c.text(s, st.Command)
 
 	case *ast.DelayStatement:
 		c.number(s, st.Seconds)
@@ -258,10 +260,13 @@ func (c *checker) inputTargets(s *checkScope, vars []ast.Expression, isText bool
 	}
 }
 
-// lset checks LSET and RSET. LSET can also copy one record into another.
-func (c *checker) lset(s *checkScope, target, value ast.Expression) {
+// lset checks LSET and RSET. LSET can also copy the bytes of one record into
+// another, of any TYPE.
+func (c *checker) lset(s *checkScope, target, value ast.Expression, anyType bool) {
 	if t := c.target(s, target); t.kind == recordKind {
-		c.expression(s, value)
+		if v := c.expression(s, value); conflict(t, v) && !(anyType && v.kind == recordKind) {
+			c.mismatch(value.Pos(), "%s is expected, not %s", t, v)
+		}
 		return
 	} else if t.kind == numberKind {
 		c.mismatch(target.Pos(), "a string variable is expected, not %s", t)

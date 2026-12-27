@@ -212,6 +212,37 @@ func ToInt32(x float64) int32 {
 	return Must(Clng(x))
 }
 
+// number is any Go type of a BASIC number.
+type number interface {
+	int | int16 | int32 | float32 | float64
+}
+
+// ToSingle converts a value for a store in a SINGLE. It panics with "Overflow"
+// when the value does not fit; x-x is not 0 for an infinity and for NaN. It is
+// so short that Go inlines it.
+func ToSingle[T number](x T) float32 {
+	s := float32(x)
+	if s-s != 0 {
+		return float32(Overflow())
+	}
+	return s
+}
+
+// ToDouble is ToSingle for a DOUBLE.
+func ToDouble[T number](x T) float64 {
+	d := float64(x)
+	if d-d != 0 {
+		return Overflow()
+	}
+	return d
+}
+
+// Overflow raises error 6. The result is for its use in an expression.
+func Overflow() float64 {
+	Raise(6)
+	return 0
+}
+
 // Incr adds amount to a variable (INCR and DECR).
 func Incr[T int16 | int32 | float32 | float64](v *T, amount float64) {
 	sum := float64(*v) + amount
@@ -220,8 +251,10 @@ func Incr[T int16 | int32 | float32 | float64](v *T, amount float64) {
 		*p = ToInt16(sum)
 	case *int32:
 		*p = ToInt32(sum)
-	default:
-		*v = T(sum)
+	case *float32:
+		*p = ToSingle(sum)
+	case *float64:
+		*p = ToDouble(sum)
 	}
 }
 
@@ -245,8 +278,9 @@ func Mod(a, b float64) int {
 
 // Csng converts a float64 to float32 (single precision).
 // BASIC: CSNG(x) — converts to single-precision float (!) type; loses precision.
+// A value that does not fit triggers error 6.
 func Csng(x float64) float32 {
-	return float32(x)
+	return ToSingle(x)
 }
 
 // Cdbl converts to float64 (identity for an already-float64 value).

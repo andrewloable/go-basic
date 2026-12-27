@@ -290,8 +290,8 @@ func (c *Compiler) compileSwap(s *ast.SwapStatement) {
 		}
 		return
 	}
-	ref1, ok1 := c.compileRefArg(s.Var1, line)
-	ref2, ok2 := c.compileRefArg(s.Var2, line)
+	ref1, ok1 := c.compileTargetRef(s.Var1, line)
+	ref2, ok2 := c.compileTargetRef(s.Var2, line)
 	if !ok1 || !ok2 {
 		if c.recordOf(s.Var1) != c.recordOf(s.Var2) {
 			c.addError("type mismatch: SWAP requires two variables of the same type at line %d", line)
@@ -336,7 +336,7 @@ func (c *Compiler) compileDecr(s *ast.DecrStatement) {
 }
 
 func (c *Compiler) compileIncrDecr(stmt string, op Opcode, target, amount ast.Expression, line int) {
-	ref, ok := c.compileRefArg(target, line)
+	ref, ok := c.compileTargetRef(target, line)
 	if !ok {
 		c.addError("%s requires a variable at line %d", stmt, line)
 		return

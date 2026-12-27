@@ -28,6 +28,7 @@ func (p *Parser) parseDimStatement(isRedim bool) ast.Statement {
 
 	// Check for optional scope modifiers: SHARED, LOCAL, STATIC, COMMON, DYNAMIC
 	isShared, isDynamic := false, p.dynamic
+	var modifiers []lexer.Token
 	for p.curTokenIs(lexer.TOKEN_SHARED) || p.curTokenIs(lexer.TOKEN_LOCAL) ||
 		p.curTokenIs(lexer.TOKEN_STATIC) || p.curTokenIs(lexer.TOKEN_COMMON) ||
 		(p.curTokenIs(lexer.TOKEN_IDENTIFIER) && strings.ToUpper(p.curToken.Literal) == "DYNAMIC") {
@@ -38,7 +39,12 @@ func (p *Parser) parseDimStatement(isRedim bool) ast.Statement {
 		} else if p.curTokenIs(lexer.TOKEN_IDENTIFIER) {
 			isDynamic = true
 		}
+		modifiers = append(modifiers, p.curToken)
 		p.nextToken()
+	}
+
+	if !isRedim && p.atOpenArray() {
+		return p.parseOpenArrays(pos, isShared, modifiers)
 	}
 
 	var decls []ast.DimDecl
@@ -50,6 +56,10 @@ func (p *Parser) parseDimStatement(isRedim bool) ast.Statement {
 		if !p.curTokenIs(lexer.TOKEN_COMMA) {
 			break
 		}
+		if !isRedim && p.openArrayFollows() {
+			p.splitDim(modifiers)
+			break
+		}
 		p.nextToken() // skip comma
 	}
 
@@ -57,6 +67,58 @@ func (p *Parser) parseDimStatement(isRedim bool) ast.Statement {
 		return &ast.RedimStatement{BasePos: pos, Declarations: decls, IsShared: isShared}
 	}
 	return &ast.DimStatement{BasePos: pos, Declarations: decls, IsShared: isShared}
+}
+
+// parseOpenArrays parses the names with empty parentheses at the start of the
+// list of DIM: DIM SHARED A() AS INTEGER declares an array that a later REDIM
+// creates. COMMON does the same, and so does LOCAL in a procedure.
+func (p *Parser) parseOpenArrays(pos ast.Position, isShared bool, modifiers []lexer.Token) ast.Statement {
+	stmt := &ast.ScopeStatement{BasePos: pos, Modifier: "COMMON", IsShared: isShared}
+	if p.recs.proc != nil {
+		stmt.Modifier = "LOCAL"
+	}
+	for {
+		decl := p.parseDeclName()
+		p.nextToken() // skip (
+		p.nextToken() // skip )
+		p.parseAsType(&decl)
+		stmt.Variables = append(stmt.Variables, decl.Name+decl.TypeSuffix)
+		stmt.IsArray = append(stmt.IsArray, true)
+		stmt.Decls = append(stmt.Decls, decl)
+		if !p.curTokenIs(lexer.TOKEN_COMMA) {
+			return stmt
+		}
+		if !p.openArrayFollows() {
+			p.splitDim(modifiers)
+			return stmt
+		}
+		p.nextToken() // skip comma
+	}
+}
+
+// atOpenArray reports whether the current token starts "A()".
+func (p *Parser) atOpenArray() bool {
+	if len(p.injected) > 0 {
+		return p.peekTokenIs(lexer.TOKEN_LPAREN) && p.injected[0].Type == lexer.TOKEN_RPAREN
+	}
+	rest := *p.l
+	return p.peekTokenIs(lexer.TOKEN_LPAREN) && rest.NextToken().Type == lexer.TOKEN_RPAREN
+}
+
+// openArrayFollows reports whether "A()" follows the current token.
+func (p *Parser) openArrayFollows() bool {
+	rest := *p.l
+	return len(p.injected) == 0 && rest.NextToken().Type == lexer.TOKEN_LPAREN && rest.NextToken().Type == lexer.TOKEN_RPAREN
+}
+
+// splitDim turns the comma at the current token into ": DIM", with the same
+// modifiers.
+func (p *Parser) splitDim(modifiers []lexer.Token) {
+	next := p.peekToken
+	next.Literal = p.peekRaw
+	p.injected = append(append(append([]lexer.Token{}, modifiers...), next), p.injected...)
+	p.curToken.Type = lexer.TOKEN_COLON
+	p.peekToken = lexer.Token{Type: lexer.TOKEN_DIM, Literal: "DIM", Line: next.Line, Column: next.Column}
 }
 
 func (p *Parser) parseDimDecl() ast.DimDecl {
@@ -284,6 +346,9 @@ func (p *Parser) parseParameterList() []ast.Parameter {
 		if p.curTokenIs(lexer.TOKEN_LPAREN) {
 			param.IsArray = true
 			p.nextToken() // skip (
+			if p.curTokenIs(lexer.TOKEN_INTEGER) && p.peekTokenIs(lexer.TOKEN_RPAREN) {
+				p.nextToken() // Turbo BASIC: the number of dimensions, SUB T(A(1))
+			}
 			if p.curTokenIs(lexer.TOKEN_RPAREN) {
 				p.nextToken() // skip )
 			}

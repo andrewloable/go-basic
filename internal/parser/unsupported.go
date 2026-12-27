@@ -165,3 +165,18 @@ func (p *Parser) parseShellStatement() ast.Statement {
 	}
 	return &ast.ShellStatement{BasePos: pos, Command: p.parseExpression(PREC_LOWEST)}
 }
+
+// parseKeyStatement parses KEY ON and KEY OFF, which have no effect: there is no
+// line with the function keys. The other forms of KEY are not supported.
+func (p *Parser) parseKeyStatement() ast.Statement {
+	pos := p.curPos()
+	if !p.peekTokenIs(lexer.TOKEN_ON) && !strings.EqualFold(p.peekRaw, "OFF") {
+		p.addError("unexpected token: %s (%q)", lexer.TokenName(p.curToken.Type), p.curToken.Literal)
+		p.nextToken()
+		return nil
+	}
+	p.nextToken() // skip KEY
+	text := "KEY " + strings.ToUpper(p.curRaw)
+	p.nextToken() // skip ON or OFF
+	return &ast.RemStatement{BasePos: pos, Text: text}
+}

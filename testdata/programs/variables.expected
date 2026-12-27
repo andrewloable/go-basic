@@ -35,7 +35,7 @@ func basicMain() {
 	rt.Out.Item(y)
 	rt.Out.Newline()
 	rt.Out.Item("sum =")
-	rt.Out.Item((x + y))
+	rt.Out.Item(rt.ToSingle((x + y)))
 	rt.Out.Newline()
 	rt.Out.Item("name = ")
 	rt.Out.Item(name_str)

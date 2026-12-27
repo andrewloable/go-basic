@@ -13,8 +13,13 @@ import (
 // A name without a suffix is the name with the suffix of its default type: A
 // and A! are one variable, and after DEFINT A-Z so are A and A%. The parser
 // therefore drops a suffix that is equal to the default type, so that every
-// later phase sees one name. DEFINT and the like hold for the whole program,
-// so they are read before parsing.
+// later phase sees one name.
+//
+// DEFINT and the like hold from their line on, but the later phases know only one
+// default type for each letter: that of the last DEFINT, DEFSNG and so on in the
+// program. Where another one is valid, a name without a suffix gets the suffix
+// of its type here. So the names are read before parsing. The first use in a
+// procedure or in the main program decides, so that the name stays one variable.
 //
 // The suffix stays where the name without it is something else:
 //   - in a scope with DIM A AS INTEGER, A! is another variable than A, while A%
@@ -41,8 +46,8 @@ type declKey struct {
 }
 
 // typedNames holds the declarations of one scope: the suffix of the type in the
-// AS clause of a name without a suffix, otherType for a record, or 0 if the name
-// has its default type.
+// AS clause of a name without a suffix, otherType for a record, or 0 if there is
+// no AS clause.
 type typedNames struct {
 	decls    map[declKey]byte
 	shared   []sharedName    // SHARED A: declared in the main program
@@ -64,37 +69,43 @@ func newTypedNames() *typedNames {
 // nameScan finds the suffixes to drop.
 type nameScan struct {
 	tokens     []lexer.Token
-	defaults   [26]byte // default suffix for each first letter
+	defaults   [26]byte    // default suffix for each first letter, at the end of the program
+	defaultsAt []*[26]byte // the same at each token
 	main       *typedNames
 	mainShared map[declKey]byte // DIM SHARED: also seen by SUB and FUNCTION
 	scopes     []*typedNames    // the scope of each token
 	otherName  map[string]bool  // SUBs, and FUNCTIONs with another type
+	procs      map[string]bool  // SUBs, FUNCTIONs and DEF FNs
+	procSuffix map[string]byte  // suffix to add to the name of a FUNCTION or DEF FN
 
 	arrayParams map[string][]bool // for each procedure: which parameters are arrays
 	bareArrays  map[int]bool      // tokens that name an array without parentheses
 }
 
-// scanDefaultSuffixes returns the positions of the names whose suffix is equal
-// to the default type. l is a copy of the lexer.
-func scanDefaultSuffixes(l lexer.Lexer) map[ast.Position]bool {
+// scanDefaultSuffixes returns the new suffix of the names whose suffix changes:
+// "" if it is equal to the default type. l is a copy of the lexer.
+func scanDefaultSuffixes(l lexer.Lexer) map[ast.Position]string {
 	s := &nameScan{
 		tokens:      l.AllTokens(),
 		main:        newTypedNames(),
 		mainShared:  map[declKey]byte{},
 		otherName:   map[string]bool{},
+		procs:       map[string]bool{},
+		procSuffix:  map[string]byte{},
 		arrayParams: map[string][]bool{},
 		bareArrays:  map[int]bool{},
 	}
 	s.scanDefTypes()
 	s.scanScopes()
 	s.scanBareArrays()
-	drop := make(map[ast.Position]bool)
+	changed := make(map[ast.Position]string)
 	for i, tok := range s.tokens {
 		if s.scopes[i] != nil && tok.Type == lexer.TOKEN_IDENTIFIER && s.isDefault(i) {
-			drop[ast.Position{Line: tok.Line, Column: tok.Column}] = true
+			changed[ast.Position{Line: tok.Line, Column: tok.Column}] = ""
 		}
 	}
-	return drop
+	s.addSuffixes(changed)
+	return changed
 }
 
 // typeOf returns the type of token i, or EOL outside the program.
@@ -118,15 +129,18 @@ func (s *nameScan) split(i int) (base string, suffix byte) {
 	return lit, suffix
 }
 
-func (s *nameScan) defaultOf(base string) byte {
-	if base != "" && base[0] >= 'A' && base[0] <= 'Z' && s.defaults[base[0]-'A'] != 0 {
-		return s.defaults[base[0]-'A']
+func (s *nameScan) defaultOf(base string) byte { return suffixIn(&s.defaults, base) }
+
+// suffixIn returns the default suffix of the name base.
+func suffixIn(defaults *[26]byte, base string) byte {
+	if base != "" && base[0] >= 'A' && base[0] <= 'Z' && defaults[base[0]-'A'] != 0 {
+		return defaults[base[0]-'A']
 	}
 	return '!'
 }
 
-// scanDefTypes reads DEFINT, DEFLNG, DEFSNG, DEFDBL and DEFSTR. The last one
-// for a letter counts, as in the symbol table.
+// scanDefTypes reads DEFINT, DEFLNG, DEFSNG, DEFDBL and DEFSTR. In defaults the
+// last one for a letter counts, as in the symbol table.
 func (s *nameScan) scanDefTypes() {
 	types := map[lexer.TokenType]byte{lexer.TOKEN_DEFINT: '%', lexer.TOKEN_DEFLNG: '&',
 		lexer.TOKEN_DEFSNG: '!', lexer.TOKEN_DEFDBL: '#', lexer.TOKEN_DEFSTR: '$'}
@@ -138,7 +152,10 @@ func (s *nameScan) scanDefTypes() {
 		}
 		return 0
 	}
+	s.defaultsAt = make([]*[26]byte, len(s.tokens))
+	now := new([26]byte)
 	for i := range s.tokens {
+		s.defaultsAt[i] = now
 		suffix := types[s.typeOf(i)]
 		if suffix == 0 {
 			continue
@@ -157,6 +174,8 @@ func (s *nameScan) scanDefTypes() {
 				j++
 			}
 		}
+		now = new([26]byte)
+		*now = s.defaults
 	}
 }
 
@@ -235,7 +254,7 @@ func (s *nameScan) scanConsts(i int, scope *typedNames) {
 	}
 }
 
-// scanBareArrays fills bareArrays: the names in ERASE, LBOUND, UBOUND and the
+// scanBareArrays fills bareArrays: the names in ERASE, LBOUND, UBOUND, PALETTE USING and the
 // graphics statements GET and PUT, the arguments for array parameters, and the
 // names in SHARED that only an array of the main program has.
 func (s *nameScan) scanBareArrays() {
@@ -247,6 +266,10 @@ func (s *nameScan) scanBareArrays() {
 			}
 		case lexer.TOKEN_LBOUND, lexer.TOKEN_UBOUND:
 			s.bareArrays[i+2] = true
+		case lexer.TOKEN_USING:
+			if s.typeOf(i-1) == lexer.TOKEN_PALETTE {
+				s.bareArrays[i+1] = true
+			}
 		case lexer.TOKEN_GET, lexer.TOKEN_PUT:
 			if next := s.typeOf(i + 1); s.startsStatement(i) && (next == lexer.TOKEN_LPAREN || next == lexer.TOKEN_STEP) {
 				s.markArgs(i+1, []bool{false, true})
@@ -304,6 +327,7 @@ func (s *nameScan) markArgs(i int, arrays []bool) {
 // the index after the parameters, or 0 for DEF SEG.
 func (s *nameScan) scanProc(i int, proc *typedNames) int {
 	isSub, isDef := s.typeOf(i) == lexer.TOKEN_SUB, s.typeOf(i) == lexer.TOKEN_DEF
+	start, declare := i, s.typeOf(i-1) == lexer.TOKEN_DECLARE
 	i++
 	if s.typeOf(i) == lexer.TOKEN_FN {
 		i++
@@ -329,8 +353,12 @@ func (s *nameScan) scanProc(i int, proc *typedNames) int {
 		}) + 1
 		s.arrayParams[name] = arrays
 	}
+	s.procs[name] = true
 	if !isSub && !isDef && s.typeOf(i) == lexer.TOKEN_AS && i+1 < len(s.tokens) {
 		suffix = suffixOf[strings.ToUpper(s.tokens[i+1].Literal)]
+	} else if d := suffixIn(s.defaultsAt[start], name); !isSub && suffix == 0 && !declare && d != s.defaultOf(name) {
+		suffix = d
+		s.procSuffix[name] = d
 	}
 	if isSub || suffix != 0 && suffix != s.defaultOf(name) {
 		s.otherName[name] = true
@@ -350,6 +378,7 @@ func (s *nameScan) scanDecls(i int, scope *typedNames) {
 			break
 		}
 	}
+	i = s.skipBlockName(i)
 	s.scanList(i, false, func(key declKey, suffix, typed byte, hasType bool) {
 		if !fromMain && !key.array {
 			scope.scalars[key.name] = true
@@ -405,8 +434,6 @@ func (s *nameScan) scanList(i int, params bool, add func(key declKey, suffix, ty
 			typed = suffixOf[strings.ToUpper(s.tokens[i+1].Literal)]
 			if typed == 0 {
 				typed = otherType
-			} else if typed == s.defaultOf(name) {
-				typed = 0
 			}
 		}
 		add(key, suffix, typed, hasType)
@@ -436,6 +463,108 @@ func (s *nameScan) isDefault(i int) bool {
 		typed = s.defaultOf(base)
 	}
 	return suffix == typed
+}
+
+// addSuffixes adds the names without a suffix whose type is not the default type
+// at the end of the program to changed.
+func (s *nameScan) addSuffixes(changed map[ast.Position]string) {
+	types := make(map[*typedNames]map[declKey]byte) // the type of each name so far
+	stmt := lexer.TOKEN_EOL                         // the first token of the statement
+	depth, commas, labels := 0, 0, false
+	for i, tok := range s.tokens {
+		if s.startsStatement(i) {
+			stmt, depth, commas, labels = tok.Type, 0, 0, false
+		}
+		switch tok.Type {
+		case lexer.TOKEN_LPAREN:
+			depth++
+		case lexer.TOKEN_RPAREN:
+			depth--
+		case lexer.TOKEN_COMMA:
+			if depth == 0 {
+				commas++
+			}
+		case lexer.TOKEN_GOTO, lexer.TOKEN_GOSUB, lexer.TOKEN_RESTORE, lexer.TOKEN_RESUME, lexer.TOKEN_RETURN:
+			labels = true
+		}
+		scope := s.scopes[i]
+		if tok.Type != lexer.TOKEN_IDENTIFIER || scope == nil || labels {
+			continue
+		}
+		base, suffix := s.split(i)
+		if s.isWordOf(stmt, i, base, commas) {
+			continue
+		}
+		pos := ast.Position{Line: tok.Line, Column: tok.Column}
+		if s.procs[base] {
+			// F% also is the FUNCTION F, if the type of F is another number.
+			if typ := s.procSuffix[base]; typ != 0 && (suffix == 0 || (suffix == '$') == (typ == '$')) {
+				changed[pos] = string(typ)
+			}
+			continue
+		}
+		if suffix != 0 {
+			continue
+		}
+		next := s.typeOf(i + 1)
+		isCall := s.typeOf(i-1) == lexer.TOKEN_CALL ||
+			s.startsStatement(i) && next != lexer.TOKEN_EQ && next != lexer.TOKEN_LPAREN
+		key := declKey{base, next == lexer.TOKEN_LPAREN || s.bareArrays[i]}
+		record, _, _ := strings.Cut(base, ".")
+		if isCall || stmt == lexer.TOKEN_DECLARE || !key.array && s.isConst(base, scope) ||
+			s.declaredAs(key, scope, 0) != 0 || s.declaredAs(declKey{record, false}, scope, 0) == otherType {
+			continue
+		}
+		if _, declared := scope.decls[key]; scope.seesMain && !declared {
+			scope = s.main
+		}
+		if types[scope] == nil {
+			types[scope] = make(map[declKey]byte)
+		}
+		if types[scope][key] == 0 {
+			types[scope][key] = suffixIn(s.defaultsAt[i], base)
+		}
+		if suffix := types[scope][key]; suffix != s.defaultOf(base) {
+			changed[pos] = string(suffix)
+		}
+	}
+}
+
+// isWordOf reports whether the name at token i is no variable, but a word of the
+// statement that starts with the token stmt, a type or the field of a record.
+// commas is the number of commas before it that are outside of parentheses.
+func (s *nameScan) isWordOf(stmt lexer.TokenType, i int, name string, commas int) bool {
+	switch prev := s.typeOf(i - 1); {
+	case prev == lexer.TOKEN_PERCENT, // %NAME
+		prev == lexer.TOKEN_ILLEGAL && s.tokens[i-1].Literal == ".", // A(1).NAME
+		prev == lexer.TOKEN_AS && stmt != lexer.TOKEN_FIELD && stmt != lexer.TOKEN_NAME && stmt != lexer.TOKEN_OPEN,
+		prev == lexer.TOKEN_SLASH && stmt == lexer.TOKEN_COMMON && s.typeOf(i+1) == lexer.TOKEN_SLASH:
+		return true
+	}
+	switch name {
+	case "PEN", "STICK", "STRIG", "COM", "UEVENT":
+		if s.typeOf(i+1) == lexer.TOKEN_LPAREN || s.typeOf(i-1) == lexer.TOKEN_ON {
+			return true
+		}
+	case "B", "BF":
+		if stmt == lexer.TOKEN_LINE && commas == 2 && s.typeOf(i-1) == lexer.TOKEN_COMMA {
+			return true
+		}
+	}
+	switch stmt {
+	case lexer.TOKEN_DEFINT, lexer.TOKEN_DEFLNG, lexer.TOKEN_DEFSNG, lexer.TOKEN_DEFDBL, lexer.TOKEN_DEFSTR,
+		lexer.TOKEN_DATA, lexer.TOKEN_KEY:
+		return true
+	}
+	return isReservedWord(name) && name != "SLEEP" // a variable can be named SLEEP
+}
+
+// skipBlockName returns the index after the /NAME/ of COMMON at token i, or i.
+func (s *nameScan) skipBlockName(i int) int {
+	if s.typeOf(i) == lexer.TOKEN_SLASH && s.typeOf(i+2) == lexer.TOKEN_SLASH {
+		return i + 3
+	}
+	return i
 }
 
 // isConst reports whether the name without suffix is a constant in scope. A

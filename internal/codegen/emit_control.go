@@ -198,8 +198,8 @@ func (g *CodeGenerator) emitFor(s *ast.ForStatement) {
 		stepVar, target, endVar,
 		stepVar, target, endVar,
 		stepVar)
-	// The conversion to an INTEGER counter can raise "Overflow".
-	converts := strings.Contains(init+endExpr+stepExpr, "rt.ToInt")
+	// The conversion to the type of the counter can raise "Overflow".
+	converts := strings.Contains(init+endExpr+stepExpr, "rt.To") || strings.Contains(init+endExpr+stepExpr, "rt.Overflow")
 	if g.trapping && (converts || !g.cannotFail(s.Start, s.End, s.Step)) {
 		start := g.emitTrappedFor(counterType, endVar+", "+stepVar, []string{
 			endVar + " = " + endExpr,
@@ -223,6 +223,10 @@ func (g *CodeGenerator) emitFor(s *ast.ForStatement) {
 		g.writeLinef("if n_ := int64(%s) + int64(%s); n_ > 32767 || n_ < -32768 { break }", target, stepVar)
 	case "int32":
 		g.writeLinef("if n_ := int64(%s) + int64(%s); n_ > 2147483647 || n_ < -2147483648 { break }", target, stepVar)
+	default:
+		if g.canOverflow(counterType, &ast.BinaryExpr{Left: s.End, Operator: "+", Right: step}) {
+			g.writeLinef("if n_ := %s + %s; n_-n_ != 0 { break }", target, stepVar)
+		}
 	}
 	g.indent--
 	g.writeLine("}")

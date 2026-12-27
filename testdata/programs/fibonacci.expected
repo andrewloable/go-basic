@@ -31,7 +31,7 @@ func basicMain() {
 		end_0 := float32(20)
 		step_0 := float32(1)
 		for i = float32(2); (step_0 > 0 && i <= end_0) || (step_0 < 0 && i >= end_0) || (step_0 == 0); i += step_0 {
-			fib[int(rt.ToInt32(float64(i)))] = float32((fib[int(rt.ToInt32(float64((i - 1))))] + fib[int(rt.ToInt32(float64((i - 2))))]))
+			fib[int(rt.ToInt32(float64(i)))] = rt.ToSingle((fib[int(rt.ToInt32(float64((i - 1))))] + fib[int(rt.ToInt32(float64((i - 2))))]))
 		}
 	}
 	rt.Out.Item("Fibonacci sequence:")

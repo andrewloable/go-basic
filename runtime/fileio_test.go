@@ -488,8 +488,12 @@ func TestEofBinaryMode(t *testing.T) {
 	fm.FileOpen(1, path, FileModeBinary, 0)
 	fm.BinaryPut(1, 1, []byte{1, 2, 3, 4, 5})
 
-	// Seek to end.
+	// Seek to the end: EOF is true only after a GET that finds no data.
 	fm.FileSeek(1, 6) // past the 5 bytes
+	if eof, _ := fm.Eof(1); eof {
+		t.Error("expected not EOF after SEEK")
+	}
+	fm.BinaryGetCur(1, 1)
 
 	eof, err := fm.Eof(1)
 	if err != nil {
@@ -1536,8 +1540,8 @@ func TestSequentialPosition(t *testing.T) {
 	}
 	mustOpen(t, fm, 1, path, FileModeInput, 0)
 	fm.FileLineInput(1)
-	if loc, _ := fm.Loc(1); loc != 4 {
-		t.Errorf("Loc after one line = %d, want 4", loc)
+	if loc, _ := fm.Loc(1); loc != 1 { // a block of 128 bytes
+		t.Errorf("Loc after one line = %d, want 1", loc)
 	}
 	fm.FileSeek(1, 1)
 	if v, _ := fm.FileLineInput(1); v != "ab" {

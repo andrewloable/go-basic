@@ -194,7 +194,7 @@ func (g *CodeGenerator) emitRead(s *ast.ReadStatement) {
 		if isStr {
 			val = g.fixValue(v, "fmt.Sprint(rt.NextData(dataPool, dataIdx))")
 		} else {
-			conv := goT // an INTEGER or LONG is rounded and checked, see convertTo
+			conv := "rt.To" + floatName[goT] // rounded and checked, see convertTo
 			switch goT {
 			case "int16":
 				conv = "rt.ToInt16"
@@ -361,9 +361,11 @@ func (g *CodeGenerator) emitSubDecl(s *ast.SubDeclaration) {
 // setResultVar starts the scope of a function result (all empty in a SUB) and
 // returns the function that restores the old values.
 func (g *CodeGenerator) setResultVar(funcName, retVar, retType string) (restore func()) {
-	oldName, oldVar, oldType := g.curFuncName, g.funcRetVar, g.funcRetType
-	g.curFuncName, g.funcRetVar, g.funcRetType = funcName, retVar, retType
-	return func() { g.curFuncName, g.funcRetVar, g.funcRetType = oldName, oldVar, oldType }
+	oldName, oldVar, oldType, oldCalls := g.curFuncName, g.funcRetVar, g.funcRetType, g.callsSelf
+	g.curFuncName, g.funcRetVar, g.funcRetType, g.callsSelf = funcName, retVar, retType, false
+	return func() {
+		g.curFuncName, g.funcRetVar, g.funcRetType, g.callsSelf = oldName, oldVar, oldType, oldCalls
+	}
 }
 
 // reserveFuncName keeps the function's own name out of the local variables: a
@@ -385,6 +387,7 @@ func (g *CodeGenerator) emitFuncDecl(s *ast.FunctionDeclaration) {
 	retType := g.goTypeForReturnType(s.ReturnType, s.Name)
 	retVar := "ret_" + name
 	defer g.setResultVar(s.Name, retVar, retType)()
+	g.callsSelf = len(s.Params) == 0
 
 	start := g.funcBuf.Len()
 	g.funcWriteLinef(0, "func %s(%s) %s {", name, params, retType)

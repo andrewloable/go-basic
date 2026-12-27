@@ -157,6 +157,7 @@ func (v Value) printable() any {
 	case ValInt:
 		return v.Int
 	case ValFloat:
+		runtime.ToDouble(v.Float) // PRINT of an overflow
 		single := float32(v.Float)
 		short, _ := strconv.ParseFloat(strconv.FormatFloat(v.Float, 'e', 6, 64), 64)
 		if single != 0 && !math.IsInf(float64(single), 0) &&

@@ -102,7 +102,9 @@ DEFDBL A-Z     ' all undeclared vars are DOUBLE
 DEFSTR A-Z     ' all undeclared vars are STRING
 ```
 
-These statements hold for the whole program. A name without a suffix is the same
+Each of these statements holds from its line on, also for the procedures that
+follow it. In one procedure, or in the main program, a name without a suffix keeps
+the type that it has where it is first used. A name without a suffix is the same
 variable as the name with the suffix of its default type: `A` and `A!`, or `A`
 and `A%` after `DEFINT A-Z`.
 
@@ -115,6 +117,7 @@ and `A%` after `DEFINT A-Z`.
 ```basic
 DIM array(10)                    ' indices 0 to 10 (11 elements)
 DIM array(1 TO 10)               ' indices 1 to 10
+DIM array(5:8)                   ' indices 5 to 8, the same as 5 TO 8
 DIM matrix(5, 5)                 ' 2D array
 DIM matrix(1 TO 5, 1 TO 5)      ' 2D with explicit bounds
 DIM name AS STRING * 20          ' fixed-length string of 20 chars
@@ -401,6 +404,24 @@ END FUNCTION
 result = FuncName(42)
 ```
 
+In a `FUNCTION` without parameters, its own name in an expression calls the function
+again, as in QBasic. (How Turbo BASIC handles this is not known.) Statements that store
+into the name, such as `F = 1`, `INCR F` or `FOR F = 1 TO 3`, use the result. In a
+`FUNCTION` with parameters and in `DEF FN`, the name without arguments is always the
+result:
+
+```basic
+FUNCTION Total             ' no parameters
+    Total = Total + 1      ' calls Total again, here without end
+END FUNCTION
+
+FUNCTION Sum (N)
+    FOR I = 1 TO N
+        Sum = Sum + I      ' adds to the result
+    NEXT
+END FUNCTION
+```
+
 ### DEF FN / END DEF
 
 Single-line (traditional BASIC):
@@ -492,6 +513,7 @@ go-basic uses the generator of QBasic: without `RANDOMIZE` every run gives the s
 | `SPACE$(n)` | String of n spaces |
 | `STRING$(n, c)` | String of n repetitions of character c |
 | `LSET var$ = s$` | Left-justify string in fixed-length field |
+| `LSET rec1 = rec2` | Copy the bytes of a record to a record of another `TYPE` |
 | `RSET var$ = s$` | Right-justify string in fixed-length field |
 
 ### Random File Data Conversion
@@ -606,7 +628,12 @@ WRITE [expr [, expr ...]]   ' output with commas; strings enclosed in quotes
 ```basic
 COLOR [foreground] [, background] [, border]   ' text mode
 COLOR [foreground] [, background]              ' graphics mode
+COLOR [background] [, palette]                 ' SCREEN 1
 ```
+
+In `SCREEN 1` the drawing color stays 3. The colors 1 to 3 are green, red and brown in an
+even palette, and cyan, magenta and white in an odd one, which is the default. `SCREEN`
+gives the text its default colors again.
 
 ### WIDTH
 
@@ -697,6 +724,14 @@ eof    = EOF(n)      ' -1 if at end of file, 0 otherwise
 loc    = LOC(n)      ' current record/block position
 length = LOF(n)      ' total length of file in bytes
 ```
+
+For a `RANDOM` or `BINARY` file, `EOF` is true only after a `GET` that could not read the
+whole record or variable. `SEEK` and a complete `GET` make it false again. So test it after
+the `GET`: a loop `DO WHILE NOT EOF(1): GET #1, , X: ... LOOP` reads once more at the end.
+
+`LOC` is the number of the last record in a `RANDOM` file and the byte position in a
+`BINARY` file. In a sequential file it is the number of the current block of 128 bytes: 0
+before the first access, 1 after the bytes 1 to 128, and so on.
 
 ### File System Operations
 
@@ -1229,11 +1264,11 @@ These stop `compile` with an error:
 |-------|---------------|
 | Other programs and files | `RUN`, `CHAIN`, `SHELL` without a command, `$INCLUDE` (also as `'$INCLUDE: 'file'`), `FILES`, `DIR$` |
 | Events | `ON KEY`, `ON TIMER`, `ON COM`, `ON PEN`, `ON PLAY`, `ON STRIG`, `KEY(n) ON`, `TIMER ON`, `PEN ON` and the other statements that switch a trap on or off |
-| Keyboard and screen | `KEY`, `INSTAT`, the function `SCREEN(row, col)` |
+| Keyboard and screen | `KEY LIST`, `KEY n, text$`, `INSTAT`, the function `SCREEN(row, col)` |
 | Memory and hardware | `BLOAD`, `BSAVE`, `VARPTR`, `VARSEG`, `VARPTR$`, `INP`, `OUT`, `WAIT`, `IOCTL`, `IOCTL$`, `MEMSET`, `ENDMEM`, `CALL ABSOLUTE`, `CALL INTERRUPT` |
 | Other | `SHIFT`, `ROTATE`, `MTIMER`, `ERDEV`, `ERDEV$`, the statement `ENVIRON`, `ENVIRON$(n)` with a number, `PAINT` with a pattern, the function `PLAY(n)`, `RETURN label` |
 
-A program can use the name of an unsupported function, such as `DIR$` or `INP`, for an array or a `FUNCTION` of its own.
+A program can use the name of an unsupported function, such as `DIR$` or `INP`, for an array that is declared with `DIM` or for a `FUNCTION` of its own. Such a name without a suffix always has the default type that is valid at the end of the program.
 
 `EXIT` outside of the block that it names is an error too.
 
@@ -1245,14 +1280,46 @@ A program can use the name of an unsupported function, such as `DIR$` or `INP`, 
 | `POKE`, `DEF SEG` | Nothing |
 | `PEEK`, `PEN`, `STICK`, `STRIG` | Return 0 |
 | `DATE$ = ...`, `TIME$ = ...` | The clock does not change |
-| `WIDTH`, `TRON`, `TROFF` | Nothing |
+| `WIDTH`, `KEY ON`, `KEY OFF`, `TRON`, `TROFF` | Nothing |
 | `$COM`, `$SOUND`, `$STACK`, `$SEGMENT`, `$INLINE`, `$EVENT` | Ignored |
 | `LPRINT` | Prints to the screen |
 | `GET$ n, var$` | Read as the file statement `GET`: error 52 at run time |
 | `PLAY "MB..."` | The program waits until the music ends, as with `MF` |
 | `SCREEN 3`, `SCREEN 4` | No graphics |
+| `COMMON /name/ A` | The name of the block is ignored |
 | `SCREEN mode, ...` | The arguments after the mode are ignored; there are no pages |
 | `STOP` | Ends the program |
+
+### Spelling of old listings
+
+These forms are accepted: `PRINT#1` and the other file statements without a blank, `?` for `PRINT`, `GO TO`, `GO SUB`, `DIM A(5:8)`, `SUB T(A(1))` (the number of dimensions is not checked), and a blank and `_` at the end of a line to continue it on the next line. In a comment, a string and `DATA`, `_` is text.
+
+Blanks between keywords, names and numbers can be left out only in these cases:
+
+- A number can stand directly before a keyword: `10THEN`, `4ELSE`. After a number, `TO`, `STEP`, `THEN`, `ELSE`, `GOTO`, `GOSUB`, `AND`, `OR`, `XOR`, `EQV`, `IMP` and `MOD` can also stand directly before the next number: `1TO5STEP2`, `7MOD4`. After a hexadecimal number, the letters `A` to `F` are digits: `&H1ELSE` is `&H1E` and `LSE`.
+- `THEN100`, `ELSE100`, `GOTO100` and `GOSUB100` are jumps if the program has a line 100. Otherwise they are names.
+
+All other words without a blank are names, as in QuickBASIC: `PRINT5`, `FORI`, `ATO5`, `RESTORE100`.
+
+### Numbers and strings
+
+- The result of `INTEGER` arithmetic overflows only when it is stored in an `INTEGER`: with `A% = 30000`, `PRINT A% + A%` prints 60000. QuickBASIC stops with "Overflow".
+- A literal such as `.1` is `DOUBLE` when it is stored in a `DOUBLE`: after `X# = .1`, `PRINT X#` prints `.1`. QBasic prints `.1000000014901161`.
+- A new `STRING * n` variable holds blanks. In QuickBASIC it holds `CHR$(0)`.
+- An assignment to a `FIELD` variable (`A$ = "x"` instead of `LSET A$ = "x"`) does not detach it from the record buffer: the next `GET` changes it again.
+
+### Floating-point overflow
+
+A `SINGLE` or `DOUBLE` value that is too large raises error 6 when it is stored, passed to a procedure or printed, not when it is calculated. A value that is used only inside an expression or a condition is not checked:
+
+```basic
+X = 1E30
+PRINT X * X        ' error 6
+PRINT 1 / (X * X)  ' prints 0; BASIC raises error 6
+IF X * X > X THEN PRINT "yes"   ' prints yes; BASIC raises error 6
+```
+
+A `FOR` loop ends when the next value of its counter would be too large for the type of the counter.
 
 ### Procedures and arrays
 
@@ -1281,7 +1348,7 @@ A program can use the name of an unsupported function, such as `DIR$` or `INP`, 
   END SUB
   ```
 
-- A `SUB` cannot take a 1-D array in one call and a 2-D array in another: the Go compiler reports an error.
+- A `SUB` cannot take a 1-D array in one call and a 2-D array in another. This is a compile error.
 - A field of a `TYPE` cannot be an array.
 - Recursion without end stops the program with "Error 7: Out of memory" after about a million calls. `ON ERROR` cannot trap it, and data that was not yet written to an open file is lost.
 
@@ -1305,7 +1372,7 @@ The VM (`internal/vm`) is used only by the tests; the command line cannot start 
 | `PSET`, `LINE`, `CIRCLE`, `PAINT`, `DRAW`, `VIEW`, `WINDOW`, `PMAP` | Compile error |
 | `SCREEN`, `CLS`, `LOCATE`, `COLOR`, `PALETTE` | No effect |
 | `BEEP`, `SOUND`, `PLAY` | No effect |
-| `SINGLE` values | Calculated and printed as `DOUBLE`: `1 / 3` prints `.3333333333333333` |
+| `SINGLE` values | Calculated and printed as `DOUBLE`: `1 / 3` prints `.3333333333333333`, and `1E30 * 1E30` is not an overflow |
 | An argument of another numeric type than its parameter | Not copied: a change under the `SHARED` name is seen at once |
 
 ---

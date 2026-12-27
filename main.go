@@ -130,105 +130,153 @@ func joinErrors(inputFile string, msgs []string) error {
 	return errors.New(strings.Join(lines, "\n"))
 }
 
-// mustTranspile is transpile for the command line: on failure it prints the
-// error to stderr and exits with code 1.
-func mustTranspile(inputFile string, force bool) string {
-	var warnings io.Writer
-	if force {
-		warnings = os.Stderr
+// options are the arguments of transpile and compile.
+type options struct {
+	input  string
+	output string // the value of -o, or ""
+	force  bool
+}
+
+// parseArgs reads the arguments after the name of the command.
+func parseArgs(args []string) (options, error) {
+	var o options
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--force":
+			o.force = true
+		case a == "-o":
+			i++
+			if i == len(args) || args[i] == "" || args[i] == "--force" {
+				return o, errors.New("option -o needs a file name")
+			}
+			o.output = args[i]
+		case strings.HasPrefix(a, "-"):
+			return o, fmt.Errorf("unknown option %s", a)
+		case o.input != "":
+			return o, fmt.Errorf("unexpected argument %s", a)
+		default:
+			o.input = a
+		}
 	}
-	goSrc, err := transpileFile(inputFile, warnings)
+	if o.input == "" {
+		return o, errors.New("missing input file")
+	}
+	return o, nil
+}
+
+// checkOutput returns an error if writing outputFile would overwrite the source,
+// also through a link or a name that differs only in case.
+func checkOutput(inputFile, outputFile string) error {
+	in, err := os.Stat(inputFile)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return err
 	}
-	return goSrc
+	if out, err := os.Stat(outputFile); err == nil && os.SameFile(in, out) {
+		return fmt.Errorf("output %s is the source file itself: choose another name with -o", outputFile)
+	}
+	return nil
 }
 
-// removeFlag returns args without flag, and whether flag was present.
-func removeFlag(args []string, flag string) ([]string, bool) {
-	var rest []string
-	for _, a := range args {
-		if a != flag {
-			rest = append(rest, a)
-		}
+// defaultOutput returns the name of the executable for compile without -o.
+func defaultOutput(inputFile string) (string, error) {
+	base := filepath.Base(inputFile)
+	name := strings.TrimSuffix(base, filepath.Ext(base))
+	if name == "" {
+		return "", fmt.Errorf("%s gives no name for the output: choose one with -o", inputFile)
 	}
-	return rest, len(rest) != len(args)
-}
-
-func flagValue(args []string, flag string) string {
-	for i, a := range args {
-		if a == flag && i+1 < len(args) {
-			return args[i+1]
-		}
+	if runtime.GOOS == "windows" {
+		name += ".exe"
 	}
-	return ""
+	return name, nil
 }
 
 func main() {
-	args, force := removeFlag(os.Args, "--force")
-	if len(args) < 2 {
-		fmt.Print(shortUsage)
-		os.Exit(0)
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run executes the command line args and returns the exit code.
+func run(args []string, stdout, stderr io.Writer) int {
+	// --force can also stand before the command.
+	force := false
+	for len(args) > 0 && args[0] == "--force" {
+		args, force = args[1:], true
+	}
+	if len(args) == 0 {
+		fmt.Fprint(stdout, shortUsage)
+		return 0
 	}
 
-	cmd := args[1]
-
-	switch cmd {
+	usage := ""
+	switch args[0] {
 	case "help", "--help", "-h":
-		fmt.Print(shortUsage)
-		fmt.Print(detailedHelp)
-		os.Exit(0)
-
+		fmt.Fprint(stdout, shortUsage)
+		fmt.Fprint(stdout, detailedHelp)
+		return 0
 	case "transpile":
-		if len(args) < 3 {
-			fmt.Fprintln(os.Stderr, "error: missing input file")
-			fmt.Fprintln(os.Stderr, "usage: go-basic transpile <file.bas> [-o <file.go>] [--force]")
-			os.Exit(1)
-		}
-		goSrc := mustTranspile(args[2], force)
-		if out := flagValue(args[3:], "-o"); out != "" {
-			if err := os.WriteFile(out, []byte(goSrc), 0644); err != nil {
-				fmt.Fprintln(os.Stderr, "error:", err)
-				os.Exit(1)
-			}
-			fmt.Fprintf(os.Stderr, "wrote %s\n", out)
-		} else {
-			fmt.Print(goSrc)
-		}
-
+		usage = "usage: go-basic transpile <file.bas> [-o <file.go>] [--force]"
 	case "compile":
-		if len(args) < 3 {
-			fmt.Fprintln(os.Stderr, "error: missing input file")
-			fmt.Fprintln(os.Stderr, "usage: go-basic compile <file.bas> [-o <output>] [--force]")
-			os.Exit(1)
-		}
-		inputFile := args[2]
-
-		// Determine output binary name.
-		outputBin := flagValue(args[3:], "-o")
-		if outputBin == "" {
-			base := filepath.Base(inputFile)
-			outputBin = strings.TrimSuffix(base, filepath.Ext(base))
-			if runtime.GOOS == "windows" {
-				outputBin += ".exe"
-			}
-		}
-
-		var warnings io.Writer
-		if force {
-			warnings = os.Stderr
-		}
-		if err := compileFile(inputFile, outputBin, warnings); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-
-		fmt.Fprintf(os.Stderr, "compiled %s -> %s\n", inputFile, outputBin)
-
+		usage = "usage: go-basic compile <file.bas> [-o <output>] [--force]"
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command: %s\n\n", cmd)
-		fmt.Print(shortUsage)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "unknown command: %s\n\n", args[0])
+		fmt.Fprint(stdout, shortUsage)
+		return 1
 	}
+
+	opts, err := parseArgs(args[1:])
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n%s\n", err, usage)
+		return 1
+	}
+	var warnings io.Writer
+	if force || opts.force {
+		warnings = stderr
+	}
+	if args[0] == "transpile" {
+		err = transpileTo(opts.input, opts.output, warnings, stdout, stderr)
+	} else {
+		err = compileTo(opts.input, opts.output, warnings, stderr)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return 0
+}
+
+// transpileTo is the command transpile. Without an outputFile it prints the Go
+// source to stdout.
+func transpileTo(inputFile, outputFile string, warnings, stdout, stderr io.Writer) error {
+	if outputFile != "" {
+		if err := checkOutput(inputFile, outputFile); err != nil {
+			return err
+		}
+	}
+	goSrc, err := transpileFile(inputFile, warnings)
+	if err != nil {
+		return err
+	}
+	if outputFile == "" {
+		_, err := fmt.Fprint(stdout, goSrc)
+		return err
+	}
+	if err := os.WriteFile(outputFile, []byte(goSrc), 0644); err != nil {
+		return err
+	}
+	fmt.Fprintf(stderr, "wrote %s\n", outputFile)
+	return nil
+}
+
+// compileTo is the command compile.
+func compileTo(inputFile, outputFile string, warnings, stderr io.Writer) error {
+	if outputFile == "" {
+		var err error
+		if outputFile, err = defaultOutput(inputFile); err != nil {
+			return err
+		}
+	}
+	if err := compileFile(inputFile, outputFile, warnings); err != nil {
+		return err
+	}
+	fmt.Fprintf(stderr, "compiled %s -> %s\n", inputFile, outputFile)
+	return nil
 }

@@ -13,7 +13,7 @@ func TestBehaviourTypes(t *testing.T) {
 		{name: "suffix_default", want: "5 6", src: "A! = 5: PRINT A\nB = 6: PRINT B!\n"},
 		{name: "suffix_defint", want: "5 7 1.5", src: "DEFINT A-Z\nA% = 5: PRINT A\nB = 7: PRINT B%\nC! = 1.5: C = 9: PRINT C!\n"},
 		{name: "suffix_defint_range", want: "5 0 2.5", src: "DEFINT A-C, X\nX% = 5: PRINT X\nD% = 3: PRINT D\nD! = 2.5: PRINT D\n"},
-		{name: "suffix_deftype_after_use", want: "3 3", src: "A% = 2.7\nPRINT A; A%\nDEFINT A\n"},
+		{name: "suffix_deftype_after_use", want: "0 3", src: "A% = 2.7\nPRINT A; A%\nDEFINT A\n"},
 		{name: "suffix_defstr", want: "ab cd 3 e", src: "DEFSTR S\nS$ = \"ab\": PRINT S; \" \";\nS = \"cd\": PRINT S$;\nDATA e\nPRINT LEN(S + \"x\");\nREAD S$: PRINT S\nT$ = CHR$(65)\n"},
 		{name: "suffix_array", want: "4 5 1", src: "DIM A(3), B!(3)\nA!(1) = 4: B(2) = 5: A! = 1\nPRINT A(1); B!(2); A\n"},
 		{name: "suffix_param", want: "4 5", src: "CALL S(4)\nCALL T(5)\nSUB S(X!)\nPRINT X\nEND SUB\nSUB T(X)\nPRINT X!\nEND SUB\n"},

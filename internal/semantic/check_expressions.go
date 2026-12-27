@@ -247,6 +247,11 @@ func (c *checker) functionCall(s *checkScope, fc *ast.FunctionCall) valueType {
 		}
 		return valueType{kind: stringKind}
 	}
+	if strings.HasPrefix(name, "FN") {
+		c.arguments(s, nil, fc.Args)
+		c.errorf(fc.BasePos, "undefined function %s", fc.Name)
+		return valueType{}
+	}
 	want := builtinArgs[name]
 	if name == "INSTR" && len(fc.Args) == 3 {
 		want = "nss"
@@ -314,8 +319,8 @@ func (c *checker) target(s *checkScope, e ast.Expression) valueType {
 		}
 	case *ast.Identifier:
 		name := strings.ToUpper(e.Name + e.TypeSuffix)
-		if _, ok := builtinVariable(name); ok {
-			return valueType{} // DATE$ = "..."
+		if t, ok := builtinVariable(name); ok {
+			return t // DATE$ = "..."
 		}
 		if c.isResult(s, name) {
 			return s.resultType

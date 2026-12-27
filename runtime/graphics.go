@@ -194,6 +194,7 @@ func ScreenMode(mode int) {
 		return
 	}
 	syncText() // the text before belongs to the old screen
+	resetTextColors()
 	Out.setScreen(spec.w / 8)
 	if mode == 0 {
 		Out.setScreen(screenWidth)
@@ -467,6 +468,22 @@ func SetGraphicsColor(fg, bg int) {
 	}
 }
 
+// setCGAColors is COLOR background, palette of SCREEN 1. The drawing color stays
+// 3. An even palette has green, red and brown, an odd one cyan, magenta and white.
+func setCGAColors(background, palette int) {
+	gfxMu.Lock()
+	defer gfxMu.Unlock()
+	s, colors := CurrentScreen, defaultPalette(16)
+	if background >= 0 {
+		s.Palette[0] = colors[background%16]
+	}
+	if palette >= 0 {
+		for i := 1; i < 4; i++ {
+			s.Palette[i] = colors[2*i+palette%2]
+		}
+	}
+}
+
 // GetForegroundColor returns the current foreground color index (for use as
 // the default drawing color when PSET/LINE/CIRCLE omit the color argument).
 func GetForegroundColor() float64 {
@@ -581,11 +598,17 @@ func Circle(x, y, radius, color, start, end, aspect float64) {
 			if steps < 1 {
 				steps = 1
 			}
+			var lastX, lastY int
 			for i := 0; i <= steps; i++ {
 				angle := 2 * math.Pi * float64(i) / float64(steps)
 				px := cx + int(math.Round(rx*math.Cos(angle)))
 				py := cy + int(math.Round(ry*math.Sin(angle)))
-				pset(px, py, c)
+				if i == 0 {
+					lastX, lastY = px, py
+				}
+				// A line and not a point: PAINT must find no gap.
+				bresenhamLine(lastX, lastY, px, py, c)
+				lastX, lastY = px, py
 			}
 		}
 	} else {
@@ -603,6 +626,7 @@ func Circle(x, y, radius, color, start, end, aspect float64) {
 		if step <= 0 {
 			step = 0.01
 		}
+		// A step moves at most one pixel in x and in y, so there are no gaps.
 		for angle := startAngle; angle <= endAngle; angle += step {
 			px, py := arcPoint(angle)
 			pset(px, py, c)

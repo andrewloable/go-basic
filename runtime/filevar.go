@@ -76,7 +76,7 @@ func (fm *FileManager) seekVar(num, where, size int) (bf *BasicFile, length int,
 	default:
 		return nil, 0, newError(54)
 	}
-	return bf, size, fm.FileSeek(num, int64(where))
+	return bf, size, bf.seek(int64(where))
 }
 
 // PutVar is PUT #num, where, variable. The rest of a RANDOM record is zeros.
@@ -101,7 +101,7 @@ func (fm *FileManager) PutVar(num, where int, vars ...any) error {
 }
 
 // GetVar is GET #num, where, variable. Bytes after the end of the file are
-// zero; then the position is after the end too, so that EOF is true.
+// zero, and EOF is true.
 func (fm *FileManager) GetVar(num, where int, vars ...any) error {
 	size := 0
 	sizes := make([]int, len(vars))
@@ -126,11 +126,34 @@ func (fm *FileManager) GetVar(num, where int, vars ...any) error {
 		return err
 	}
 	bf.lastRec++
+	bf.pastEnd = n < length
 	for i, v := range vars {
 		setVar(v, data[:sizes[i]])
 		data = data[sizes[i]:]
 	}
 	return nil
+}
+
+// LsetRecord is LSET of a record to a record of another TYPE: the fields in from
+// are copied byte by byte to those in to. If from is shorter, the rest of to
+// does not change.
+func LsetRecord(to, from []any) {
+	bytesOf := func(vars []any) (data []byte, ends []int) {
+		for _, v := range vars {
+			b, _ := varBytes(v) // the generator passes only types that it knows
+			data = append(data, b...)
+			ends = append(ends, len(data))
+		}
+		return data, ends
+	}
+	data, ends := bytesOf(to)
+	source, _ := bytesOf(from)
+	copy(data, source)
+	start := 0
+	for i, v := range to {
+		setVar(v, data[start:ends[i]])
+		start = ends[i]
+	}
 }
 
 // FixStr returns s as the value of a STRING * n variable: cut, or filled with

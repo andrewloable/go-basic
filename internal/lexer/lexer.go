@@ -30,6 +30,7 @@
 //   - Line-start label detection: an identifier followed by ':' becomes TOKEN_LABEL
 //   - Exponent suffixes: 1.5E3 (single-precision), 1.5D3 (double-precision)
 //   - Multi-character operators: <>, <=, >=
+//   - Old spellings: PRINT#1, ?, GO TO, 1TO5, THEN100, and _ at a line end (spelling.go)
 //   - Platform line endings: CR, LF, and CR+LF are all normalised to TOKEN_EOL
 package lexer
 
@@ -70,6 +71,13 @@ type Lexer struct {
 	atLineStart  bool // true if we're at the beginning of a line (for line number/label detection)
 	prevTokenEOL bool // true if previous token was EOL or start of input
 	inData       bool // true between DATA and the end of its statement
+
+	// See spelling.go.
+	prevType    TokenType       // type of the previous token
+	numberEnd   int             // position after the last number that is no line number
+	lineNumbers map[string]bool // the line numbers of the program; nil until needed
+	inDecl      bool            // in a DIM or another declaration
+	parens      int             // open parentheses in it
 }
 
 // ctrlZ is the DOS end-of-file mark: what follows it is not part of the program.
@@ -82,12 +90,14 @@ const ctrlZ = 26
 // first call to NextToken() can begin scanning immediately without any special
 // "start of input" check inside the main loop.
 func New(input string) *Lexer {
+	input = strings.TrimPrefix(input, "\uFEFF") // byte order mark
 	l := &Lexer{
 		input:        strings.TrimRight(input, string(rune(ctrlZ))+"\x00"),
 		line:         1,
 		col:          0,
 		atLineStart:  true,
 		prevTokenEOL: true,
+		prevType:     TOKEN_EOL,
 	}
 	l.readChar()
 	return l
@@ -189,7 +199,17 @@ func (l *Lexer) skipWhitespace() {
 // After each token, atLineStart and prevTokenEOL are updated so that the next
 // call can make the same context-sensitive decisions correctly.
 func (l *Lexer) NextToken() Token {
+	tok := l.scanToken()
+	l.boundsColon(&tok)
+	l.prevType = tok.Type
+	return tok
+}
+
+// scanToken reads one token for NextToken.
+func (l *Lexer) scanToken() Token {
 	l.skipWhitespace()
+	for !l.inData && l.skipContinuation() {
+	}
 
 	tok := Token{Line: l.line, Column: l.col}
 
@@ -232,6 +252,7 @@ func (l *Lexer) NextToken() Token {
 		l.peekChar() == 'O' || l.peekChar() == 'o' ||
 		l.peekChar() == 'B' || l.peekChar() == 'b'):
 		tok = l.readSpecialRadix()
+		l.numberEnd = l.pos
 		l.atLineStart = false
 		l.prevTokenEOL = false
 		return tok
@@ -245,6 +266,9 @@ func (l *Lexer) NextToken() Token {
 
 	case isDigit(l.ch) || (l.ch == '.' && isDigit(l.peekChar())):
 		tok = l.readNumber()
+		if !l.atLineStart || tok.Type != TOKEN_INTEGER {
+			l.numberEnd = l.pos
+		}
 		l.prevTokenEOL = l.atLineStart // a metacommand may follow a line number
 		l.atLineStart = false
 		return tok
@@ -411,8 +435,9 @@ func (l *Lexer) readNumber() Token {
 		}
 	}
 
-	// Check for exponent (E/e for single, D/d for double)
-	if l.ch == 'E' || l.ch == 'e' || l.ch == 'D' || l.ch == 'd' {
+	// Check for exponent (E/e for single, D/d for double). A letter after it
+	// makes it the start of a keyword, as in 4ELSE.
+	if (l.ch == 'E' || l.ch == 'e' || l.ch == 'D' || l.ch == 'd') && !isLetter(l.peekChar()) {
 		isDouble := l.ch == 'D' || l.ch == 'd'
 		hasExponent = true
 		l.readChar()
@@ -539,8 +564,9 @@ func significantDigits(lit string) int {
 // It then checks, in order:
 //
 //  1. Type suffix immediately after the word (%, &, !, #, $).
-//     If present, the token is unconditionally TOKEN_IDENTIFIER – no keyword
-//     can carry a type suffix (PRINT% is not a keyword, it is a variable).
+//     If present, the token is TOKEN_IDENTIFIER – no keyword can carry a type
+//     suffix (PRINT% is not a keyword, it is a variable). The exception is a
+//     # that starts a file number, as in PRINT#1.
 //     The suffix is folded into the Literal so the parser/evaluator can recover
 //     the declared type (e.g. "count%" → integer variable).
 //
@@ -567,6 +593,24 @@ func (l *Lexer) readIdentOrKeyword() Token {
 
 	literal := l.input[start:l.pos]
 	upper := strings.ToUpper(literal)
+
+	if n := l.gluedKeyword(upper, start); n > 0 {
+		// Go back to the number after the keyword.
+		l.col -= l.pos - (start + n)
+		l.pos, l.readPos, l.ch = start+n, start+n+1, l.input[start+n]
+		tok.Type, tok.Literal = LookupIdent(upper[:n]), literal[:n]
+		return tok
+	}
+	if t := LookupIdent(upper); l.ch == '#' && takesFileNumber(t) {
+		tok.Type, tok.Literal = t, literal
+		return tok
+	}
+	if upper == "GO" {
+		if t, word, ok := l.readGoTo(); ok {
+			tok.Type, tok.Literal = t, word
+			return tok
+		}
+	}
 
 	// Check for type suffix on identifiers
 	switch l.ch {
@@ -768,6 +812,9 @@ func (l *Lexer) readOperatorOrPunctuation() Token {
 	case '!':
 		tok.Type = TOKEN_EXCLAIM
 		tok.Literal = "!"
+	case '?':
+		tok.Type = TOKEN_PRINT
+		tok.Literal = "?"
 	default:
 		tok.Type = TOKEN_ILLEGAL
 		tok.Literal = string(l.ch)

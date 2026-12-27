@@ -41,7 +41,7 @@ func (c *Compiler) compileMidOrDelay(stmt ast.Statement) {
 	case *ast.MidAssignStatement:
 		target := c.fixIndexes(s.Target)
 		c.compileStoreTo(target, "MID$", line, func() {
-			c.compileExpression(target)
+			c.asTarget(target, func() { c.compileExpression(target) })
 			c.compileExpression(s.Start)
 			c.compileOptional(s.Length, -1, line)
 			if s.Length != nil {

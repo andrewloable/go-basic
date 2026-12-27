@@ -135,8 +135,7 @@ func (g *CodeGenerator) emitFileInput(s *ast.FileInputStatement) {
 			if g.isStringExpr(v) {
 				g.writeLinef("%s = %s", varName, g.fixValue(v, "val_"))
 			} else {
-				g.imports["strconv"] = true
-				g.writeLinef("{ n_, err2_ := strconv.ParseFloat(val_, 64); _ = err2_; %s = %s }", varName, g.convertTo(g.goTypeForExpr(v), "n_", nil))
+				g.writeLinef("%s = %s", varName, g.convertTo(g.goTypeForExpr(v), "rt.Val(val_)", nil))
 			}
 			g.indent--
 			g.writeLine("}")

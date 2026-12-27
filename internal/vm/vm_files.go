@@ -29,7 +29,7 @@ func convertNumber(v Value, t byte) Value {
 	case '&':
 		return IntVal(int64(runtime.ToInt32(v.asFloat())))
 	case '!', '#':
-		return FloatVal(v.asFloat()) // a product of integers would overflow
+		return FloatVal(runtime.ToDouble(v.asFloat())) // a product of integers would overflow
 	}
 	return v
 }
@@ -125,7 +125,7 @@ func goValues(values []Value) []interface{} {
 		case ValInt:
 			out[i] = v.Int
 		case ValFloat:
-			out[i] = v.Float
+			out[i] = runtime.ToDouble(v.Float)
 		default:
 			out[i] = v.Str
 		}

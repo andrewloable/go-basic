@@ -147,7 +147,7 @@ func (g *CodeGenerator) isVariable(e ast.Expression) bool {
 	switch e := e.(type) {
 	case *ast.Identifier:
 		if g.isResultVar(e) {
-			return true
+			return !g.isSelfCall(e)
 		}
 		name := mangleName(e.Name + e.TypeSuffix)
 		if g.paramsByRef[name] {
@@ -253,6 +253,9 @@ func convertNumber(to, from, val string) string {
 		return "rt.Must(rt.Cint(float64(" + val + ")))"
 	case to == "int32" && from != "int16":
 		return "rt.Must(rt.Clng(float64(" + val + ")))"
+	}
+	if to == "float32" && from == "float64" {
+		return "rt.ToSingle(" + val + ")"
 	}
 	return to + "(" + val + ")"
 }

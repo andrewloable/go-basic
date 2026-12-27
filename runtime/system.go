@@ -27,7 +27,6 @@ package runtime
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	goruntime "runtime"
 	"strings"
 	"sync/atomic"
@@ -147,19 +146,7 @@ func Shell(command string) error {
 	if command == "" {
 		return nil
 	}
-	var cmd *exec.Cmd
-	// Use the platform shell to interpret the command string.
-	if goruntime.GOOS == "windows" {
-		// Windows: use cmd.exe /C
-		shellPath := os.Getenv("COMSPEC")
-		if shellPath == "" {
-			shellPath = "cmd.exe"
-		}
-		cmd = exec.Command(shellPath, "/C", command)
-	} else {
-		// Unix: use /bin/sh -c
-		cmd = exec.Command("/bin/sh", "-c", command)
-	}
+	cmd := shellCommand(command) // the shell of the platform
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

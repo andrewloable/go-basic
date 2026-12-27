@@ -159,7 +159,7 @@ func isInputNumber(s string) bool {
 }
 
 // StoreInput stores a field of InputSplitLine in a variable. A number that does
-// not fit into an integer variable is an Overflow error.
+// not fit into the variable is an Overflow error.
 func StoreInput[T string | int16 | int32 | float32 | float64](target *T, field string) error {
 	switch p := any(target).(type) {
 	case *string:
@@ -177,9 +177,17 @@ func StoreInput[T string | int16 | int32 | float32 | float64](target *T, field s
 		}
 		*p = n
 	case *float32:
-		*p = float32(Val(field))
+		n := float32(Val(field))
+		if n-n != 0 {
+			return newError(6)
+		}
+		*p = n
 	case *float64:
-		*p = Val(field)
+		n := Val(field)
+		if n-n != 0 {
+			return newError(6)
+		}
+		*p = n
 	}
 	return nil
 }

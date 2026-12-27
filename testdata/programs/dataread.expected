@@ -40,7 +40,7 @@ func basicMain() {
 		end_0 := float32(5)
 		step_0 := float32(1)
 		for i = float32(1); (step_0 > 0 && i <= end_0) || (step_0 < 0 && i >= end_0) || (step_0 == 0); i += step_0 {
-			{ p_ := &x; *p_ = float32(rt.DataNumber(rt.NextData(dataPool, dataIdx))); dataIdx++ }
+			{ p_ := &x; *p_ = rt.ToSingle(rt.DataNumber(rt.NextData(dataPool, dataIdx))); dataIdx++ }
 			rt.Out.Item(x)
 		}
 	}
@@ -52,7 +52,7 @@ func basicMain() {
 		end_1 := float32(3)
 		step_1 := float32(1)
 		for i = float32(1); (step_1 > 0 && i <= end_1) || (step_1 < 0 && i >= end_1) || (step_1 == 0); i += step_1 {
-			{ p_ := &x; *p_ = float32(rt.DataNumber(rt.NextData(dataPool, dataIdx))); dataIdx++ }
+			{ p_ := &x; *p_ = rt.ToSingle(rt.DataNumber(rt.NextData(dataPool, dataIdx))); dataIdx++ }
 			rt.Out.Item(x)
 		}
 	}

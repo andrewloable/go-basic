@@ -66,6 +66,46 @@ func (g *CodeGenerator) emitTransfer(fn, args string, line int, v ast.Expression
 	g.writeLine("}")
 }
 
+// emitLsetRecord emits LSET of a record to a record of another TYPE, which copies
+// the bytes. It returns false for every other LSET.
+func (g *CodeGenerator) emitLsetRecord(s *ast.LsetStatement) bool {
+	target := targetOr(s.Target, s.Variable)
+	to, from := g.recordType(target), g.recordType(s.Value)
+	if to == nil || from == nil || to == from {
+		return false
+	}
+	line := s.BasePos.Line
+	for _, rec := range []*ast.TypeBlockStatement{to, from} {
+		if f := g.openString(rec, 0); f != "" {
+			g.fail(line, "LSET: field %s of TYPE %s has no fixed length", f, rec.Name)
+			return true
+		}
+	}
+	g.writeLine("{")
+	g.indent++
+	g.writeLinef("to_, from_ := %s, %s", g.emitRef(line, target), g.emitRef(line, s.Value))
+	g.writeLinef("rt.LsetRecord([]any{%s}, []any{%s})", strings.Join(g.recordRefs(line, "to_", to.Name, 0), ", "),
+		strings.Join(g.recordRefs(line, "from_", from.Name, 0), ", "))
+	g.indent--
+	g.writeLine("}")
+	return true
+}
+
+// openString returns the name of a STRING field without a length in the record
+// rec, or "".
+func (g *CodeGenerator) openString(rec *ast.TypeBlockStatement, depth int) string {
+	for _, f := range rec.Fields {
+		if inner := g.typeBlock(f.TypeName); inner != nil && depth <= 32 {
+			if name := g.openString(inner, depth+1); name != "" {
+				return name
+			}
+		} else if inner == nil && f.Length == nil && g.goTypeForParamType(f.TypeName, f.Name) == "string" {
+			return f.Name
+		}
+	}
+	return ""
+}
+
 // varRef adds the declared length of a STRING * n to the address ref.
 func (g *CodeGenerator) varRef(ref string, length ast.Expression) string {
 	if length == nil {

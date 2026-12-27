@@ -204,6 +204,11 @@ type CodeGenerator struct {
 	funcRetVar  string
 	funcRetType string
 	curFuncName string
+	// callsSelf is set in a FUNCTION without parameters: there its own name in an
+	// expression is a call. storing has the names that the statement being emitted
+	// stores into; they are the result variable.
+	callsSelf bool
+	storing   map[ast.Expression]bool
 
 	// arrayDims tracks the number of dimensions for each array (by mangled name).
 	// Used by emitArrayAccess and emitArrayAssignment to emit the correct

@@ -879,9 +879,15 @@ func AnsiColor(fg, bg int) string {
 
 // SetColor implements the BASIC COLOR statement. A value of -1 means that the
 // argument was left out: that color does not change. It also sets the default
-// colors of the graphics statements.
+// colors of the graphics statements. In SCREEN 1 the arguments are the background
+// color and the palette.
 func SetColor(fg, bg int) {
+	if CurrentScreen.Mode == 1 {
+		setCGAColors(fg, bg)
+		return
+	}
 	syncText()
+	textColored = textColored || fg >= 0 || bg >= 0
 	switch {
 	case fg >= 0 && bg >= 0:
 		writeScreen(AnsiColor(fg, bg))
@@ -891,6 +897,17 @@ func SetColor(fg, bg int) {
 		writeScreen(fmt.Sprintf("\033[%dm", basicToAnsiBg(bg)))
 	}
 	SetGraphicsColor(fg, bg)
+}
+
+// textColored tells if COLOR has changed the text colors since the last SCREEN.
+var textColored bool
+
+// resetTextColors gives the text its default colors.
+func resetTextColors() {
+	if textColored {
+		writeScreen("\033[0m")
+		textColored = false
+	}
 }
 
 // basicToAnsiFg converts a BASIC color code (0-15) to an ANSI foreground SGR code.

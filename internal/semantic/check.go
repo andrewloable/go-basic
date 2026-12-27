@@ -219,7 +219,11 @@ func (c *checker) collectProgram(stmts []ast.Statement) {
 	for _, stmt := range stmts {
 		if p := c.newProcedure(stmt); p != nil {
 			c.procs[stmt] = p
-			c.byName[p.name] = p
+			if first := c.byName[p.name]; first == nil {
+				c.byName[p.name] = p
+			} else {
+				c.duplicateProc(stmt.Pos(), p.name, first)
+			}
 			eachStatement(p.body, collectTypes)
 		}
 	}
@@ -263,6 +267,9 @@ func (c *checker) collectParams(p *procedure) {
 	p.arrays = make([]*arrayInfo, len(p.params))
 	for i, param := range p.params {
 		name, t := strings.ToUpper(param.Name), c.typeNamed(param.Type, param.Name)
+		if p.scope.params[name] && !param.IsArray || p.scope.arrays[name] != nil && param.IsArray {
+			c.duplicate(param.BasePos, param.Name, "twice a parameter of "+p.name)
+		}
 		if param.IsArray {
 			p.arrays[i] = &arrayInfo{name: param.Name, elem: t, isParam: true}
 			p.scope.arrays[name] = p.arrays[i]
@@ -375,7 +382,7 @@ func (c *checker) collectScopeStatement(s *checkScope, st *ast.ScopeStatement) {
 			c.declare(s, d, shared, false)
 		case st.IsArray[i]:
 			if s.arrays[name] == nil {
-				s.arrays[name] = &arrayInfo{name: v, elem: t}
+				s.arrays[name] = &arrayInfo{name: v, elem: t, typed: d.ElementType != ""}
 			}
 			s.sharedArrays[name] = s.sharedArrays[name] || shared
 		default:
@@ -478,6 +485,8 @@ func (c *checker) duplicate(pos ast.Position, name, what string) {
 func (c *checker) duplicateProc(pos ast.Position, name string, p *procedure) {
 	if p.isSub {
 		c.duplicate(pos, name, "a SUB")
+	} else if p.scope.isDefFn {
+		c.duplicate(pos, name, "a DEF FN")
 	} else {
 		c.duplicate(pos, name, "a FUNCTION")
 	}

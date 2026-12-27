@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -31,9 +33,11 @@ func wantOutput(t *testing.T, bin, want string) {
 	t.Helper()
 	cmd := exec.Command(bin)
 	cmd.Env = append(os.Environ(), "GOBASIC_HEADLESS=1")
-	out, err := cmd.CombinedOutput()
+	var stderr strings.Builder // on Linux the window library writes notes there
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
+		t.Fatalf("%v\n%s%s", err, out, &stderr)
 	}
 	if got := strings.TrimSpace(string(out)); got != want {
 		t.Errorf("output %q, want %q", got, want)
@@ -80,6 +84,7 @@ func TestCompileIgnoresUserSettings(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "h.exe")
 	for _, flags := range []string{"-mod=mod", "-mod=vendor"} {
 		t.Setenv("GOFLAGS", flags)
+		t.Setenv("GO111MODULE", "off")
 		checkCompile(t, compile(input, bin))
 		wantOutput(t, bin, "hi")
 	}
@@ -215,6 +220,107 @@ func TestProgramErrors(t *testing.T) {
 	} {
 		if got := programErrors(c.in); got != strings.TrimSpace(c.want) {
 			t.Errorf("%s: got\n%s\nwant\n%s", c.name, got, c.want)
+		}
+	}
+}
+
+// The output must never replace the source, whatever its name.
+func TestOutputIsSource(t *testing.T) {
+	const src = "PRINT \"hi\"\n"
+	link := func(make func(old, new string) error, name string) func(t *testing.T) string {
+		return func(t *testing.T) string {
+			if err := make("h.bas", name); err != nil {
+				t.Skip(err)
+			}
+			return name
+		}
+	}
+	is := func(name string) func(t *testing.T) string { return func(*testing.T) string { return name } }
+	for _, c := range []struct {
+		name, command, source string
+		output                func(t *testing.T) string // nil: no -o
+	}{
+		{"compile no extension", "compile", "hello", nil},
+		{"compile", "compile", "h.bas", is("h.bas")},
+		{"transpile", "transpile", "h.bas", is("h.bas")},
+		{"compile other path", "compile", "h.bas", is("./x/../h.bas")},
+		{"compile symlink", "compile", "h.bas", link(os.Symlink, "s")},
+		{"transpile symlink", "transpile", "h.bas", link(os.Symlink, "s.go")},
+		{"compile hard link", "compile", "h.bas", link(os.Link, "l")},
+		{"transpile hard link", "transpile", "h.bas", link(os.Link, "l.go")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.output == nil && runtime.GOOS == "windows" {
+				t.Skip("the output is hello.exe")
+			}
+			t.Chdir(t.TempDir())
+			if err := os.Mkdir("x", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(c.source, []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{c.command, c.source}
+			if c.output != nil {
+				args = append(args, "-o", c.output(t))
+			}
+			var stdout, stderr bytes.Buffer
+			if code := run(args, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "is the source file itself") {
+				t.Errorf("exit code %d, stderr %q", code, stderr.String())
+			}
+			if got, err := os.ReadFile(c.source); err != nil || string(got) != src {
+				t.Errorf("the source is now %.40q (err %v)", got, err)
+			}
+		})
+	}
+}
+
+func TestCommandLineErrors(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, name := range []string{"h.bas", ".bas"} {
+		if err := os.WriteFile(name, []byte("PRINT 1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for args, want := range map[string]string{
+		"compile":                       "missing input file\nusage: go-basic compile",
+		"transpile --force":             "missing input file\nusage: go-basic transpile",
+		"compile h.bas -o":              "option -o needs a file name\nusage: go-basic compile",
+		"transpile h.bas -o":            "option -o needs a file name\nusage: go-basic transpile",
+		"transpile h.bas -o --force":    "option -o needs a file name",
+		"transpile h.bas --output x.go": "unknown option --output\nusage:",
+		"compile -v h.bas":              "unknown option -v\nusage:",
+		"transpile h.bas x.go":          "unexpected argument x.go\nusage:",
+		"compile .bas":                  ".bas gives no name for the output",
+		"run h.bas":                     "unknown command: run",
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(strings.Fields(args), &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), want) {
+			t.Errorf("%s: exit code %d, stderr %q, want %q", args, code, stderr.String(), want)
+		}
+	}
+	if entries, err := os.ReadDir("."); err != nil || len(entries) != 2 {
+		t.Errorf("files written: %v (err %v)", entries, err)
+	}
+}
+
+func TestCommandLineTranspile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("h.bas", []byte("PRINT 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range []string{"transpile h.bas", "--force transpile h.bas", "transpile --force -o h.go h.bas"} {
+		var stdout, stderr bytes.Buffer
+		if code := run(strings.Fields(args), &stdout, &stderr); code != 0 {
+			t.Errorf("%s: exit code %d, stderr %q", args, code, stderr.String())
+		}
+		goSrc := stdout.String()
+		if strings.Contains(args, "-o") {
+			data, _ := os.ReadFile("h.go")
+			goSrc = string(data)
+		}
+		if !strings.Contains(goSrc, "package main") {
+			t.Errorf("%s: no Go source", args)
 		}
 	}
 }

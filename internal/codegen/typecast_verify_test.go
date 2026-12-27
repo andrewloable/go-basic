@@ -108,9 +108,9 @@ READ B!
 	if !strings.Contains(out, "= rt.ToInt16(rt.DataNumber(") {
 		t.Errorf("expected rt.ToInt16 for READ into A%%, got:\n%s", out)
 	}
-	// float32 target should have a float32 cast
-	if !strings.Contains(out, "= float32(rt.DataNumber(") {
-		t.Errorf("expected float32 cast for READ into B!, got:\n%s", out)
+	// float32 target is converted and checked
+	if !strings.Contains(out, "= rt.ToSingle(rt.DataNumber(") {
+		t.Errorf("expected rt.ToSingle for READ into B!, got:\n%s", out)
 	}
 
 	t.Logf("Generated code:\n%s", out)

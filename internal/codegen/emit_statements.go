@@ -61,6 +61,7 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 		g.emitTrap(func() { g.emitStatement(stmt) })
 		return
 	}
+	g.markStored(stmt)
 	switch s := stmt.(type) {
 	case *goStatement:
 		g.writeLine(s.code)
@@ -154,7 +155,9 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 	case *ast.FieldStatement:
 		g.emitField(s)
 	case *ast.LsetStatement:
-		g.emitLset(s)
+		if !g.emitLsetRecord(s) {
+			g.emitLset(s)
+		}
 	case *ast.RsetStatement:
 		g.emitRset(s)
 	case *ast.PutStatement:
@@ -297,7 +300,7 @@ func (g *CodeGenerator) emitPrintItems(out string, format ast.Expression, items 
 	if format != nil {
 		args := make([]string, 0, len(items))
 		for _, expr := range items {
-			args = append(args, g.emitExpr(expr))
+			args = append(args, g.checkedValue(expr, g.emitExpr(expr)))
 		}
 		g.writeLinef("%s.Item(rt.PrintUsing(%s, []interface{}{%s}))", out, g.emitExpr(format), strings.Join(args, ", "))
 	} else {
@@ -344,12 +347,12 @@ func (g *CodeGenerator) emitPrintable(expr ast.Expression) string {
 		g.fail(expr.Pos().Line, "type mismatch: a record cannot be used as a value")
 	}
 	if goType == "float64" && !g.isDouble(expr) {
-		return "float32(" + val + ")"
+		return g.convertTo("float32", val, expr)
 	}
 	if onlyLiterals(expr) && (goType == "float32" || goType == "float64") {
-		return goType + "(" + val + ")" // an untyped constant can be an int
+		return g.convertTo(goType, val, expr) // an untyped constant can be an int
 	}
-	return val
+	return g.checkedValue(expr, val)
 }
 
 // isDouble reports whether BASIC calculates expr as DOUBLE. For goTypeForExpr

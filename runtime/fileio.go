@@ -81,7 +81,8 @@ type BasicFile struct {
 	Writer   *bufio.Writer
 	Number   int
 	printer  *Printer
-	lastRec  int // RANDOM: last record read or written, 0 after OPEN
+	lastRec  int  // RANDOM: last record read or written, 0 after OPEN
+	pastEnd  bool // RANDOM and BINARY: the last GET met the end of the file
 }
 
 // FieldDef describes a FIELD variable mapping within a record buffer.
@@ -599,6 +600,7 @@ func (fm *FileManager) RandomGet(num int, rec int) error {
 		bf.FieldBuf[i] = ' '
 	}
 	bf.lastRec = rec
+	bf.pastEnd = n < bf.RecLen
 	bf.refresh(0, bf.RecLen)
 	return nil
 }
@@ -730,6 +732,7 @@ func (fm *FileManager) BinaryGet(num int, pos int64, size int) ([]byte, error) {
 	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
 		return nil, err
 	}
+	bf.pastEnd = n < size
 	return buf[:n], nil
 }
 
@@ -770,6 +773,7 @@ func (fm *FileManager) BinaryGetCur(num int, size int) (string, error) {
 	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
 		return "", err
 	}
+	bf.pastEnd = n < size
 	return string(buf[:n]), nil
 }
 
@@ -789,7 +793,9 @@ func (fm *FileManager) BinaryPutCur(num int, data string) error {
 // --- File Status Functions ---
 
 // Eof returns true if end-of-file has been reached for the given file number. A
-// file that is open for OUTPUT or APPEND has the wrong mode.
+// file that is open for OUTPUT or APPEND has the wrong mode. For a RANDOM or
+// BINARY file it is true only after a GET that could not read all its bytes; SEEK
+// and a complete GET make it false again.
 func (fm *FileManager) Eof(num int) (bool, error) {
 	bf, err := fm.getFile(num)
 	if err != nil {
@@ -804,25 +810,13 @@ func (fm *FileManager) Eof(num int) (bool, error) {
 		return err == io.EOF, nil
 	}
 
-	// For random/binary, check current position vs file size
-	cur, err := bf.Handle.Seek(0, io.SeekCurrent)
-	if err != nil {
-		return false, err
-	}
-	end, err := bf.Handle.Seek(0, io.SeekEnd)
-	if err != nil {
-		return false, err
-	}
-	// Seek back to where we were
-	if _, err := bf.Handle.Seek(cur, io.SeekStart); err != nil {
-		return false, err
-	}
-	return cur >= end, nil
+	return bf.pastEnd, nil
 }
 
 // Loc returns the current record/byte position for the given file number.
-// For random files, returns the last record number read/written.
-// For sequential/binary files, returns the byte position.
+// For random files, returns the last record number read/written, and for binary
+// files the byte position. For sequential files it is the number of the 128-byte
+// block of the last byte read or written, 0 before the first one.
 func (fm *FileManager) Loc(num int) (int64, error) {
 	bf, err := fm.getFile(num)
 	if err != nil {
@@ -832,7 +826,11 @@ func (fm *FileManager) Loc(num int) (int64, error) {
 	if bf.Mode == FileModeRandom {
 		return int64(bf.lastRec), nil
 	}
-	return bf.pos()
+	pos, err := bf.pos()
+	if bf.Mode != FileModeBinary {
+		pos = (pos + 127) / 128
+	}
+	return pos, err
 }
 
 // pos returns the byte position of the program in the file. The position of
@@ -889,6 +887,15 @@ func (fm *FileManager) FileSeek(num int, pos int64) error {
 		return err
 	}
 
+	if err := bf.seek(pos); err != nil {
+		return err
+	}
+	bf.pastEnd = false
+	return nil
+}
+
+// seek moves to a record or byte position, 1-based. EOF does not change.
+func (bf *BasicFile) seek(pos int64) (err error) {
 	if pos < 1 {
 		return newError(63)
 	}

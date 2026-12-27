@@ -61,7 +61,10 @@ func (g *CodeGenerator) convertTo(goT, v string, value ast.Expression) string {
 	}
 	plain := fmt.Sprintf("%s(%s)", goT, v)
 	if goT != "int16" && goT != "int32" {
-		return plain
+		if !g.canOverflow(goT, value) {
+			return plain
+		}
+		return checkedFloat(goT, v, value)
 	}
 	if n, ok := intLiteral(value); ok {
 		if goT == "int16" && n == int64(int16(n)) || goT == "int32" && n == int64(int32(n)) {
@@ -82,6 +85,112 @@ func (g *CodeGenerator) convertTo(goT, v string, value ast.Expression) string {
 		return fmt.Sprintf("rt.ToInt16(float64(%s))", v)
 	}
 	return fmt.Sprintf("rt.ToInt32(float64(%s))", v)
+}
+
+// floatName maps the Go types of SINGLE and DOUBLE to the end of the names of
+// runtime functions.
+var floatName = map[string]string{"float32": "Single", "float64": "Double"}
+
+// checkedFloat returns the Go code v of the BASIC expression value, converted to
+// float32 or float64, with a check for "Overflow".
+func checkedFloat(goT, v string, value ast.Expression) string {
+	if _, constant := constFloat(value); constant { // Go rejects a constant that does not fit
+		return goT + "(rt.Overflow())"
+	}
+	return "rt.To" + floatName[goT] + "(" + v + ")"
+}
+
+// constFloat returns the value of an expression that is a constant in Go too.
+func constFloat(e ast.Expression) (float64, bool) {
+	if e == nil || !onlyLiterals(e) {
+		return 0, false
+	}
+	switch e := stripGroup(e).(type) {
+	case *ast.NumberLiteral:
+		return e.Value, true
+	case *ast.UnaryExpr:
+		v, ok := constFloat(e.Operand)
+		switch e.Operator {
+		case "-":
+			return -v, ok
+		case "+":
+			return v, ok
+		}
+	case *ast.BinaryExpr:
+		l, okL := constFloat(e.Left)
+		r, okR := constFloat(e.Right)
+		switch e.Operator {
+		case "+":
+			return l + r, okL && okR
+		case "-":
+			return l - r, okL && okR
+		case "*":
+			return l * r, okL && okR
+		}
+	}
+	return 0, false
+}
+
+// fitsFloat reports whether the Go type goT, float32 or float64, can hold v.
+func fitsFloat(goT string, v float64) bool {
+	if goT == "float32" {
+		v = float64(float32(v))
+	}
+	return v-v == 0
+}
+
+// canOverflow reports whether the value of the BASIC expression e may be too
+// large for goT, float32 or float64. Variables and the results of procedures were
+// checked when they were stored. e can be nil: an unknown value.
+func (g *CodeGenerator) canOverflow(goT string, e ast.Expression) bool {
+	if e == nil {
+		return true
+	}
+	if v, ok := constFloat(e); ok {
+		return !fitsFloat(goT, v)
+	}
+	e = stripGroup(e)
+	t := g.goTypeForExpr(e)
+	if isIntType(t) {
+		return false
+	}
+	bin, _ := e.(*ast.BinaryExpr)
+	if bin != nil && bin.Operator == "/" && isIntType(g.goTypeForExpr(bin.Left)) && isIntType(g.goTypeForExpr(bin.Right)) {
+		return false
+	}
+	if numericWidth(t) > numericWidth(goT) {
+		return true
+	}
+	switch e := e.(type) {
+	case *ast.UnaryExpr:
+		return g.canOverflow(goT, e.Operand)
+	case *ast.BinaryExpr:
+		// An integer is too small to change the largest SINGLE.
+		if e.Operator == "+" || e.Operator == "-" {
+			return !(g.isSmall(e.Left) && !g.canOverflow(goT, e.Right) || g.isSmall(e.Right) && !g.canOverflow(goT, e.Left))
+		}
+		return true
+	case *ast.FunctionCall:
+		return !g.isFuncName(e.Name) && !strings.EqualFold(e.Name, "RND")
+	}
+	return false
+}
+
+// isSmall reports whether e is an integer or a constant of that size.
+func (g *CodeGenerator) isSmall(e ast.Expression) bool {
+	if v, ok := constFloat(e); ok {
+		return math.Abs(v) < 1<<62
+	}
+	return isIntType(g.goTypeForExpr(e))
+}
+
+// checkedValue returns the Go code v of the BASIC expression e, with a check for
+// "Overflow" if it is a floating-point value that needs one.
+func (g *CodeGenerator) checkedValue(e ast.Expression, v string) string {
+	if goT := g.goTypeForExpr(e); floatName[goT] != "" && g.canOverflow(goT, e) {
+		return checkedFloat(goT, v, e)
+	}
+	return v
 }
 
 // isIntArithmetic reports whether e is + - * of two integers.
@@ -200,6 +309,11 @@ func (g *CodeGenerator) emitIncrBy(variable, amount ast.Expression, sign string)
 	}
 	_, isLiteral := amount.(*ast.NumberLiteral)
 	switch {
+	case !isIntType(goT) && amount != nil && !g.isSmall(amount):
+		// The pointer evaluates the index of an array element only once.
+		sum := &ast.BinaryExpr{Left: variable, Operator: sign, Right: amount}
+		left, right := g.promoteNumericPair(variable, amount, "*p_", amt)
+		g.writeLinef("{ p_ := &%s; *p_ = %s }", v, checkedFloat(goT, fmt.Sprintf("%s %s %s", left, sign, right), sum))
 	case isIntType(goT) || !isLiteral && numericWidth(amtT) > numericWidth(goT):
 		// rt.Incr evaluates the index of an array element only once.
 		if sign == "-" {

@@ -118,7 +118,7 @@ Parse and semantic errors are printed as `file.bas:LINE:COL: message` and stop t
 
 #### `compile` — Compile a BASIC program to a native binary
 
-Transpiles the `.bas` file to Go and builds it into a standalone executable in one step. The output binary name defaults to the input filename without the extension.
+Transpiles the `.bas` file to Go and builds it into a standalone executable in one step. The output binary name defaults to the input filename without the extension. If that is the source file itself (a source without an extension), choose another name with `-o`: `compile` and `transpile` never overwrite the source.
 
 ```bash
 # Compile gorilla.bas → ./gorilla
@@ -250,6 +250,7 @@ All programs in `examples/` transpile, and the generated Go code compiles. Two t
 - `RUN`, `CHAIN` and `SHELL` without a command are not supported. They are compile errors.
 - `$INCLUDE` is a compile error, also in the comment form of QBasic (`'$INCLUDE: 'file'`).
 - `ON KEY`, `ON TIMER` and the other event traps are compile errors, and so are `KEY(n) ON` and `TIMER ON`.
+- Blanks around keywords are needed in most places: `1TO5` and `THEN100` work, but `PRINT5` and `FORI=1` are names.
 - There is no DOS memory: `PEEK` returns 0 and `POKE` does nothing.
 - A parameter that a procedure only reads does not see a change of the same variable through `SHARED`.
 - A variable that is passed to a parameter of another numeric type is written back only when the procedure returns.

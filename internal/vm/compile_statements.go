@@ -503,15 +503,26 @@ func (c *Compiler) compileFor(s *ast.ForStatement) {
 	// The last value may be the largest one of the type: leave the loop instead
 	// of raising an overflow.
 	var limitJumps []int
-	if limit := map[byte]int64{'%': math.MaxInt16, '&': math.MaxInt32}[c.typeOf(varIdx)]; limit != 0 {
+	limit, lowest := Value{}, Value{}
+	switch c.valueType(varIdx) {
+	case '%':
+		limit, lowest = IntVal(math.MaxInt16), IntVal(math.MinInt16)
+	case '&':
+		limit, lowest = IntVal(math.MaxInt32), IntVal(math.MinInt32)
+	case '!', '#': // the VM calculates SINGLE as DOUBLE
+		if _, literal := s.End.(*ast.NumberLiteral); !literal {
+			limit, lowest = FloatVal(math.MaxFloat64), FloatVal(-math.MaxFloat64)
+		}
+	}
+	if limit != (Value{}) {
 		next := c.newTemp("next")
 		c.emit(OpStore, next, line)
 		c.emit(OpLoad, next, line)
-		c.emit(OpPush, c.addConstant(IntVal(limit)), line)
+		c.emit(OpPush, c.addConstant(limit), line)
 		c.emit(OpGt, 0, line)
 		limitJumps = append(limitJumps, c.emitJump(OpJmpTrue, line))
 		c.emit(OpLoad, next, line)
-		c.emit(OpPush, c.addConstant(IntVal(-limit-1)), line)
+		c.emit(OpPush, c.addConstant(lowest), line)
 		c.emit(OpLt, 0, line)
 		limitJumps = append(limitJumps, c.emitJump(OpJmpTrue, line))
 		c.emit(OpLoad, next, line)
@@ -722,8 +733,8 @@ func (c *Compiler) compileSelectCase(s *ast.SelectCaseStatement) {
 // ---------------------------------------------------------------------------
 
 // collectDefTypes applies the DEFtype statements before the code is compiled,
-// because they hold for the whole program: the parser drops the suffixes that
-// they make superfluous everywhere (see parser/names.go).
+// because the last one for a letter counts in the whole program: where another one
+// is valid, the parser has added the suffix to the names (see parser/names.go).
 func (c *Compiler) collectDefTypes(stmts []ast.Statement) {
 	for _, stmt := range stmts {
 		switch s := stmt.(type) {
