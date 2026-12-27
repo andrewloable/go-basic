@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 func TestMetaErrors(t *testing.T) {

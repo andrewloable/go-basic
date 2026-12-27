@@ -150,12 +150,10 @@ func TestPrintUsing(t *testing.T) {
 		}
 	})
 
-	t.Run("literal escape", func(t *testing.T) {
-		got := PrintUsing("_#", []interface{}{})
-		// No fields, so format returned as-is. But _# should become #.
-		// Actually with no values, PrintUsing returns "".
-		// Let me test with a value and a literal character.
-		_ = got
+	t.Run("literal escape without values", func(t *testing.T) {
+		if got := PrintUsing("_#", []interface{}{}); got != "" {
+			t.Errorf("PrintUsing(\"_#\") = %q, want an empty string", got)
+		}
 	})
 
 	t.Run("no fields is error 5", func(t *testing.T) {
@@ -458,7 +456,9 @@ func TestPrintUsingStringField_Ampersand(t *testing.T) {
 
 func TestPrintUsingLiteralText(t *testing.T) {
 	result := PrintUsing("Item:", []interface{}{})
-	_ = result
+	if want := ""; result != want {
+		t.Errorf("got %q, want %q", result, want)
+	}
 }
 
 func TestPrintUsingUnderscoreEscape(t *testing.T) {
@@ -470,47 +470,65 @@ func TestPrintUsingUnderscoreEscape(t *testing.T) {
 
 func TestPrintUsingLeadingPlus(t *testing.T) {
 	result := PrintUsing("+##", []interface{}{float64(7)})
-	_ = result
+	if want := " +7"; result != want {
+		t.Errorf("got %q, want %q", result, want)
+	}
 }
 
 func TestPrintUsingDoubleDoller(t *testing.T) {
 	result := PrintUsing("$$##.##", []interface{}{float64(12.50)})
-	_ = result
+	if want := " $12.50"; result != want {
+		t.Errorf("got %q, want %q", result, want)
+	}
 }
 
 func TestPrintUsingAsteriskFill(t *testing.T) {
 	result := PrintUsing("**###", []interface{}{float64(42)})
-	_ = result
+	if want := "***42"; result != want {
+		t.Errorf("got %q, want %q", result, want)
+	}
 }
 
 func TestPrintUsingScientific(t *testing.T) {
 	result := PrintUsing("##.##^^^^", []interface{}{float64(12345.6)})
-	_ = result
+	if want := " 1.23E+04"; result != want {
+		t.Errorf("got %q, want %q", result, want)
+	}
 }
 
 func TestPrintUsingMultipleValues(t *testing.T) {
 	result := PrintUsing("##", []interface{}{float64(1), float64(2), float64(3)})
-	_ = result
+	if want := " 1 2 3"; result != want {
+		t.Errorf("got %q, want %q", result, want)
+	}
 }
 
 func TestPrintUsingTrailingSign(t *testing.T) {
 	result := PrintUsing("##-", []interface{}{float64(-5)})
-	_ = result
+	if want := " 5-"; result != want {
+		t.Errorf("got %q, want %q", result, want)
+	}
 }
 
 func TestPrintUsingAsteriskDollar(t *testing.T) {
 	result := PrintUsing("**$###", []interface{}{float64(99)})
-	_ = result
+	if want := "***$99"; result != want {
+		t.Errorf("got %q, want %q", result, want)
+	}
 }
 
 func TestPrintUsingCommaGrouping(t *testing.T) {
 	result := PrintUsing("#,###", []interface{}{float64(1234)})
-	_ = result
+	if want := "1,234"; result != want {
+		t.Errorf("got %q, want %q", result, want)
+	}
 }
 
 func TestFormatNumberZero(t *testing.T) {
 	result := FormatNumber("##.##", 0)
-	_ = result
+	if want := " 0.00"; result != want {
+		t.Errorf("got %q, want %q", result, want)
+	}
 }
 
 func TestFormatNumberNegative(t *testing.T) {
@@ -550,7 +568,9 @@ func TestFormatStringPadded(t *testing.T) {
 
 func TestFormatNumberScientificSmall(t *testing.T) {
 	result := FormatNumber("#.##^^^^", 0.0001234)
-	_ = result
+	if want := "0.12E-03"; result != want {
+		t.Errorf("got %q, want %q", result, want)
+	}
 }
 
 // ---------------------------------------------------------------------------

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/loabletech/go-basic/internal/lexer"
-	"github.com/loabletech/go-basic/internal/parser"
+	"github.com/andrewloable/go-basic/internal/lexer"
+	"github.com/andrewloable/go-basic/internal/parser"
 )
 
 // checkSource returns the errors of the parser and the semantic analysis.
@@ -128,7 +128,31 @@ func TestCheckErrors(t *testing.T) {
 		{"overflow_negative", "A = -1D39", "1:5: overflow"},
 		{"overflow_argument", "CALL S(1E39)\nSUB S(X)\nEND SUB", "1:8: overflow"},
 		{"def_fn_in_sub", "SUB S\nDEF FNA(X) = X\nEND SUB", "2:1: DEF FN must be in the main program"},
+		{"fn_value_in_main", "DEF FN A (X) = X\nFN A = 5", "2:1: FN A gets a value outside of its DEF FN"},
+		{"fn_value_of_other", "DEF FN A (X) = X\nDEF FN B (X)\nFN A = 5\nFN B = 1\nEND DEF", "3:1: FN A gets a value outside of its DEF FN"},
 		{"def_fn_in_block", "IF A THEN\nDEF FNA(X) = X\nEND IF", "2:1: DEF FN inside of a block"},
+
+		// Number of arguments, in each place where an expression can stand.
+		{"args_print", "DEF FNA(X, Y) = X + Y\nPRINT FNA(1)", "2:7: wrong number of arguments"},
+		{"args_too_many", "DEF FNA(X, Y) = X + Y\nX = FNA(1, 2, 3)", "2:5: wrong number of arguments"},
+		{"args_field_assign", "DEF FNA(X, Y) = X + Y\nTYPE T\nF AS INTEGER\nEND TYPE\nDIM P AS T\nP.F = FNA(1)", "6:7: wrong number of arguments"},
+		{"args_const", "DEF FNA(X, Y) = X + Y\nCONST C = FNA(1)", "2:11: wrong number of arguments"},
+		{"args_randomize", "DEF FNA(X, Y) = X + Y\nRANDOMIZE FNA(1)", "2:11: wrong number of arguments"},
+		{"args_field_index", "DEF FNA(X, Y) = X + Y\nTYPE T\nF AS INTEGER\nEND TYPE\nDIM P(3) AS T\nP(FNA(1)).F = 2", "6:3: wrong number of arguments"},
+		{"args_field_index_read", "DEF FNA(X, Y) = X + Y\nTYPE T\nF AS INTEGER\nEND TYPE\nDIM P(3) AS T\nPRINT P(FNA(1)).F", "6:9: wrong number of arguments"},
+		{"args_poke", "DEF FNA(X, Y) = X + Y\nPOKE FNA(1), 2", "2:6: wrong number of arguments"},
+		{"args_poke_value", "DEF FNA(X, Y) = X + Y\nPOKE 1, FNA(1)", "2:9: wrong number of arguments"},
+		{"args_palette", "DEF FNA(X, Y) = X + Y\nPALETTE FNA(1), 2", "2:9: wrong number of arguments"},
+		{"args_palette_color", "DEF FNA(X, Y) = X + Y\nPALETTE 1, FNA(1)", "2:12: wrong number of arguments"},
+		{"args_get", "DEF FNA(X, Y) = X + Y\nDIM A%(100)\nGET (FNA(1), 0)-(3, 3), A%", "3:6: wrong number of arguments"},
+		{"args_get_element", "DEF FNA(X, Y) = X + Y\nDIM A%(100)\nGET (0, 0)-(3, 3), A%(FNA(1))", "3:23: wrong number of arguments"},
+		{"args_put", "DEF FNA(X, Y) = X + Y\nDIM A%(100)\nPUT (0, FNA(1)), A%", "3:9: wrong number of arguments"},
+		{"args_nested", "DEF FNA(X, Y) = X + Y\nPRINT FNA(1, FNA(1))", "2:14: wrong number of arguments"},
+		{"args_function_poke", "POKE 1, F(1)\nFUNCTION F(X, Y)\nF = X\nEND FUNCTION", "1:9: wrong number of arguments"},
+		{"args_function_const", "CONST C = F(1, 2)\nFUNCTION F(X)\nF = X\nEND FUNCTION", "1:11: wrong number of arguments"},
+		{"args_sub", "S 1, 2\nSUB S(X)\nEND SUB", "1:1: wrong number of arguments"},
+		{"args_call", "CALL S(1)\nSUB S\nEND SUB", "1:1: wrong number of arguments"},
+		{"args_only_declared", "DECLARE SUB S(X)\nS 1, 2", "2:1: wrong number of arguments"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			errs := checkSource(tc.src + "\n")

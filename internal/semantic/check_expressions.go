@@ -4,7 +4,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // builtinArgs holds the arguments of the built-in functions: n for a number, s
@@ -129,9 +129,7 @@ func (c *checker) identifier(s *checkScope, id *ast.Identifier) valueType {
 				c.mismatch(id.BasePos, "SUB %s has no value", id.Name)
 				return valueType{}
 			}
-			if len(p.params) > 0 {
-				c.wrongArgs(id.BasePos, p, 0)
-			}
+			c.countArgs(id.BasePos, p.name, len(p.params), 0)
 			return p.result
 		}
 	}
@@ -149,8 +147,11 @@ func builtinVariable(name string) (valueType, bool) {
 	return valueType{}, false
 }
 
-func (c *checker) wrongArgs(pos ast.Position, p *procedure, n int) {
-	c.errorf(pos, "wrong number of arguments for %s: expected %d, got %d", p.name, len(p.params), n)
+// countArgs reports a call at pos of name with n arguments instead of want.
+func (c *checker) countArgs(pos ast.Position, name string, want, n int) {
+	if n != want {
+		c.errorf(pos, "wrong number of arguments for %s: expected %d, got %d", name, want, n)
+	}
 }
 
 // arrayAccess checks A(1), which can also be a call of a FUNCTION.
@@ -158,9 +159,7 @@ func (c *checker) arrayAccess(s *checkScope, e *ast.ArrayAccess) valueType {
 	name := strings.ToUpper(e.Name + e.TypeSuffix)
 	if s.arrays[name] == nil {
 		if p := c.function(name); p != nil {
-			if len(e.Indices) != len(p.params) {
-				c.wrongArgs(e.BasePos, p, len(e.Indices))
-			}
+			c.countArgs(e.BasePos, p.name, len(p.params), len(e.Indices))
 			c.arguments(s, p, e.Indices)
 			return p.result
 		}
@@ -200,6 +199,7 @@ func (c *checker) arguments(s *checkScope, p *procedure, args []ast.Expression) 
 	}
 }
 
+// functionCall checks a call of a built-in function, a FUNCTION, a DEF FN or a SUB.
 func (c *checker) functionCall(s *checkScope, fc *ast.FunctionCall) valueType {
 	name := strings.ToUpper(fc.Name)
 	if name == ast.UsingFunc {
@@ -218,8 +218,12 @@ func (c *checker) functionCall(s *checkScope, fc *ast.FunctionCall) valueType {
 		p = c.function(name)
 	}
 	if p != nil {
-		c.arguments(s, p, fc.Args) // the Resolver checks their number
+		c.countArgs(fc.BasePos, fc.Name, len(p.params), len(fc.Args))
+		c.arguments(s, p, fc.Args)
 		return p.result
+	}
+	if sym := c.table.GlobalScope.Symbols[name]; sym != nil && sym.Params != nil { // only DECLARE
+		c.countArgs(fc.BasePos, fc.Name, len(sym.Params), len(fc.Args))
 	}
 	switch name {
 	case "LBOUND", "UBOUND":
@@ -362,7 +366,7 @@ func (c *checker) checkOverflow(s *checkScope, t valueType, value ast.Expression
 
 // constValue returns the value of a constant numeric expression.
 func (c *checker) constValue(s *checkScope, e ast.Expression, depth int) (float64, bool) {
-	if depth > 100 { // CONST A = A
+	if depth > 100 {
 		return 0, false
 	}
 	switch e := e.(type) {
@@ -388,8 +392,13 @@ func (c *checker) constValue(s *checkScope, e ast.Expression, depth int) (float6
 			return a * b, true
 		}
 	case *ast.Identifier:
-		if k := s.constant(strings.ToUpper(e.Name + e.TypeSuffix)); k != nil {
-			return c.constValue(s, k.Value, depth+1)
+		name := strings.ToUpper(e.Name + e.TypeSuffix)
+		k := s.constant(name)
+		if v := c.constValues[k]; v != nil && v.busy && s.main != nil && s.main.consts[name] != nil {
+			k = s.main.consts[name] // CONST A = A + 1 in a SUB
+		}
+		if k != nil {
+			return c.namedConst(s, k)
 		}
 	case *ast.FunctionCall: // the parser adds it to CONST N% = 5
 		if len(e.Args) == 1 {
@@ -403,4 +412,30 @@ func (c *checker) constValue(s *checkScope, e ast.Expression, depth int) (float6
 		}
 	}
 	return 0, false
+}
+
+// constResult is the value of a constant. ok is false if it is not known; busy is
+// true while it is calculated.
+type constResult struct {
+	value    float64
+	ok, busy bool
+}
+
+// namedConst returns the value of the constant k, which s sees. It calculates it
+// only once, and reports a constant that uses itself.
+func (c *checker) namedConst(s *checkScope, k *ast.ConstStatement) (float64, bool) {
+	r := c.constValues[k]
+	switch {
+	case r == nil:
+		r = &constResult{busy: true}
+		c.constValues[k] = r
+		if s.main != nil && s.main.consts[strings.ToUpper(k.Name)] == k {
+			s = s.main
+		}
+		r.value, r.ok = c.constValue(s, k.Value, 0)
+		r.busy = false
+	case r.busy:
+		c.errorf(k.BasePos, "the constant %s uses itself", k.Name)
+	}
+	return r.value, r.ok
 }

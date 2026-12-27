@@ -13,25 +13,33 @@ import (
 )
 
 // stdin is the only buffered reader of the standard input: a second one would
-// lose the lines that the first one has read ahead.
-var stdin = bufio.NewReader(os.Stdin)
+// lose the lines that the first one has read ahead. INKEY$ takes its keys from it
+// too.
+var stdin = bufio.NewReader(stdinFile{})
 
-// setStdin replaces the source of ReadLine in tests.
+// stdinFile reads from the current os.Stdin.
+type stdinFile struct{}
+
+func (stdinFile) Read(p []byte) (int, error) { return os.Stdin.Read(p) }
+
+// setStdin replaces the source of readLine in tests.
 func setStdin(r io.Reader) { stdin = bufio.NewReader(r) }
 
-// ReadLine reads one line without its line end, from the graphics window if it
+// readLine reads one line without its line end, from the graphics window if it
 // is open and from the standard input otherwise. The last line may have no line
-// end. After it, the error is io.EOF (BASIC error 62).
-func ReadLine() (string, error) { return readLine(false) }
-
-// readLine is ReadLine. With stay, the Enter key does not move the cursor of the
-// graphics window.
+// end. After it, the error is io.EOF (BASIC error 62). With stay, the Enter key
+// does not move the cursor of the graphics window.
 func readLine(stay bool) (string, error) {
 	if IsGraphicsWindowOpen() {
 		return graphicsReadLine(!stay), nil
 	}
+	ahead, entered := typedAhead()
 	RestoreTerminal() // INKEY$ switches echo and line editing off
+	if entered {
+		return ahead, nil
+	}
 	line, err := stdin.ReadString('\n')
+	line = ahead + line
 	if err != nil && line == "" {
 		return "", err
 	}

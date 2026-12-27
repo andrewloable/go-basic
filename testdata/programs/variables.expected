@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	rt "github.com/loabletech/go-basic/runtime"
+	rt "github.com/andrewloable/go-basic/runtime"
 )
 
 // Suppress unused import warnings.
@@ -28,15 +28,19 @@ func basicMain() {
 	x = float32(10)
 	y = float32(20)
 	name_str = "Turbo BASIC"
+	rt.Out.Hold()
 	rt.Out.Item("x =")
 	rt.Out.Item(x)
 	rt.Out.Newline()
+	rt.Out.Hold()
 	rt.Out.Item("y =")
 	rt.Out.Item(y)
 	rt.Out.Newline()
+	rt.Out.Hold()
 	rt.Out.Item("sum =")
 	rt.Out.Item(rt.ToSingle((x + y)))
 	rt.Out.Newline()
+	rt.Out.Hold()
 	rt.Out.Item("name = ")
 	rt.Out.Item(name_str)
 	rt.Out.Newline()

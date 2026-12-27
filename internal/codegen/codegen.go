@@ -67,11 +67,15 @@
 //     deviceUse.
 //  3. Blank-identifier suppression lines (var _ = fmt.Sprintf, etc.) so the
 //     file compiles even when an import is referenced only by a TODO stub.
-//  4. func main() { … } — contains all top-level BASIC statements in source
-//     order, plus optional RNG and DATA pool preamble.
-//  5. SUB / FUNCTION / DEF FN declarations — appended after main().  They are
-//     collected in a separate funcBuf during the walk so that forward
-//     references from inside main() still resolve correctly.
+//  4. Package-level variables — the SHARED variables, the random numbers, the
+//     error state, the open files, and the DATA pool with its read position:
+//     procedures use them too.
+//  5. func main() — only calls rt.RunMain(basicMain), because the window needs
+//     the main thread.
+//  6. func basicMain() { … } — contains all top-level BASIC statements in source
+//     order, after the declarations of their variables.
+//  7. SUB / FUNCTION / DEF FN declarations — collected in a separate funcBuf
+//     during the walk and appended after basicMain().
 package codegen
 
 import (
@@ -80,8 +84,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
-	"github.com/loabletech/go-basic/internal/semantic"
+	"github.com/andrewloable/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/semantic"
 )
 
 // ---------------------------------------------------------------------------
@@ -136,13 +140,14 @@ import (
 //	              compile errors.
 //
 //	dataPool    — All DATA statement values collected in order. BASIC's READ
-//	              statement consumes values from this pool sequentially, so the
-//	              entire pool must be materialised before main() body is emitted.
+//	              statement consumes values from this pool sequentially. It
+//	              becomes the package-level variable dataPool, which READ in a
+//	              procedure uses too.
 //
 //	funcBuf     — A secondary output buffer that collects SUB and FUNCTION
 //	              declarations. These are appended after the closing brace of
-//	              main(), producing the correct Go file structure where top-level
-//	              functions appear at package level rather than nested inside main.
+//	              basicMain(), producing the correct Go file structure where
+//	              functions appear at package level rather than nested inside it.
 type CodeGenerator struct {
 	program          *ast.Program
 	table            *semantic.SymbolTable
@@ -154,10 +159,9 @@ type CodeGenerator struct {
 	labelMap         map[string]bool  // labels that exist (defined in source)
 	referencedLabels map[string]bool  // labels that are targeted by GOTO
 	dataPool         []ast.Expression // DATA values
-	dataIdx          int              // current READ position
 	dataLabelMap     map[string]int   // label name → index into dataPool
 
-	// funcBuf collects SUB/FUNCTION declarations to emit outside main().
+	// funcBuf collects SUB/FUNCTION declarations to emit outside basicMain().
 	funcBuf bytes.Buffer
 
 	// needRng tracks whether the rng variable is needed.
@@ -175,7 +179,7 @@ type CodeGenerator struct {
 	// inDefFn is true while emitting the body of a multi-line DEF FN.
 	inDefFn bool
 
-	// hoistedVars collects variable declarations to hoist to the top of main()
+	// hoistedVars collects variable declarations to hoist to the top of basicMain()
 	// to avoid goto-over-declaration errors in Go. Each entry is {mangledName, goType}.
 	hoistedVars []hoistedVar
 	// hoistedSet tracks which mangled names have been added to hoistedVars.
@@ -184,8 +188,6 @@ type CodeGenerator struct {
 	// Used by emitLet to cast assignments to the correct type when the symbol
 	// table's type inference doesn't match the DIM/AS declaration type.
 	hoistedTypes map[string]string
-	// hasGoto tracks whether the program contains any GOTO/GOSUB statements.
-	hasGoto bool
 
 	// sharedVars tracks mangled names of variables declared SHARED in any SUB/FUNCTION.
 	// These variables are emitted as package-level var declarations.
@@ -238,6 +240,10 @@ type CodeGenerator struct {
 	// in the main program. findDecl looks up declared types in them.
 	procParams []ast.Parameter
 	procBody   []ast.Statement
+	// decls holds the result of declsOf, by the first statement of the body.
+	decls map[*ast.Statement]map[string]ast.DimDecl
+	// procStmts is the result of procedures, or nil.
+	procStmts []ast.Statement
 
 	// paramsByRef maps mangled parameter names to true when the parameter
 	// should be passed by reference (pointer) because it is assigned to
@@ -280,6 +286,9 @@ type CodeGenerator struct {
 	// can change, and procChanges those that each procedure changes; see order.go.
 	changed     map[string]bool
 	procChanges map[string]map[string]bool
+	// procStores holds all variables, parameters and arrays that the statements of
+	// each procedure change, also through a call.
+	procStores map[string]map[string]bool
 
 	// gosubs holds the GOSUB closures of the Go function being emitted.
 	gosubs *gosubScope
@@ -288,7 +297,7 @@ type CodeGenerator struct {
 	err error
 }
 
-// hoistedVar represents a variable declaration to be hoisted to the top of main().
+// hoistedVar represents a variable declaration to be hoisted to the top of basicMain().
 type hoistedVar struct {
 	name string // mangled Go name
 	typ  string // Go type (e.g. "float32", "string")
@@ -331,8 +340,8 @@ func New() *CodeGenerator {
 //     target label may appear after the GOTO in the source.
 //     - collectSharedVars: finds SHARED declarations inside SUBs/FUNCTIONs so
 //     those variables can be promoted to package-level.
-//     - collectMainVariables (when GOTOs exist): hoists all variable
-//     declarations to the top of main() to avoid Go's "goto jumps over
+//     - collectMainVariables: hoists all variable
+//     declarations to the top of basicMain() to avoid Go's "goto jumps over
 //     variable declaration" compile error.
 //
 //  2. Body emission
@@ -344,7 +353,8 @@ func New() *CodeGenerator {
 //  3. Assembly
 //     The final output is assembled from separate pieces in the correct order:
 //     "package main" → imports → suppress-unused helpers → package-level vars →
-//     func main() { preamble + body } → SUB/FUNCTION declarations.
+//     DATA pool → main() → basicMain() { variables + body } → SUB/FUNCTION
+//     declarations.
 //
 // This three-phase structure is a common pattern in transpilers: gather
 // information first, emit second, assemble third.
@@ -397,19 +407,17 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 	// These are accessible from SUB/FUNCTION bodies, so they must be package-level.
 	g.collectConstants(program.Statements)
 	g.collectDefFnGlobals(program.Statements)
+	g.collectAliases(program)
 	g.collectSharedBounds()
 	g.collectLocalBounds(nil, program.Statements)
 
 	// Pre-populate declared map for shared/package-level variables so they
-	// are not re-declared inside main().
+	// are not re-declared inside basicMain().
 	for _, pv := range g.packageVars {
 		g.declared[pv.name] = true
 	}
 
-	// Check if the program uses any GOTO/GOSUB statements.
-	g.hasGoto = len(g.referencedLabels) > 0
-
-	// Always hoist main-level variables to the top of main() so that:
+	// Always hoist main-level variables to the top of basicMain() so that:
 	//   1. No goto can jump over a variable declaration (goto-over-declaration error).
 	//   2. Variables declared inside one loop body are visible in sibling loops.
 	mainStmts := make([]ast.Statement, 0, len(program.Statements))
@@ -449,24 +457,19 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 
 	// Build import block.
 	out.WriteString("import (\n")
-	stdImports := []string{"fmt", "math", "os", "strconv", "strings"}
-	wroteStd := false
-	for _, imp := range stdImports {
+	for _, imp := range []string{"fmt", "os"} {
 		if g.imports[imp] {
 			out.WriteString("\t\"" + imp + "\"\n")
-			wroteStd = true
 		}
 	}
-	if wroteStd {
-		out.WriteString("\n")
-	}
-	out.WriteString("\trt \"github.com/loabletech/go-basic/runtime\"\n")
+	out.WriteString("\n")
+	out.WriteString("\trt \"github.com/andrewloable/go-basic/runtime\"\n")
 	window, sound := deviceUse(program)
 	if sound {
-		out.WriteString("\t_ \"github.com/loabletech/go-basic/runtime/sound\"\n")
+		out.WriteString("\t_ \"github.com/andrewloable/go-basic/runtime/sound\"\n")
 	}
 	if window {
-		out.WriteString("\t_ \"github.com/loabletech/go-basic/runtime/window\"\n")
+		out.WriteString("\t_ \"github.com/andrewloable/go-basic/runtime/window\"\n")
 	}
 	out.WriteString(")\n\n")
 
@@ -474,17 +477,8 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 	// when some imports are not yet exercised by TODO stubs.
 	out.WriteString("// Suppress unused import warnings.\n")
 	out.WriteString("var _ = fmt.Sprintf\n")
-	if g.imports["math"] {
-		out.WriteString("var _ = math.Abs\n")
-	}
 	if g.imports["os"] {
 		out.WriteString("var _ = os.Exit\n")
-	}
-	if g.imports["strconv"] {
-		out.WriteString("var _ = strconv.Itoa\n")
-	}
-	if g.imports["strings"] {
-		out.WriteString("var _ = strings.TrimSpace\n")
 	}
 	out.WriteString("var _ = rt.Abs\n")
 	out.WriteString("\n")
@@ -502,7 +496,7 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 	}
 
 	// Declare rng, errState, fm at package level so they are accessible
-	// from SUB/FUNCTION/DEF FN bodies as well as main().
+	// from SUB/FUNCTION/DEF FN bodies as well as basicMain().
 	if g.needRng {
 		out.WriteString("var rng = rt.NewRNG()\n")
 	}
@@ -653,9 +647,9 @@ func (g *CodeGenerator) collectLabelsAndData(stmts []ast.Statement) {
 // ---------------------------------------------------------------------------
 
 // collectMainVariables walks the main-level statements (not SUB/FUNCTION) and
-// records every variable that will need a `var` declaration. When the program
-// contains GOTOs, these declarations are hoisted to the top of main() so that
-// no goto can jump over a variable declaration — which is a compile error in Go.
+// records every variable that will need a `var` declaration. These
+// declarations are hoisted to the top of basicMain() so that no goto can jump
+// over a variable declaration — which is a compile error in Go.
 func (g *CodeGenerator) collectMainVariables(stmts []ast.Statement) {
 	for _, stmt := range stmts {
 		switch s := stmt.(type) {
@@ -808,10 +802,6 @@ func (g *CodeGenerator) collectExprVars(expr ast.Expression) {
 	case *ast.ArrayAccess:
 		for _, idx := range e.Indices {
 			g.collectExprVars(idx)
-		}
-	case *ast.FnCallExpression:
-		for _, arg := range e.Args {
-			g.collectExprVars(arg)
 		}
 	case *ast.FieldAccessExpression:
 		g.collectExprVars(e.Object)

@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
-	"github.com/loabletech/go-basic/internal/semantic"
+	"github.com/andrewloable/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/semantic"
 )
 
 // ---------------------------------------------------------------------------
@@ -24,7 +24,7 @@ import (
 //	                       semantics: "compute this").
 //
 // For example, emitPrint() calls g.emitExpr(expr) to get the Go string for
-// each sub-expression, then assembles them into a fmt.Println() call.
+// each sub-expression, and writes a call of rt.Out.Item() with it.
 //
 // Recursion is the natural mechanism for nested expressions.  A BinaryExpr
 // node calls emitExpr on both its Left and Right children, then wraps the
@@ -48,7 +48,7 @@ import (
 // Expressions produce values. They are evaluated for what they RETURN. In the
 // generator, expression emitters return a Go source string that represents the
 // value, allowing the caller to embed it anywhere a Go expression is needed:
-//   - As an argument to fmt.Println()
+//   - As an argument of rt.Out.Item()
 //   - As the right-hand side of an assignment
 //   - As a subexpression in a larger arithmetic expression
 //
@@ -108,8 +108,6 @@ func (g *CodeGenerator) emitExpr(expr ast.Expression) string {
 		return g.emitArrayAccess(e)
 	case *ast.GroupExpr:
 		return "(" + g.emitExpr(e.Inner) + ")"
-	case *ast.FnCallExpression:
-		return g.emitFnCallExpression(e)
 	case *ast.FieldAccessExpression:
 		// Struct/TYPE field access: obj.Field (maps directly to Go struct field)
 		if rec := g.recordType(e.Object); rec != nil && g.recordField(e) == nil {
@@ -259,11 +257,8 @@ func (g *CodeGenerator) emitBinaryExpr(e *ast.BinaryExpr) string {
 			return "float32(" + quotient + ")"
 		}
 		return quotient
-	case "\\":
-		// Integer division. Both operands are rounded first.
-		return fmt.Sprintf("rt.IDiv(float64(%s), float64(%s))", left, right)
-	case "MOD":
-		return fmt.Sprintf("rt.Mod(float64(%s), float64(%s))", left, right)
+	case "\\", "MOD":
+		return g.emitDivMod(e, left, right)
 	case "^":
 		return fmt.Sprintf("rt.Pow(float64(%s), float64(%s))", left, right)
 	case "AND":
@@ -733,23 +728,19 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 }
 
 // ---------------------------------------------------------------------------
-// Array access — BASIC 1-based indexing vs. Go 0-based slices
+// Array access — BASIC bounds vs. Go 0-based slices
 //
-// One of the most common semantic mismatches between BASIC and Go is array
-// indexing.  BASIC arrays are conventionally 1-based: "DIM A(10)" declares
-// elements A(1) through A(10).  Go slices are always 0-based.
+// "DIM A(10)" declares the elements A(0) through A(10), so the slice has one
+// element more than the upper bound, and the subscript is the Go index:
 //
-// The reconciliation used here is to allocate slices with one extra element:
+//	DIM A(10)       →  A = make([]float32, int(10)+1)     A(I)  →  A[int(I)]
 //
-//	DIM A(10)  →  a := make([]float64, 10+1)   // indices 0..10
+// With another lower bound, from DIM A(2 TO 5) or OPTION BASE 1, the slice starts
+// at that bound, which is subtracted from each subscript:
 //
-// This wastes one slot at index 0 but keeps the indexing arithmetic trivial:
-// A(i) in BASIC simply becomes a[int(i)] in Go — no adjustment needed.
-// The cost is one unused slot per array, which is almost always acceptable.
+//	DIM A(2 TO 5)   →  A = make([]float32, int(5)+1-2)    A(I)  →  A[int(I)-2]
 //
-// Note that emitArrayAccess does NOT subtract 1 from the index.  The "+1"
-// in emitDim is the only adaptation required.  This design choice must be
-// understood when reading both functions together.
+// indexCode and dimIndex in bounds.go write the index.
 // ---------------------------------------------------------------------------
 
 func (g *CodeGenerator) emitArrayAccess(aa *ast.ArrayAccess) string {
@@ -785,15 +776,6 @@ func (g *CodeGenerator) emitArrayAccess(aa *ast.ArrayAccess) string {
 		return g.arrayRef(name)
 	}
 	return g.arrayRef(name) + g.indexCode(name, aa.Indices)
-}
-
-// emitFnCallExpression emits a DEF FN function call.
-func (g *CodeGenerator) emitFnCallExpression(e *ast.FnCallExpression) string {
-	var argStrs []string
-	for _, a := range e.Args {
-		argStrs = append(argStrs, g.emitExpr(a))
-	}
-	return fmt.Sprintf("fn_%s(%s)", mangleName(e.Name), strings.Join(argStrs, ", "))
 }
 
 // ---------------------------------------------------------------------------
@@ -848,7 +830,7 @@ func (g *CodeGenerator) coerceCallArgs(fc *ast.FunctionCall, args []string) (res
 	// Find the function/sub declaration in the program.
 	var params []ast.Parameter
 	upperName := strings.ToUpper(fc.Name)
-	for _, stmt := range g.program.Statements {
+	for _, stmt := range g.procedures() {
 		switch s := stmt.(type) {
 		case *ast.FunctionDeclaration:
 			if strings.ToUpper(s.Name) == upperName && !s.IsForward {

@@ -25,7 +25,6 @@ var notChecked = map[string]string{
 	"LineNumberStatement":  "only a number",
 	"OnErrorGotoStatement": "only a label, checked by the Resolver",
 	"OptionBaseStatement":  "checked by the parser",
-	"Program":              "the root, see check",
 	"RemStatement":         "a comment",
 	"RestoreStatement":     "only a label, checked by the Resolver",
 	"ResumeStatement":      "only a label, checked by the Resolver",

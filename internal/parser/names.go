@@ -3,8 +3,8 @@ package parser
 import (
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
-	"github.com/loabletech/go-basic/internal/lexer"
+	"github.com/andrewloable/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/lexer"
 )
 
 // ---------------------------------------------------------------------------
@@ -82,11 +82,10 @@ type nameScan struct {
 	bareArrays  map[int]bool      // tokens that name an array without parentheses
 }
 
-// scanDefaultSuffixes returns the new suffix of the names whose suffix changes:
-// "" if it is equal to the default type. l is a copy of the lexer.
-func scanDefaultSuffixes(l lexer.Lexer) map[ast.Position]string {
+// newNameScan reads the declarations in tokens, which are the whole program.
+func newNameScan(tokens []lexer.Token) *nameScan {
 	s := &nameScan{
-		tokens:      l.AllTokens(),
+		tokens:      tokens,
 		main:        newTypedNames(),
 		mainShared:  map[declKey]byte{},
 		otherName:   map[string]bool{},
@@ -98,6 +97,12 @@ func scanDefaultSuffixes(l lexer.Lexer) map[ast.Position]string {
 	s.scanDefTypes()
 	s.scanScopes()
 	s.scanBareArrays()
+	return s
+}
+
+// changedSuffixes returns the new suffix of the names whose suffix changes: ""
+// if it is equal to the default type.
+func (s *nameScan) changedSuffixes() map[ast.Position]string {
 	changed := make(map[ast.Position]string)
 	for i, tok := range s.tokens {
 		if s.scopes[i] != nil && tok.Type == lexer.TOKEN_IDENTIFIER && s.isDefault(i) {

@@ -18,7 +18,6 @@ internal/
   codegen/           Go transpiler: AST → .go source files
   vm/                Bytecode compiler + stack-based VM interpreter
   integration/       Integration tests
-  testutil/          Shared test utilities
   benchmark/         Performance benchmarks
 runtime/             Go runtime library (math, strings, I/O, files, errors), imported by generated code
 examples/            Turbo BASIC source programs, also used by the tests

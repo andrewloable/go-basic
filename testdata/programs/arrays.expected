@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	rt "github.com/loabletech/go-basic/runtime"
+	rt "github.com/andrewloable/go-basic/runtime"
 )
 
 // Suppress unused import warnings.
@@ -40,6 +40,7 @@ func basicMain() {
 		}
 	}
 	//  Print 1D array
+	rt.Out.Hold()
 	rt.Out.Item("Squares:")
 	rt.Out.Newline()
 	{
@@ -65,6 +66,7 @@ func basicMain() {
 		}
 	}
 	//  Print 2D array
+	rt.Out.Hold()
 	rt.Out.Item("Multiplication table:")
 	rt.Out.Newline()
 	{

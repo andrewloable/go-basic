@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	rt "github.com/loabletech/go-basic/runtime"
+	rt "github.com/andrewloable/go-basic/runtime"
 )
 
 // Suppress unused import warnings.
@@ -38,6 +38,7 @@ func basicMain() {
 	a[int(8)] = float32(1)
 	a[int(9)] = float32(45)
 	a[int(10)] = float32(7)
+	rt.Out.Hold()
 	rt.Out.Item("Before sort:")
 	rt.Out.Newline()
 	{
@@ -64,6 +65,7 @@ func basicMain() {
 			}
 		}
 	}
+	rt.Out.Hold()
 	rt.Out.Item("After sort:")
 	rt.Out.Newline()
 	{

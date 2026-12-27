@@ -3,11 +3,11 @@ package parser
 import (
 	"testing"
 
-	"github.com/loabletech/go-basic/internal/lexer"
+	"github.com/andrewloable/go-basic/internal/lexer"
 )
 
 // ===========================================================================
-// Core parser: New(), ParseProgram(), peekTokenIs, expectPeek, peekError
+// Core parser: New(), ParseProgram(), peekTokenIs
 // ===========================================================================
 
 func TestParseEmpty(t *testing.T) {
@@ -52,7 +52,7 @@ func TestParseMultiStatementLine(t *testing.T) {
 }
 
 // ===========================================================================
-// peekTokenIs / expectPeek / peekError — direct unit tests
+// peekTokenIs — direct unit tests
 // ===========================================================================
 
 func TestPeekTokenIs_Match(t *testing.T) {
@@ -68,40 +68,5 @@ func TestPeekTokenIs_NoMatch(t *testing.T) {
 	p := newParserFromInput("x% = 42")
 	if p.peekTokenIs(lexer.TOKEN_PLUS) {
 		t.Error("expected peekTokenIs(TOKEN_PLUS) to be false")
-	}
-}
-
-func TestExpectPeek_Success(t *testing.T) {
-	// curToken = x%, peekToken = =
-	p := newParserFromInput("x% = 42")
-	if !p.expectPeek(lexer.TOKEN_EQ) {
-		t.Error("expected expectPeek to return true when peek matches")
-	}
-	// After success, curToken should have advanced to =
-	if !p.curTokenIs(lexer.TOKEN_EQ) {
-		t.Errorf("expected curToken to be EQ after expectPeek, got %s", lexer.TokenName(p.curToken.Type))
-	}
-}
-
-func TestExpectPeek_Failure(t *testing.T) {
-	// curToken = x%, peekToken = = (not PLUS), so expectPeek(PLUS) fails
-	p := newParserFromInput("x% = 42")
-	result := p.expectPeek(lexer.TOKEN_PLUS)
-	if result {
-		t.Error("expected expectPeek to return false when peek does not match")
-	}
-	// Should have recorded an error via peekError
-	if len(p.Errors()) == 0 {
-		t.Error("expected peekError to record an error")
-	}
-}
-
-func TestPeekError_RecordsError(t *testing.T) {
-	// Directly call peekError to ensure it records a message
-	p := newParserFromInput("x% = 42")
-	initialErrors := len(p.Errors())
-	p.peekError(lexer.TOKEN_PLUS)
-	if len(p.Errors()) <= initialErrors {
-		t.Error("expected peekError to add an error")
 	}
 }

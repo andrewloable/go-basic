@@ -3,8 +3,11 @@
 package runtime
 
 import (
+	"fmt"
 	"os"
+	"strings"
 	"syscall"
+	"unicode/utf8"
 	"unsafe"
 )
 
@@ -85,34 +88,88 @@ func pollKey() string {
 		return "" // not a terminal — degrade gracefully
 	}
 
-	buf := make([]byte, 8)
-	n, err := os.Stdin.Read(buf)
-	if n == 0 || err != nil {
+	return bufferedKey()
+}
+
+// bufferedKey takes one key from the buffer of stdin, which a read in raw mode fills
+// without waiting. The other keys stay there for the next INKEY$ or INPUT.
+func bufferedKey() string {
+	b, err := stdin.Peek(1)
+	if err != nil {
 		return ""
 	}
+	key, n := string(b), 1
+	switch b[0] {
+	case 127: // DEL, the Backspace key
+		key = "\x08"
+	case 27:
+		n = escapeLength()
+		b, _ = stdin.Peek(n)
+		key = parseEscapeSequence(b[1:])
+	}
+	_, _ = stdin.Discard(n)
+	return key
+}
 
-	b := buf[:n]
-
-	// Single printable byte or control character.
-	if n == 1 {
-		switch b[0] {
-		case 127, 8: // Backspace / DEL
-			return "\x08"
-		case 13: // Enter
-			return "\r"
-		case 3: // Ctrl+C — propagate as ctrl character
-			return "\x03"
-		default:
-			return string([]byte{b[0]})
+// escapeLength returns the length of the escape sequence at the start of the
+// buffer, or 1 if there is only the Esc key.
+func escapeLength() int {
+	for n := 2; ; n++ {
+		b, err := stdin.Peek(n)
+		if err != nil {
+			return 1
+		}
+		switch c := b[n-1]; {
+		case n == 2:
+			if c != '[' && c != 'O' {
+				return 1
+			}
+		case b[1] == 'O': // ESC O A
+			if strings.IndexByte("ABCDFHPQRS", c) < 0 {
+				return 1
+			}
+			return n
+		case n == 3 && c == '[': // ESC [ [ A, a function key of the Linux console
+		case c >= '@' && c <= '~':
+			return n
+		case c < ' ' || c > '~':
+			return 1
 		}
 	}
+}
 
-	// Escape sequences for special keys.
-	if b[0] == 27 {
-		return parseEscapeSequence(b[1:])
+// typedAhead returns the text that was typed while the terminal was in raw mode,
+// for INPUT. entered tells if the Enter key ended it. The terminal has not shown
+// this text, so typedAhead does.
+func typedAhead() (line string, entered bool) {
+	termMu.Lock()
+	raw := termRaw
+	termMu.Unlock()
+	if !raw && (stdin.Buffered() == 0 || !initRawTerminal()) {
+		return "", false // a pipe or a file, or nothing was read ahead
 	}
-
-	return string([]byte{b[0]})
+	for !entered {
+		key := bufferedKey()
+		if key == "" {
+			break
+		}
+		switch {
+		case key == "\r" || key == "\n":
+			entered = true
+		case key == "\x08":
+			_, size := utf8.DecodeLastRuneInString(line)
+			line = line[:len(line)-size]
+		case key[0] >= ' ' || key == "\t": // no special keys
+			line += key
+		}
+	}
+	if isTerminal(os.Stdout) {
+		fmt.Print(line)
+		if entered {
+			fmt.Println()
+		}
+	}
+	return line, entered
 }
 
 // parseEscapeSequence maps an ANSI escape sequence to a QBasic-compatible

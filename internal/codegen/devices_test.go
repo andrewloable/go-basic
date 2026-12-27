@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/loabletech/go-basic/internal/lexer"
-	"github.com/loabletech/go-basic/internal/parser"
-	"github.com/loabletech/go-basic/internal/semantic"
+	"github.com/andrewloable/go-basic/internal/lexer"
+	"github.com/andrewloable/go-basic/internal/parser"
+	"github.com/andrewloable/go-basic/internal/semantic"
 )
 
 // deviceImports returns which of the packages window and sound the generated
@@ -23,8 +23,8 @@ func deviceImports(t *testing.T, src string) (window, sound bool) {
 	if err != nil {
 		t.Fatalf("%q: %v", src, err)
 	}
-	return strings.Contains(out, "\t_ \"github.com/loabletech/go-basic/runtime/window\"\n"),
-		strings.Contains(out, "\t_ \"github.com/loabletech/go-basic/runtime/sound\"\n")
+	return strings.Contains(out, "\t_ \"github.com/andrewloable/go-basic/runtime/window\"\n"),
+		strings.Contains(out, "\t_ \"github.com/andrewloable/go-basic/runtime/sound\"\n")
 }
 
 func TestTextProgramHasNoWindow(t *testing.T) {

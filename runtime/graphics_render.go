@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"fmt"
-	"image/color"
 	"math"
 	"os"
 	goruntime "runtime"
@@ -27,6 +26,10 @@ var (
 	//     holds TextBuffer.mu when it locks gfxMu, and it must be able to empty
 	//     the pipe behind os.Stdout.
 	gfxMu sync.Mutex
+
+	// gfxChanged is true if the framebuffer, its palette or CurrentScreen has
+	// changed since the window converted it. gfxMu protects it.
+	gfxChanged bool
 
 	// gfxWindowCreated is true once runWindow has been called.
 	// It stays true forever since runWindow can only be called once per process.
@@ -104,7 +107,9 @@ func WindowKey(key string) {
 }
 
 // WindowPixels returns the picture as RGBA pixels for a window of the given size,
-// or nil if there is nothing to show.
+// or nil if there is nothing to show. Without a change it returns the picture of the
+// last call again. The slice is valid until the next call; only the window may call
+// it.
 func WindowPixels(width, height int) []byte {
 	switch {
 	case width <= 0 || height <= 0 || !gfxActive.Load():
@@ -113,6 +118,31 @@ func WindowPixels(width, height int) []byte {
 		return textPixels(width, height)
 	}
 	return framebufferPixels(width, height)
+}
+
+// windowPicture is the last result of WindowPixels. source is the Screen or the
+// TextBuffer that it shows.
+var windowPicture struct {
+	pixels        []byte
+	width, height int
+	source        any
+}
+
+// pictureOf returns the pixels of windowPicture. draw is true if the caller must
+// draw source there, because it has changed or another picture is there; the
+// pixels are empty then.
+func pictureOf(source any, width, height int, changed bool) (pixels []byte, draw bool) {
+	p := &windowPicture
+	if !changed && p.source == source && p.width == width && p.height == height {
+		return p.pixels, false
+	}
+	if n := width * height * 4; len(p.pixels) != n {
+		p.pixels = make([]byte, n)
+	} else {
+		clear(p.pixels)
+	}
+	p.source, p.width, p.height = source, width, height
+	return p.pixels, true
 }
 
 // resizeRequest asks for a window for the given SCREEN mode.
@@ -137,14 +167,17 @@ func takeResize() *resizeRequest {
 // framebufferPixels returns the framebuffer as RGBA pixels for an image of the
 // given size, or nil if there is no framebuffer. It locks gfxMu.
 func framebufferPixels(screenW, screenH int) []byte {
-	pixels := make([]byte, screenW*screenH*4)
-
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
 	fb := CurrentScreen.Framebuffer
 	pal := CurrentScreen.Palette
 	if len(fb) == 0 || len(pal) == 0 {
 		return nil
+	}
+	pixels, draw := pictureOf(CurrentScreen, screenW, screenH, gfxChanged)
+	gfxChanged = false
+	if !draw {
+		return pixels
 	}
 	fbH := len(fb)
 	fbW := len(fb[0])
@@ -185,13 +218,16 @@ func textPixels(pixW, pixH int) []byte {
 		return nil
 	}
 
-	// Use the standard 16-color CGA/EGA palette.
-	pal := defaultPalette(16)
-
 	const charW = 8
 	const charH = 16
 
 	tb.mu.Lock()
+	pixels, draw := pictureOf(tb, pixW, pixH, tb.changed)
+	tb.changed = false
+	if !draw {
+		tb.mu.Unlock()
+		return pixels
+	}
 	cols := tb.Cols
 	rows := tb.Rows
 	// Take a snapshot of cells to minimize lock time.
@@ -202,7 +238,8 @@ func textPixels(pixW, pixH int) []byte {
 	}
 	tb.mu.Unlock()
 
-	pixels := make([]byte, pixW*pixH*4)
+	// Use the standard 16-color CGA/EGA palette.
+	pal := defaultPalette(16)
 
 	// Render cells that fit within the screen bounds.
 	for r := 0; r < rows; r++ {
@@ -356,6 +393,7 @@ func CloseGraphicsWindow() {
 func SetPaletteEntry(index int, r, g, b uint8) {
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
+	gfxChanged = true
 	s := CurrentScreen
 	if index >= 0 && index < len(s.Palette) {
 		s.Palette[index] = Color{r, g, b}
@@ -403,6 +441,7 @@ func PaletteUsing[T SpriteElement](arr []T) {
 func PaletteReset() {
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
+	gfxChanged = true
 	CurrentScreen.Palette = defaultPalette(CurrentScreen.Colors)
 }
 
@@ -437,12 +476,10 @@ func IsGraphicsWindowOpen() bool {
 	return gfxWindowCreated.Load()
 }
 
-// GraphicsReadLine reads a full line from the Ebitengine key buffer (blocking).
+// graphicsReadLine reads a full line from the Ebitengine key buffer (blocking).
 // Used by INPUT/LINE INPUT when the graphics window is open and stdin is unavailable.
-// Supports basic line editing: printable chars, backspace, enter.
-func GraphicsReadLine() string { return graphicsReadLine(true) }
-
-// graphicsReadLine is GraphicsReadLine; newline tells if Enter moves the cursor.
+// Supports basic line editing: printable chars, backspace, enter. newline tells if
+// Enter moves the cursor.
 func graphicsReadLine(newline bool) string {
 	var buf []byte
 	for {
@@ -489,24 +526,4 @@ func InkeyFromGraphics() string {
 	default:
 		return ""
 	}
-}
-
-// GetPixelColor returns the color.RGBA for a framebuffer pixel (used by Point).
-func GetPixelColor(x, y int) color.RGBA {
-	gfxMu.Lock()
-	defer gfxMu.Unlock()
-	s := CurrentScreen
-	fb := s.Framebuffer
-	if fb == nil {
-		return color.RGBA{}
-	}
-	if y < 0 || y >= len(fb) || x < 0 || x >= len(fb[y]) {
-		return color.RGBA{}
-	}
-	idx := int(fb[y][x])
-	if idx >= len(s.Palette) {
-		return color.RGBA{}
-	}
-	c := s.Palette[idx]
-	return color.RGBA{c.R, c.G, c.B, 0xFF}
 }

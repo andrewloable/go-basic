@@ -636,16 +636,6 @@ func (fm *FileManager) RandomPut(num int, rec int) error {
 	return nil
 }
 
-// GetFieldValue reads a field variable value from the current record buffer.
-// If num is 0, the latest FIELD statement with that name selects the file.
-func (fm *FileManager) GetFieldValue(num int, fieldName string) (string, error) {
-	bf, f, err := fm.namedField(num, fieldName)
-	if err != nil {
-		return "", err
-	}
-	return string(bf.FieldBuf[f.Offset : f.Offset+f.Length]), nil
-}
-
 // setField writes value, justified by LsetStr or RsetStr, to the buffer.
 func (bf *BasicFile) setField(f FieldDef, value string, justify func(old, value string) string) {
 	part := bf.FieldBuf[f.Offset : f.Offset+f.Length]
@@ -706,54 +696,6 @@ func RsetStr(old, value string) string {
 }
 
 // --- Binary I/O ---
-
-// BinaryGet reads raw bytes from a binary file at the given position (1-based).
-// At the end of the file the result is shorter than size or empty.
-func (fm *FileManager) BinaryGet(num int, pos int64, size int) ([]byte, error) {
-	bf, err := fm.getFile(num)
-	if err != nil {
-		return nil, err
-	}
-	if bf.Mode != FileModeBinary {
-		return nil, fmt.Errorf("file #%d not open for binary access: %w", num, newError(54))
-	}
-
-	if size < 0 {
-		return nil, newError(5)
-	}
-
-	_, err = bf.Handle.Seek(pos-1, io.SeekStart)
-	if err != nil {
-		return nil, err
-	}
-
-	buf := make([]byte, size)
-	n, err := io.ReadFull(bf.Handle, buf)
-	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
-		return nil, err
-	}
-	bf.pastEnd = n < size
-	return buf[:n], nil
-}
-
-// BinaryPut writes raw bytes to a binary file at the given position (1-based).
-func (fm *FileManager) BinaryPut(num int, pos int64, data []byte) error {
-	bf, err := fm.getFile(num)
-	if err != nil {
-		return err
-	}
-	if bf.Mode != FileModeBinary {
-		return fmt.Errorf("file #%d not open for binary access: %w", num, newError(54))
-	}
-
-	_, err = bf.Handle.Seek(pos-1, io.SeekStart)
-	if err != nil {
-		return err
-	}
-
-	_, err = bf.Handle.Write(data)
-	return err
-}
 
 // BinaryGetCur reads size bytes from the current file position in a binary file.
 func (fm *FileManager) BinaryGetCur(num int, size int) (string, error) {

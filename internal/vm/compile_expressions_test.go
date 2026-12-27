@@ -49,12 +49,10 @@ PRINT FNAdd(3, 4)
 }
 
 // ---------------------------------------------------------------------------
-// Test: compileFnCallExpr — FN name(args) with space syntax
+// Test: FN name(args) with space syntax
 // ---------------------------------------------------------------------------
 
 func TestFnCallExprSpacedSyntax(t *testing.T) {
-	// FN Square(x) with explicit space between FN and name exercises
-	// compileFnCallExpr (the FnCallExpression path), not the FunctionCall path.
 	src := `
 DEF FN Square(x) = x * x
 PRINT FN Square(5)

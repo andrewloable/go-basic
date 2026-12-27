@@ -24,12 +24,14 @@ func withPipedStdin(t *testing.T, data []byte, f func()) {
 	}
 	origStdin := os.Stdin
 	os.Stdin = r
+	setStdin(stdinFile{}) // without keys that the last test left
 
 	_, _ = w.Write(data)
 	w.Close()
 
 	defer func() {
 		os.Stdin = origStdin
+		setStdin(stdinFile{})
 		r.Close()
 		termRaw = wasRaw
 		termState = savedState
@@ -261,9 +263,10 @@ func TestParseEscapeSequenceUnknown(t *testing.T) {
 func TestParseEscapeSequenceUnknownTilde(t *testing.T) {
 	// Unknown tilde code falls through.
 	withPipedStdin(t, []byte{27, '[', '9', '9', '~'}, func() {
-		got := Inkey()
 		// Falls through tilde switch to single-letter switch; '~' is not a match → "\x1b".
-		_ = got // just check no panic
+		if got := Inkey(); got != "\x1b" {
+			t.Errorf("unknown ESC[99~: got %q, want \\x1b", got)
+		}
 	})
 }
 
@@ -272,15 +275,12 @@ func TestParseEscapeSequenceUnknownTilde(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestInitRawTerminalNotATTY(t *testing.T) {
-	// In test mode, stdin is a pipe. initRawTerminal should fail gracefully.
-	saved := termRaw
-	termRaw = false
-	defer func() { termRaw = saved }()
-
-	result := initRawTerminal()
-	// Should return false because stdin is not a real terminal in test mode.
-	// (On some CI environments this may vary; we just verify no panic.)
-	_ = result
+	withPipedStdin(t, nil, func() {
+		termRaw = false
+		if initRawTerminal() {
+			t.Error("initRawTerminal() = true for a pipe, want false")
+		}
+	})
 }
 
 // ---------------------------------------------------------------------------

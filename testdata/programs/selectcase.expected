@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	rt "github.com/loabletech/go-basic/runtime"
+	rt "github.com/andrewloable/go-basic/runtime"
 )
 
 // Suppress unused import warnings.
@@ -30,18 +30,23 @@ func basicMain() {
 				sel_1 := i
 				switch {
 				case (sel_1 == 1):
+					rt.Out.Hold()
 					rt.Out.Item("one")
 					rt.Out.Newline()
 				case (sel_1 == 2) || (sel_1 == 3):
+					rt.Out.Hold()
 					rt.Out.Item("two or three")
 					rt.Out.Newline()
 				case (sel_1 >= 4 && sel_1 <= 6):
+					rt.Out.Hold()
 					rt.Out.Item("four to six")
 					rt.Out.Newline()
 				case (sel_1 > 8):
+					rt.Out.Hold()
 					rt.Out.Item("greater than eight")
 					rt.Out.Newline()
 				default:
+					rt.Out.Hold()
 					rt.Out.Item("seven or eight")
 					rt.Out.Newline()
 				}

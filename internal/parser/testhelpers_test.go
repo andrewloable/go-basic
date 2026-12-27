@@ -3,8 +3,8 @@ package parser
 import (
 	"testing"
 
-	"github.com/loabletech/go-basic/internal/ast"
-	"github.com/loabletech/go-basic/internal/lexer"
+	"github.com/andrewloable/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/lexer"
 )
 
 // parse creates a parser from the given input string and runs ParseProgram.

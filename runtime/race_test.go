@@ -69,7 +69,7 @@ func whileReading(body func()) {
 			case <-stop:
 				return
 			default:
-				GetPixelColor(10, 10)
+				Point(10, 10)
 				framebufferPixels(64, 64)
 				takeResize()
 			}

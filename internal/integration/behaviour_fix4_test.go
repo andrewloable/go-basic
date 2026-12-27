@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/loabletech/go-basic/internal/lexer"
-	"github.com/loabletech/go-basic/internal/parser"
-	"github.com/loabletech/go-basic/internal/vm"
+	"github.com/andrewloable/go-basic/internal/lexer"
+	"github.com/andrewloable/go-basic/internal/parser"
+	"github.com/andrewloable/go-basic/internal/vm"
 )
 
 const fix4Type = "TYPE T\nF AS STRING * 5\nN AS INTEGER\nEND TYPE\n"

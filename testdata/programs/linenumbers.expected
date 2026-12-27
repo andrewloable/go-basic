@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	rt "github.com/loabletech/go-basic/runtime"
+	rt "github.com/andrewloable/go-basic/runtime"
 )
 
 // Suppress unused import warnings.
@@ -22,17 +22,20 @@ func basicMain() {
 	_ = I
 
 	// Classic BASIC with line numbers
+	rt.Out.Hold()
 	rt.Out.Item("Line numbered program")
 	rt.Out.Newline()
 	{
 		end_0 := float32(5)
 		step_0 := float32(1)
 		for I = float32(1); (step_0 > 0 && I <= end_0) || (step_0 < 0 && I >= end_0) || (step_0 == 0); I += step_0 {
+			rt.Out.Hold()
 			rt.Out.Item("Count:")
 			rt.Out.Item(I)
 			rt.Out.Newline()
 		}
 	}
+	rt.Out.Hold()
 	rt.Out.Item("Done")
 	rt.Out.Newline()
 	rt.RestoreTerminal()

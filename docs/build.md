@@ -22,6 +22,14 @@ Puts `go-basic` into the `bin` directory of your Go installation (`GOBIN`, or `G
 go install .
 ```
 
+## Release
+
+The constant `version` in `main.go` is the version of the release. Change it before you set the git tag of the same name. The binaries need no C compiler:
+
+```sh
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/go-basic-linux-amd64 .
+```
+
 ## Test
 
 ```sh

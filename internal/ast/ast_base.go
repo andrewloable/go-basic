@@ -148,7 +148,3 @@ type Program struct {
 	BasePos    Position    // position of the very first token in the file
 	Statements []Statement // all top-level statements in order
 }
-
-func (n *Program) statementNode()       {}
-func (n *Program) TokenLiteral() string { return "PROGRAM" }
-func (n *Program) Pos() Position        { return n.BasePos }

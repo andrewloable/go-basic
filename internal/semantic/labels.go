@@ -3,7 +3,7 @@ package semantic
 import (
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // defineLabel records a label of the procedure proc and reports a duplicate.

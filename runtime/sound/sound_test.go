@@ -3,7 +3,7 @@ package sound
 import (
 	"testing"
 
-	rt "github.com/loabletech/go-basic/runtime"
+	rt "github.com/andrewloable/go-basic/runtime"
 )
 
 // Tests are headless: the package is registered, but it opens no audio device.

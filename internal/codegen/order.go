@@ -5,7 +5,7 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // ---------------------------------------------------------------------------
@@ -138,6 +138,7 @@ func (g *CodeGenerator) changedBy(e ast.Expression) map[string]bool {
 // package-level variables that a procedure, or one that it calls, can change.
 func (g *CodeGenerator) collectChanges() {
 	g.procChanges = make(map[string]map[string]bool)
+	g.procStores = make(map[string]map[string]bool)
 	bodies := make(map[string][]ast.Statement)
 	visible := make(map[string]map[string]bool)
 	add := func(name string, params []ast.Parameter, body []ast.Statement, isDefFn bool) {
@@ -205,6 +206,7 @@ func (g *CodeGenerator) collectChanges() {
 				g.addCallChanges(n, changes, names)
 				return true
 			})
+			g.procStores[name] = names
 			for v := range names {
 				if visible[name][v] {
 					changes[v] = true

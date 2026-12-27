@@ -3,8 +3,8 @@ package codegen
 import (
 	"testing"
 
-	"github.com/loabletech/go-basic/internal/ast"
-	"github.com/loabletech/go-basic/internal/semantic"
+	"github.com/andrewloable/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/semantic"
 )
 
 // ---------------------------------------------------------------------------
@@ -318,19 +318,6 @@ func TestGoTypeForExprFunctionCall(t *testing.T) {
 	got := gen.goTypeForExpr(expr)
 	if got != "int" {
 		t.Errorf("goTypeForExpr(FunctionCall LEN) = %q, want int", got)
-	}
-}
-
-func TestGoTypeForExprFnCallExpression(t *testing.T) {
-	gen := New()
-	// FnCallExpression — type inferred from name suffix
-	expr := &ast.FnCallExpression{
-		Name: "FNresult#",
-		Args: []ast.Expression{},
-	}
-	got := gen.goTypeForExpr(expr)
-	if got != "float64" {
-		t.Errorf("goTypeForExpr(FnCallExpression with # suffix) = %q, want float64", got)
 	}
 }
 

@@ -185,17 +185,6 @@ func (n *GroupExpr) expressionNode()      {}
 func (n *GroupExpr) TokenLiteral() string { return "(" }
 func (n *GroupExpr) Pos() Position        { return n.BasePos }
 
-// FnCallExpression represents FN name(args) in expression context.
-type FnCallExpression struct {
-	BasePos Position
-	Name    string
-	Args    []Expression
-}
-
-func (n *FnCallExpression) expressionNode()      {}
-func (n *FnCallExpression) TokenLiteral() string { return "FN" }
-func (n *FnCallExpression) Pos() Position        { return n.BasePos }
-
 // FieldAccessExpression represents struct/TYPE member access: expr.field
 // In Turbo BASIC, the TYPE keyword defines record types whose fields are
 // accessed with dot notation — e.g., Point.X, BCoor(i).XCoor.

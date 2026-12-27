@@ -1,7 +1,7 @@
 package vm
 
 import (
-	"github.com/loabletech/go-basic/runtime"
+	"github.com/andrewloable/go-basic/runtime"
 )
 
 // ---------------------------------------------------------------------------

@@ -11,10 +11,11 @@
 //
 //   - For functions with a clear modern equivalent (TIMER, DATE$, TIME$,
 //     SHELL, ENVIRON$), wrap the Go standard library call directly.
-//   - For functions that accessed DOS-specific hardware memory (PEEK, POKE),
-//     provide a stub that returns a safe neutral value and is documented as
-//     a no-op. This keeps the generated program compilable even if the BASIC
-//     source used PEEK/POKE for hardware tricks that cannot run on modern OS.
+//   - For PEEK, which accessed DOS-specific hardware memory, provide a stub
+//     that returns a safe neutral value. This keeps the generated program
+//     compilable even if the BASIC source used PEEK for hardware tricks that
+//     cannot run on a modern OS. For POKE the generated code only evaluates
+//     the two operands.
 //   - For functions with no equivalent (FRE — heap space query), return a
 //     plausible constant so programs that check available memory do not fail.
 //
@@ -123,7 +124,7 @@ func TimeStr() string {
 }
 
 // CommandStr returns the command-line arguments as a single string (BASIC's COMMAND$).
-// Arguments are joined with spaces and returned in uppercase, matching BASIC convention.
+// Arguments are joined with spaces. Their case is not changed: file names can depend on it.
 func CommandStr() string {
 	if len(os.Args) <= 1 {
 		return ""
@@ -134,11 +135,6 @@ func CommandStr() string {
 // EnvironGet reads an environment variable (BASIC's ENVIRON$).
 func EnvironGet(name string) string {
 	return os.Getenv(name)
-}
-
-// EnvironSet sets an environment variable (BASIC's ENVIRON statement).
-func EnvironSet(name, value string) error {
-	return os.Setenv(name, value)
 }
 
 // Shell executes a system command and waits for completion (BASIC's SHELL).
@@ -188,18 +184,6 @@ func Peek(addr float64) float64 {
 	return 0
 }
 
-// Poke writes a byte to a DOS memory address — stub that does nothing.
-//
-// BASIC: POKE address, value — the write-side companion to PEEK. Classic uses
-// included directly modifying video memory for fast screen output, setting
-// keyboard flags, or altering interrupt vectors.
-//
-// For the same reasons as Peek, this cannot be implemented meaningfully in a
-// modern OS process and is a documented no-op.
-func Poke(addr, val float64) {
-	peekPokeWarnOnce()
-}
-
 var peekPokeWarned bool
 
 // peekPokeWarnOnce prints a one-time warning to stderr when GOBASIC_PEEK_WARN=1.
@@ -212,14 +196,3 @@ func peekPokeWarnOnce() {
 		fmt.Fprintln(os.Stderr, "Warning: PEEK/POKE — DOS memory access is not available in transpiled code. These calls are no-ops.")
 	}
 }
-
-// SwapInt swaps two int values via pointers.
-// For transpiled code, swaps are generated inline as: a, b = b, a
-// This exists for the VM.
-func SwapInt(a, b *int) { *a, *b = *b, *a }
-
-// SwapFloat swaps two float64 values via pointers.
-func SwapFloat(a, b *float64) { *a, *b = *b, *a }
-
-// SwapString swaps two string values via pointers.
-func SwapString(a, b *string) { *a, *b = *b, *a }

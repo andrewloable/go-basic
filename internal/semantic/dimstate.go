@@ -4,7 +4,7 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // dimKey names one variable for the duplicate DIM check. The scalar A and the

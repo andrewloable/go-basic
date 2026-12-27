@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // ---------------------------------------------------------------------------
@@ -159,6 +159,25 @@ func (g *CodeGenerator) findDecl(name string) (typ string, length ast.Expression
 	if body == nil || g.sharedVars[name] && !g.hidden(name) {
 		body = g.program.Statements
 	}
+	d := g.declsOf(body)[name]
+	typ, length = d.ElementType, d.StringLength
+	if length != nil && (g.procBody == nil || g.sharedVars[name] && !g.hidden(name)) {
+		length = g.mainLength(length)
+	}
+	return typ, length
+}
+
+// declsOf returns the declarations in body by Go name. The first one with an AS
+// type counts. The map is made once for each body, as findDecl is called for
+// every assignment.
+func (g *CodeGenerator) declsOf(body []ast.Statement) map[string]ast.DimDecl {
+	if len(body) == 0 {
+		return nil
+	}
+	if known := g.decls[&body[0]]; known != nil {
+		return known
+	}
+	found := make(map[string]ast.DimDecl)
 	for _, stmt := range body {
 		walkStatement(stmt, func(s ast.Statement) {
 			var decls []ast.DimDecl
@@ -171,16 +190,17 @@ func (g *CodeGenerator) findDecl(name string) (typ string, length ast.Expression
 				decls = s.Decls
 			}
 			for _, d := range decls {
-				if typ == "" && mangleName(d.Name+d.TypeSuffix) == name {
-					typ, length = d.ElementType, d.StringLength
+				if name := mangleName(d.Name + d.TypeSuffix); found[name].ElementType == "" {
+					found[name] = d
 				}
 			}
 		})
 	}
-	if length != nil && (g.procBody == nil || g.sharedVars[name] && !g.hidden(name)) {
-		length = g.mainLength(length)
+	if g.decls == nil {
+		g.decls = make(map[*ast.Statement]map[string]ast.DimDecl)
 	}
-	return typ, length
+	g.decls[&body[0]] = found
+	return found
 }
 
 // typeBlock returns the TYPE definition with the given name, or nil.

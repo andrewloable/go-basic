@@ -1,4 +1,4 @@
-module github.com/loabletech/go-basic
+module github.com/andrewloable/go-basic
 
 go 1.24.0
 

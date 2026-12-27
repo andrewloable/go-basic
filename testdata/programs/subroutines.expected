@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	rt "github.com/loabletech/go-basic/runtime"
+	rt "github.com/andrewloable/go-basic/runtime"
 )
 
 // Suppress unused import warnings.
@@ -27,9 +27,11 @@ func basicMain() {
 		end_0 := float32(10)
 		step_0 := float32(1)
 		for i = float32(1); (step_0 > 0 && i <= end_0) || (step_0 < 0 && i >= end_0) || (step_0 == 0); i += step_0 {
+			rt.Out.Hold()
 			rt.Out.Item(i)
 			rt.Out.Item("! =")
-			rt.Out.Item(Factorial(float32(i)))
+			rt.Out.Show()
+			rt.Out.HoldItem(Factorial(float32(i)))
 			rt.Out.Newline()
 		}
 	}
@@ -39,6 +41,7 @@ func basicMain() {
 }
 
 func PrintLine(msg_str string) {
+	rt.Out.Hold()
 	rt.Out.Item("--- ")
 	rt.Out.Item(msg_str)
 	rt.Out.Item(" ---")

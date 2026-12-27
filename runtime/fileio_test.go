@@ -281,9 +281,9 @@ func TestRandomAccess(t *testing.T) {
 		t.Fatalf("RandomGet: %v", err)
 	}
 
-	name, err := fm.GetFieldValue(1, "name")
+	name, err := fieldValue(fm, 1, "name")
 	if err != nil {
-		t.Fatalf("GetFieldValue name: %v", err)
+		t.Fatalf("fieldValue name: %v", err)
 	}
 	// Should be left-justified, padded with spaces.
 	if !strings.HasPrefix(name, "Alice") {
@@ -293,9 +293,9 @@ func TestRandomAccess(t *testing.T) {
 		t.Errorf("name length = %d, want 20", len(name))
 	}
 
-	score, err := fm.GetFieldValue(1, "score")
+	score, err := fieldValue(fm, 1, "score")
 	if err != nil {
-		t.Fatalf("GetFieldValue score: %v", err)
+		t.Fatalf("fieldValue score: %v", err)
 	}
 	// Should be right-justified.
 	trimmed := strings.TrimSpace(score)
@@ -305,12 +305,21 @@ func TestRandomAccess(t *testing.T) {
 
 	// GET record 2.
 	fm.RandomGet(1, 2)
-	name, _ = fm.GetFieldValue(1, "name")
+	name, _ = fieldValue(fm, 1, "name")
 	if !strings.HasPrefix(name, "Bob") {
 		t.Errorf("record 2 name = %q, want prefix \"Bob\"", name)
 	}
 
 	fm.FileClose(1)
+}
+
+// fieldValue returns the value of a field in the record buffer.
+func fieldValue(fm *FileManager, num int, name string) (string, error) {
+	bf, f, err := fm.namedField(num, name)
+	if err != nil {
+		return "", err
+	}
+	return string(bf.FieldBuf[f.Offset : f.Offset+f.Length]), nil
 }
 
 func TestFieldExceedsRecordLength(t *testing.T) {
@@ -343,19 +352,6 @@ func TestFieldOnNonRandomFile(t *testing.T) {
 	fm.FileClose(1)
 }
 
-func TestGetFieldValueUnknownField(t *testing.T) {
-	fm := NewFileManager()
-	path := tempFile(t, "rf.dat")
-
-	fm.FileOpen(1, path, FileModeRandom, 20)
-	fm.Field(1, []FieldDef{{Name: "x", Length: 10}})
-	_, err := fm.GetFieldValue(1, "nonexistent")
-	if err == nil {
-		t.Fatal("expected error for unknown field name")
-	}
-	fm.FileClose(1)
-}
-
 func TestLsetRsetUnknownField(t *testing.T) {
 	fm := NewFileManager()
 	path := tempFile(t, "rf2.dat")
@@ -381,48 +377,23 @@ func TestLsetRsetUnknownField(t *testing.T) {
 
 func TestBinaryIO(t *testing.T) {
 	fm := NewFileManager()
-	path := tempFile(t, "binary.dat")
-
-	err := fm.FileOpen(1, path, FileModeBinary, 0)
-	if err != nil {
-		t.Fatalf("open binary: %v", err)
+	if err := fm.FileOpen(1, tempFile(t, "binary.dat"), FileModeBinary, 0); err != nil {
+		t.Fatal(err)
 	}
-
-	// Write data at position 1 (1-based).
-	data := []byte{0x01, 0x02, 0x03, 0x04, 0x05}
-	err = fm.BinaryPut(1, 1, data)
-	if err != nil {
-		t.Fatalf("BinaryPut: %v", err)
-	}
-
-	// Read it back.
-	got, err := fm.BinaryGet(1, 1, 5)
-	if err != nil {
-		t.Fatalf("BinaryGet: %v", err)
-	}
-	if len(got) != 5 {
-		t.Fatalf("BinaryGet returned %d bytes, want 5", len(got))
-	}
-	for i, b := range data {
-		if got[i] != b {
-			t.Errorf("byte %d: got %02x, want %02x", i, got[i], b)
+	defer fm.FileClose(1)
+	for _, tc := range []struct {
+		pos  int64
+		data string
+	}{{1, "\x01\x02\x03\x04\x05"}, {10, "\xaa\xbb"}} {
+		fm.FileSeek(1, tc.pos)
+		if err := fm.BinaryPutCur(1, tc.data); err != nil {
+			t.Fatalf("BinaryPutCur at %d: %v", tc.pos, err)
+		}
+		fm.FileSeek(1, tc.pos)
+		if got, err := fm.BinaryGetCur(1, len(tc.data)); err != nil || got != tc.data {
+			t.Errorf("BinaryGetCur at %d = %q, %v; want %q", tc.pos, got, err, tc.data)
 		}
 	}
-
-	// Write at a different position (1-based position 10).
-	err = fm.BinaryPut(1, 10, []byte{0xAA, 0xBB})
-	if err != nil {
-		t.Fatalf("BinaryPut at offset: %v", err)
-	}
-	got2, err := fm.BinaryGet(1, 10, 2)
-	if err != nil {
-		t.Fatalf("BinaryGet at offset: %v", err)
-	}
-	if got2[0] != 0xAA || got2[1] != 0xBB {
-		t.Errorf("data at offset 10: got %x, want [AA BB]", got2)
-	}
-
-	fm.FileClose(1)
 }
 
 func TestBinaryOnNonBinaryFile(t *testing.T) {
@@ -431,13 +402,13 @@ func TestBinaryOnNonBinaryFile(t *testing.T) {
 
 	fm.FileOpen(1, path, FileModeOutput, 0)
 
-	_, err := fm.BinaryGet(1, 1, 5)
+	_, err := fm.BinaryGetCur(1, 5)
 	if err == nil {
-		t.Fatal("expected error for BinaryGet on non-binary file")
+		t.Fatal("expected error for BinaryGetCur on non-binary file")
 	}
-	err = fm.BinaryPut(1, 1, []byte{1})
+	err = fm.BinaryPutCur(1, "a")
 	if err == nil {
-		t.Fatal("expected error for BinaryPut on non-binary file")
+		t.Fatal("expected error for BinaryPutCur on non-binary file")
 	}
 
 	fm.FileClose(1)
@@ -486,7 +457,7 @@ func TestEofBinaryMode(t *testing.T) {
 
 	// Write 5 bytes.
 	fm.FileOpen(1, path, FileModeBinary, 0)
-	fm.BinaryPut(1, 1, []byte{1, 2, 3, 4, 5})
+	fm.BinaryPutCur(1, "12345")
 
 	// Seek to the end: EOF is true only after a GET that finds no data.
 	fm.FileSeek(1, 6) // past the 5 bytes
@@ -530,7 +501,7 @@ func TestLoc(t *testing.T) {
 	path := tempFile(t, "loc.dat")
 
 	fm.FileOpen(1, path, FileModeBinary, 0)
-	fm.BinaryPut(1, 1, []byte("Hello"))
+	fm.BinaryPutCur(1, "Hello")
 
 	pos, err := fm.Loc(1)
 	if err != nil {
@@ -572,7 +543,7 @@ func TestLof(t *testing.T) {
 	path := tempFile(t, "lof.dat")
 
 	fm.FileOpen(1, path, FileModeBinary, 0)
-	fm.BinaryPut(1, 1, []byte("1234567890"))
+	fm.BinaryPutCur(1, "1234567890")
 
 	size, err := fm.Lof(1)
 	if err != nil {
@@ -611,7 +582,7 @@ func TestFileSeekBinary(t *testing.T) {
 	path := tempFile(t, "seek.dat")
 
 	fm.FileOpen(1, path, FileModeBinary, 0)
-	fm.BinaryPut(1, 1, []byte("ABCDEFGHIJ"))
+	fm.BinaryPutCur(1, "ABCDEFGHIJ")
 
 	// Seek to position 5 (1-based).
 	err := fm.FileSeek(1, 5)
@@ -628,9 +599,9 @@ func TestFileSeekBinary(t *testing.T) {
 	}
 
 	// Read from that position.
-	data, err := fm.BinaryGet(1, 5, 3)
+	data, err := fm.BinaryGetCur(1, 3)
 	if err != nil {
-		t.Fatalf("BinaryGet: %v", err)
+		t.Fatalf("BinaryGetCur: %v", err)
 	}
 	if string(data) != "EFG" {
 		t.Errorf("data at pos 5 = %q, want %q", string(data), "EFG")
@@ -1054,7 +1025,7 @@ func TestLsetNumZeroFindsField(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Lset(0,...): %v", err)
 	}
-	got, _ := fm.GetFieldValue(1, "name")
+	got, _ := fieldValue(fm, 1, "name")
 	// Should be left-justified, padded with spaces.
 	if !strings.HasPrefix(got, "Alice") {
 		t.Errorf("Lset(0) result = %q, want prefix 'Alice'", got)
@@ -1086,7 +1057,7 @@ func TestRsetNumZeroFindsField(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Rset(0,...): %v", err)
 	}
-	got, _ := fm.GetFieldValue(1, "city")
+	got, _ := fieldValue(fm, 1, "city")
 	if !strings.HasSuffix(strings.TrimRight(got, " "), "NY") && !strings.Contains(got, "NY") {
 		t.Errorf("Rset(0) result = %q, want 'NY' right-justified", got)
 	}
@@ -1118,7 +1089,7 @@ func TestRsetValueLongerThanField(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Rset long value: %v", err)
 	}
-	got, _ := fm.GetFieldValue(1, "code")
+	got, _ := fieldValue(fm, 1, "code")
 	if len(got) != 3 {
 		t.Errorf("Rset long value: field length = %d, want 3", len(got))
 	}
@@ -1245,31 +1216,31 @@ func TestRandomGetWrongMode(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// BinaryGet with invalid file number
+// BinaryGetCur with invalid file number
 // ---------------------------------------------------------------------------
 
-func TestBinaryGetNotOpen(t *testing.T) {
+func TestBinaryGetCurNotOpen(t *testing.T) {
 	fm := NewFileManager()
-	_, err := fm.BinaryGet(99, 1, 10)
+	_, err := fm.BinaryGetCur(99, 10)
 	if err == nil {
-		t.Fatal("expected error for BinaryGet on non-open file")
+		t.Fatal("expected error for BinaryGetCur on non-open file")
 	}
 }
 
 // ---------------------------------------------------------------------------
-// BinaryGet on non-binary file
+// BinaryGetCur on non-binary file
 // ---------------------------------------------------------------------------
 
-func TestBinaryGetWrongMode(t *testing.T) {
+func TestBinaryGetCurWrongMode(t *testing.T) {
 	fm := NewFileManager()
 	path := tempFile(t, "bget_wrong.txt")
 
 	fm.FileOpen(1, path, FileModeOutput, 0)
 	defer fm.FileClose(1)
 
-	_, err := fm.BinaryGet(1, 1, 10)
+	_, err := fm.BinaryGetCur(1, 10)
 	if err == nil {
-		t.Fatal("expected error for BinaryGet on non-binary file")
+		t.Fatal("expected error for BinaryGetCur on non-binary file")
 	}
 	if !strings.Contains(err.Error(), "binary") {
 		t.Errorf("error = %q, want mention of binary mode", err.Error())
@@ -1277,10 +1248,10 @@ func TestBinaryGetWrongMode(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// BinaryGet reading past EOF returns partial data
+// BinaryGetCur reading past EOF returns partial data
 // ---------------------------------------------------------------------------
 
-func TestBinaryGetPastEOF(t *testing.T) {
+func TestBinaryGetCurPastEOF(t *testing.T) {
 	fm := NewFileManager()
 	path := tempFile(t, "bget_eof.dat")
 
@@ -1295,16 +1266,16 @@ func TestBinaryGetPastEOF(t *testing.T) {
 	}
 	defer fm.FileClose(1)
 
-	// Request 100 bytes starting at pos 1 (0-based offset 0).
-	data, err := fm.BinaryGet(1, 1, 100)
+	// Request 100 bytes from the start.
+	data, err := fm.BinaryGetCur(1, 100)
 	if err != nil {
-		t.Fatalf("BinaryGet past EOF should not error, got: %v", err)
+		t.Fatalf("BinaryGetCur past EOF should not error, got: %v", err)
 	}
 	if len(data) != 5 {
-		t.Errorf("BinaryGet past EOF: got %d bytes, want 5", len(data))
+		t.Errorf("BinaryGetCur past EOF: got %d bytes, want 5", len(data))
 	}
 	if string(data) != "ABCDE" {
-		t.Errorf("BinaryGet past EOF: data = %q, want %q", string(data), "ABCDE")
+		t.Errorf("BinaryGetCur past EOF: data = %q, want %q", string(data), "ABCDE")
 	}
 }
 
@@ -1367,10 +1338,10 @@ func TestEofBinaryModeSeekRestore(t *testing.T) {
 	}
 	defer fm.FileClose(1)
 
-	// Read 3 bytes from position 1 to advance the position to offset 3.
-	_, err = fm.BinaryGet(1, 1, 3)
+	// Read 3 bytes to advance the position to offset 3.
+	_, err = fm.BinaryGetCur(1, 3)
 	if err != nil {
-		t.Fatalf("BinaryGet: %v", err)
+		t.Fatalf("BinaryGetCur: %v", err)
 	}
 
 	// Record position before Eof call.
@@ -1398,10 +1369,9 @@ func TestEofBinaryModeSeekRestore(t *testing.T) {
 	}
 
 	// Verify we can still read from the restored position.
-	// FileSeekPos returns 1-based position, BinaryGet takes 1-based position.
-	data, err := fm.BinaryGet(1, posBefore, 3)
+	data, err := fm.BinaryGetCur(1, 3)
 	if err != nil {
-		t.Fatalf("BinaryGet after Eof: %v", err)
+		t.Fatalf("BinaryGetCur after Eof: %v", err)
 	}
 	if string(data) != "345" {
 		t.Errorf("read after Eof = %q, want %q", string(data), "345")
@@ -1470,7 +1440,7 @@ func TestRandomNextRecord(t *testing.T) {
 	if err := fm.RandomGet(1, 0); err != nil {
 		t.Fatal(err)
 	}
-	if v, _ := fm.GetFieldValue(1, "a"); v != "two " {
+	if v, _ := fieldValue(fm, 1, "a"); v != "two " {
 		t.Errorf("GET after SEEK 2 = %q", v)
 	}
 	state("GET", 2, 4)
@@ -1489,15 +1459,15 @@ func TestLsetLatestFieldWins(t *testing.T) {
 		fm.Field(2, append([]FieldDef(nil), field...))
 		fm.Field(1, append([]FieldDef(nil), field...))
 		fm.Lset(0, "a", "L")
-		one, _ := fm.GetFieldValue(1, "a")
-		two, _ := fm.GetFieldValue(2, "a")
+		one, _ := fieldValue(fm, 1, "a")
+		two, _ := fieldValue(fm, 2, "a")
 		if one != "L   " || two == one {
 			t.Fatalf("run %d: LSET: file 1 %q, file 2 %q", i, one, two)
 		}
 		fm.Field(2, append([]FieldDef(nil), field...))
 		fm.Rset(0, "a", "R")
-		one, _ = fm.GetFieldValue(1, "a")
-		two, _ = fm.GetFieldValue(2, "a")
+		one, _ = fieldValue(fm, 1, "a")
+		two, _ = fieldValue(fm, 2, "a")
 		if one != "L   " || two != "   R" {
 			t.Fatalf("run %d: RSET: file 1 %q, file 2 %q", i, one, two)
 		}

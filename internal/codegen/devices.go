@@ -3,7 +3,7 @@ package codegen
 import (
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // deviceUse reports whether the program can use the graphics window and the

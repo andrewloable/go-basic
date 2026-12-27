@@ -3,7 +3,7 @@ package semantic
 import (
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // procedure checks the body of a SUB, FUNCTION or DEF FN.
@@ -38,6 +38,8 @@ func (c *checker) statement(s *checkScope, stmt ast.Statement) {
 		t := valueType{}
 		if baseName(s.resultName) == "FN"+strings.ToUpper(st.Name) {
 			t = s.resultType
+		} else {
+			c.errorf(st.BasePos, "FN %s gets a value outside of its DEF FN", st.Name)
 		}
 		c.assign(s, st.BasePos, t, st.Value)
 	case *ast.MidAssignStatement:

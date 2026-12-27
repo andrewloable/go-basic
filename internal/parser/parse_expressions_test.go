@@ -3,7 +3,7 @@ package parser
 import (
 	"testing"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // ===========================================================================
@@ -752,7 +752,7 @@ func TestParseFnCallStatement(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Error("expected LetStatement wrapping FnCallExpression for standalone FN call")
+		t.Error("expected LetStatement wrapping FunctionCall for standalone FN call")
 	}
 }
 

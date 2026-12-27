@@ -410,10 +410,8 @@ func FormatNumber(format string, value float64) string {
 	if i < len(format) {
 		if format[i] == '+' {
 			trailingPlus = true
-			i++
 		} else if format[i] == '-' {
 			trailingMinus = true
-			i++
 		}
 	}
 

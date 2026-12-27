@@ -18,11 +18,11 @@ func withInput(t *testing.T, text string) {
 func TestReadLine(t *testing.T) {
 	withInput(t, "one\r\n\nlast")
 	for _, want := range []string{"one", "", "last"} {
-		if got, err := ReadLine(); err != nil || got != want {
-			t.Errorf("ReadLine() = %q, %v; want %q", got, err, want)
+		if got, err := readLine(false); err != nil || got != want {
+			t.Errorf("readLine(false) = %q, %v; want %q", got, err, want)
 		}
 	}
-	_, err := ReadLine()
+	_, err := readLine(false)
 	if !errors.Is(err, io.EOF) || ErrorCode(err) != 62 {
 		t.Errorf("at the end: error %v, want io.EOF (BASIC error 62)", err)
 	}

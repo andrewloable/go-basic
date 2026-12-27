@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	rt "github.com/loabletech/go-basic/runtime"
+	rt "github.com/andrewloable/go-basic/runtime"
 )
 
 // Suppress unused import warnings.
@@ -21,31 +21,38 @@ func main() {
 func basicMain() {
 	var gosub_greet func()
 	gosub_greet = func() {
+		rt.Out.Hold()
 		rt.Out.Item("Hello from GOSUB!")
 		rt.Out.Newline()
 		return // RETURN
 	}
 	_ = gosub_greet
 	// Test GOTO and labels
+	rt.Out.Hold()
 	rt.Out.Item("Start")
 	rt.Out.Newline()
 	goto label_skip
+	rt.Out.Hold()
 	rt.Out.Item("This should not print")
 	rt.Out.Newline()
 label_skip:
 	if false { goto label_skip }
+	rt.Out.Hold()
 	rt.Out.Item("After skip")
 	rt.Out.Newline()
 	//  Test GOSUB/RETURN
 	gosub_greet()
+	rt.Out.Hold()
 	rt.Out.Item("Back from GOSUB")
 	rt.Out.Newline()
 	goto label_done
+	rt.Out.Hold()
 	rt.Out.Item("Hello from GOSUB!")
 	rt.Out.Newline()
 	panic(errState.TriggerError(3, 0))
 label_done:
 	if false { goto label_done }
+	rt.Out.Hold()
 	rt.Out.Item("Done")
 	rt.Out.Newline()
 	rt.RestoreTerminal()

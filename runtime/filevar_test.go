@@ -17,25 +17,26 @@ func openBinary(t *testing.T) *FileManager {
 
 func TestBinaryGetAtEnd(t *testing.T) {
 	fm := openBinary(t)
-	if err := fm.BinaryPut(1, 1, []byte("abc")); err != nil {
+	if err := fm.BinaryPutCur(1, "abc"); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
 		pos  int64
 		want string
 	}{{1, "abc"}, {3, "c"}, {4, ""}, {9, ""}} {
-		if got, err := fm.BinaryGet(1, tc.pos, 5); err != nil || string(got) != tc.want {
-			t.Errorf("BinaryGet at %d = %q, %v; want %q", tc.pos, got, err, tc.want)
+		fm.FileSeek(1, tc.pos)
+		if got, err := fm.BinaryGetCur(1, 5); err != nil || got != tc.want {
+			t.Errorf("BinaryGetCur at %d = %q, %v; want %q", tc.pos, got, err, tc.want)
 		}
 		if eof, err := fm.Eof(1); err != nil || !eof {
-			t.Errorf("EOF after BinaryGet at %d = %v, %v", tc.pos, eof, err)
+			t.Errorf("EOF after BinaryGetCurCur at %d = %v, %v", tc.pos, eof, err)
 		}
 	}
 }
 
 func TestGetVarAtEnd(t *testing.T) {
 	fm := openBinary(t)
-	if err := fm.BinaryPut(1, 1, []byte{1, 2, 3}); err != nil {
+	if err := fm.BinaryPutCur(1, "\x01\x02\x03"); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {

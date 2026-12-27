@@ -6,7 +6,7 @@ import (
 	"math/bits"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // ---------------------------------------------------------------------------
@@ -15,7 +15,7 @@ import (
 // A Go conversion such as int16(x) truncates a fraction and drops high bits.
 // BASIC rounds to the nearest integer (half to even) and raises "Overflow", so
 // a value goes through rt.ToInt16 or rt.ToInt32 when it is stored in an INTEGER
-// or LONG. Until then +, - and * of integers are calculated as a Go int.
+// or LONG; for whole numbers these are rt.IntToInt16 and rt.IntToInt32. Until then +, - and * of integers are calculated as a Go int.
 // ---------------------------------------------------------------------------
 
 // isIntType reports whether the Go type is an integer type.
@@ -80,6 +80,12 @@ func (g *CodeGenerator) convertTo(goT, v string, value ast.Expression) string {
 	}
 	if name != "" && !g.isFuncName(name) && !isBuiltinIdent(strings.ToUpper(name)) && g.goTypeForExpr(value) == goT {
 		return plain
+	}
+	if isIntType(g.goTypeForExpr(value)) && !onlyLiterals(value) { // Go rejects a constant that does not fit
+		if bits := g.intBits(value); bits < 15 || bits < 31 && goT == "int32" {
+			return plain
+		}
+		return fmt.Sprintf("rt.IntToI%s(%s)", goT[1:], intOperand(value, v))
 	}
 	if goT == "int16" {
 		return fmt.Sprintf("rt.ToInt16(float64(%s))", v)
@@ -220,11 +226,19 @@ func (g *CodeGenerator) intBits(e ast.Expression) int {
 			return 0
 		}
 		l, r := g.intBits(e.Left), g.intBits(e.Right)
-		switch e.Operator {
+		switch strings.ToUpper(e.Operator) {
 		case "+", "-":
 			return max(l, r) + 1
 		case "*":
 			return l + r
+		case "\\": // the operands are LONG numbers
+			if n, ok := intLiteral(e.Right); ok && max(n, -n) >= 2 {
+				return min(l, 31) - 1
+			}
+		case "MOD":
+			if n, ok := intLiteral(e.Right); ok && n != 0 && r <= 31 {
+				return r
+			}
 		}
 		return max(l, r, 31)
 	}
@@ -253,6 +267,42 @@ func (g *CodeGenerator) emitIntArithmetic(e *ast.BinaryExpr, left, right string)
 		return fmt.Sprintf("(float64(%s) %s float64(%s))", left, e.Operator, right)
 	}
 	return fmt.Sprintf("(%s %s %s)", intOperand(e.Left, left), e.Operator, intOperand(e.Right, right))
+}
+
+// longOperand returns the operand s of \ and MOD, which is a whole number in Go,
+// as a Go int with a check for the range of a LONG.
+func (g *CodeGenerator) longOperand(e ast.Expression, s string) string {
+	s = intOperand(e, s)
+	n, literal := intLiteral(e)
+	if literal && n == int64(int32(n)) || !literal && (g.intBits(e) < 31 || g.goTypeForExpr(e) == "int32") {
+		return s
+	}
+	return "int(rt.IntToInt32(" + s + "))"
+}
+
+// isWhole reports whether the Go code of e is an integer or a whole constant.
+func (g *CodeGenerator) isWhole(e ast.Expression) bool {
+	_, whole := intLiteral(e)
+	return whole || isIntType(g.goTypeForExpr(e)) && !onlyLiterals(e)
+}
+
+// emitDivMod returns \ or MOD. Both operands are rounded to a LONG first.
+func (g *CodeGenerator) emitDivMod(e *ast.BinaryExpr, left, right string) string {
+	name, op := "Div", "/"
+	if e.Operator != "\\" {
+		name, op = "Mod", "%"
+	}
+	if onlyLiterals(e) || !g.isWhole(e.Left) || !g.isWhole(e.Right) {
+		if name == "Div" {
+			name = "IDiv"
+		}
+		return fmt.Sprintf("rt.%s(float64(%s), float64(%s))", name, left, right)
+	}
+	left, right = g.longOperand(e.Left, left), g.longOperand(e.Right, right)
+	if n, ok := intLiteral(e.Right); ok && n != 0 {
+		return fmt.Sprintf("(%s %s %s)", left, op, right)
+	}
+	return fmt.Sprintf("rt.Int%s(%s, %s)", name, left, right)
 }
 
 // bitOperand returns the operand s of AND, OR, XOR, EQV, IMP or NOT as a Go

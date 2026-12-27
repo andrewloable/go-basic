@@ -1,6 +1,6 @@
 package vm
 
-import "github.com/loabletech/go-basic/runtime"
+import "github.com/andrewloable/go-basic/runtime"
 
 // ---------------------------------------------------------------------------
 // Variable / array opcode handlers

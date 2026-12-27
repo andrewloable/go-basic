@@ -15,7 +15,7 @@ import (
 )
 
 // modulePath is the module of the runtime package, as go.mod declares it.
-const modulePath = "github.com/loabletech/go-basic"
+const modulePath = "github.com/andrewloable/go-basic"
 
 // compile translates a BASIC file and builds it into the executable outputBin.
 func compile(inputFile, outputBin string) error {

@@ -4,8 +4,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
-	"github.com/loabletech/go-basic/internal/lexer"
+	"github.com/andrewloable/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/lexer"
 )
 
 func (p *Parser) parseSingleExprStatement(keyword string) ast.Statement {
@@ -555,13 +555,10 @@ func (p *Parser) parseFnCallExpression() ast.Expression {
 	if !p.curTokenIs(lexer.TOKEN_LPAREN) {
 		return &ast.Identifier{BasePos: pos, Name: name, TypeSuffix: suffix}
 	}
-	var args []ast.Expression
-	if p.curTokenIs(lexer.TOKEN_LPAREN) {
+	p.nextToken() // skip (
+	args := p.parseExpressionList()
+	if p.curTokenIs(lexer.TOKEN_RPAREN) {
 		p.nextToken()
-		args = p.parseExpressionList()
-		if p.curTokenIs(lexer.TOKEN_RPAREN) {
-			p.nextToken()
-		}
 	}
 	return &ast.FunctionCall{BasePos: pos, Name: name + suffix, Args: args}
 }

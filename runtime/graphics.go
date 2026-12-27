@@ -25,7 +25,8 @@
 //
 // This is the same approach used by emulators and DOS-compatibility layers: the
 // in-memory framebuffer captures exactly what the program draws, and a separate
-// rendering layer (not implemented here) would display it.
+// rendering layer displays it: graphics_render.go turns the framebuffer into
+// pixels, and the package runtime/window shows them.
 //
 // # Drawing Primitives
 //
@@ -258,6 +259,7 @@ func ScreenMode(mode int) {
 func setCurrentScreen(s *Screen) {
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
+	gfxChanged = true
 	CurrentScreen = s
 }
 
@@ -265,6 +267,7 @@ func setCurrentScreen(s *Screen) {
 func ClearScreen() {
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
+	gfxChanged = true
 	clearFramebuffer()
 }
 
@@ -284,6 +287,7 @@ func clearFramebuffer() {
 func clearRows(y1, y2 int) {
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
+	gfxChanged = true
 	for y := y1; y < y2; y++ {
 		clear(CurrentScreen.Framebuffer[y])
 	}
@@ -294,6 +298,7 @@ func clearRows(y1, y2 int) {
 func clearViewport() {
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
+	gfxChanged = true
 	s := CurrentScreen
 	if !s.ViewportActive {
 		clearFramebuffer()
@@ -382,14 +387,43 @@ func styledLine(x0, y0, x1, y1 int, color byte, style uint16) uint16 {
 	if y0 > y1 {
 		sy = -1
 	}
+	// Each step moves one pixel on the longer axis. Only the steps on the screen
+	// count: the window waits for gfxMu, and a line can be very long.
+	left, top, right, bottom := CurrentScreen.visible()
+	steps, first, last := dx, 0, 0
+	if dx >= dy {
+		first, last = stepsInside(x0, sx, left, right)
+	} else {
+		steps = dy
+		first, last = stepsInside(y0, sy, top, bottom)
+	}
+	next := bits.RotateLeft16(style, (steps+1)%16)
+	last = min(last, steps)
+	if first > last {
+		return next
+	}
 	err := dx - dy
-	for {
+	if first > 0 {
+		// The other axis has made round(first * shorter / longer) steps by now.
+		hi, lo := bits.Mul64(2*uint64(first), uint64(min(dx, dy)))
+		lo, carry := bits.Add64(lo, uint64(steps-1), 0)
+		q, _ := bits.Div64(hi+carry, lo, 2*uint64(steps))
+		nx, ny := first, int(q)
+		if dx < dy {
+			nx, ny = ny, nx
+		}
+		x0 += sx * nx
+		y0 += sy * ny
+		err += ny*dx - nx*dy
+		style = bits.RotateLeft16(style, first%16)
+	}
+	for step := first; ; step++ {
 		if style&0x8000 != 0 {
 			pset(x0, y0, color)
 		}
 		style = bits.RotateLeft16(style, 1)
-		if x0 == x1 && y0 == y1 {
-			return style
+		if step == last {
+			return next
 		}
 		e2 := 2 * err
 		if e2 > -dy {
@@ -403,10 +437,32 @@ func styledLine(x0, y0, x1, y1 int, color byte, style uint16) uint16 {
 	}
 }
 
+// visible returns the corners of the area that drawing can change: the viewport or
+// the screen. It is empty if there is no framebuffer.
+func (s *Screen) visible() (left, top, right, bottom int) {
+	if s.Framebuffer == nil {
+		return 0, 0, -1, -1
+	}
+	if s.ViewportActive {
+		return s.ViewX1, s.ViewY1, s.ViewX2, s.ViewY2
+	}
+	return 0, 0, s.Width - 1, s.Height - 1
+}
+
+// stepsInside returns the first and the last step, counted from 0, that is from
+// low to high if step 0 is at start and each step adds dir, 1 or -1.
+func stepsInside(start, dir, low, high int) (first, last int) {
+	if dir < 0 {
+		return max(start-high, 0), start - low
+	}
+	return max(low-start, 0), high - start
+}
+
 // Pset sets a pixel at (x, y) to the given color index.
 func Pset(x, y, color float64) {
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
+	gfxChanged = true
 	ix, iy := toScreen(x, y)
 	pset(ix, iy, colorIndex(color))
 	setLastPoint(x, y)
@@ -473,6 +529,7 @@ func SetGraphicsColor(fg, bg int) {
 func setCGAColors(background, palette int) {
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
+	gfxChanged = true
 	s, colors := CurrentScreen, defaultPalette(16)
 	if background >= 0 {
 		s.Palette[0] = colors[background%16]
@@ -506,6 +563,7 @@ func DrawLine(x1, y1, x2, y2, color float64, boxMode string, style ...int) {
 	}
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
+	gfxChanged = true
 	ix1, iy1 := toScreen(x1, y1)
 	ix2, iy2 := toScreen(x2, y2)
 	c := colorIndex(color)
@@ -556,6 +614,7 @@ func DrawLine(x1, y1, x2, y2, color float64, boxMode string, style ...int) {
 func Circle(x, y, radius, color, start, end, aspect float64) {
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
+	gfxChanged = true
 	cx, cy := toScreen(x, y)
 	c := colorIndex(color)
 	setLastPoint(x, y)
@@ -571,7 +630,10 @@ func Circle(x, y, radius, color, start, end, aspect float64) {
 		rx, ry = radius/aspect, radius
 	}
 
-	if start == 0 && end == 0 {
+	huge := math.Max(rx, ry) > hugeRadius
+	if start == 0 && end == 0 && huge {
+		hugeEllipse(cx, cy, rx, ry, 0, 2*math.Pi, c)
+	} else if start == 0 && end == 0 {
 		// Full ellipse using midpoint algorithm
 		// We'll use a parametric approach for generality with aspect ratio
 		// For integer radius, use midpoint circle; for aspect != 1 use parametric
@@ -615,7 +677,7 @@ func Circle(x, y, radius, color, start, end, aspect float64) {
 		// Arc: step from start to end
 		// Angles run counter-clockwise, but the y axis of the screen points down.
 		arcPoint := func(angle float64) (int, int) {
-			return cx + int(math.Round(rx*math.Cos(angle))), cy - int(math.Round(ry*math.Sin(angle)))
+			return cx + clampCoord(math.Round(rx*math.Cos(angle))), cy - clampCoord(math.Round(ry*math.Sin(angle)))
 		}
 		startAngle := math.Abs(start)
 		endAngle := math.Abs(end)
@@ -625,6 +687,10 @@ func Circle(x, y, radius, color, start, end, aspect float64) {
 		step := 1.0 / math.Max(rx, ry)
 		if step <= 0 {
 			step = 0.01
+		}
+		if huge {
+			hugeEllipse(cx, cy, rx, ry, startAngle, endAngle, c)
+			step = math.Inf(1) // the loop draws only the start point
 		}
 		// A step moves at most one pixel in x and in y, so there are no gaps.
 		for angle := startAngle; angle <= endAngle; angle += step {
@@ -640,6 +706,41 @@ func Circle(x, y, radius, color, start, end, aspect float64) {
 		}
 		if end < 0 {
 			bresenhamLine(cx, cy, px, py, c)
+		}
+	}
+}
+
+// hugeRadius is the radius from which on Circle uses hugeEllipse.
+const hugeRadius = 32767
+
+// hugeEllipse draws the part of an ellipse from the angle start to end, start <=
+// end. It calculates a point for each column and each row of the screen, so its time
+// does not depend on the radius.
+func hugeEllipse(cx, cy int, rx, ry, start, end float64, c byte) {
+	plot := func(x, y float64) { // relative to the centre
+		angle := math.Mod(math.Atan2(-y/ry, x/rx)-start, 2*math.Pi)
+		if angle < 0 {
+			angle += 2 * math.Pi
+		}
+		if angle <= end-start {
+			pset(cx+clampCoord(math.Round(x)), cy+clampCoord(math.Round(y)), c)
+		}
+	}
+	left, top, right, bottom := CurrentScreen.visible()
+	for col := left; col <= right; col++ {
+		x := float64(col - cx)
+		if q := x / rx; q >= -1 && q <= 1 {
+			y := ry * math.Sqrt((1-q)*(1+q))
+			plot(x, y)
+			plot(x, -y)
+		}
+	}
+	for row := top; row <= bottom; row++ {
+		y := float64(row - cy)
+		if q := y / ry; q >= -1 && q <= 1 {
+			x := rx * math.Sqrt((1-q)*(1+q))
+			plot(x, y)
+			plot(-x, y)
 		}
 	}
 }
@@ -672,6 +773,7 @@ func plotCirclePoints(cx, cy, x, y int, color byte) {
 func Paint(x, y, fillColor, borderColor float64) {
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
+	gfxChanged = true
 	if CurrentScreen.Framebuffer == nil {
 		return
 	}
@@ -743,6 +845,7 @@ func rotateDirection(dx, dy, angle int) (int, int) {
 func Draw(cmd string) {
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
+	gfxChanged = true
 	s := CurrentScreen
 	if s.Framebuffer == nil {
 		return
@@ -979,6 +1082,7 @@ func ViewPortScreen(x1, y1, x2, y2, fillColor, borderColor float64) {
 func setViewPort(x1, y1, x2, y2, fillColor, borderColor float64, relative bool) {
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
+	gfxChanged = true
 	s := CurrentScreen
 	// The corners are pixels, not logical coordinates of WINDOW.
 	ix1, ix2 := roundCoord(math.Min(x1, x2)), roundCoord(math.Max(x1, x2))
@@ -1042,7 +1146,20 @@ func WindowReset() {
 }
 
 // roundCoord rounds a coordinate to a pixel as BASIC does (see Cint).
-func roundCoord(v float64) int { return int(math.RoundToEven(v)) }
+func roundCoord(v float64) int { return clampCoord(math.RoundToEven(v)) }
+
+// clampCoord converts v to an int. It limits a value so large that the calculation
+// with coordinates could overflow.
+func clampCoord(v float64) int {
+	const limit = math.MaxInt / 16
+	switch {
+	case v >= limit:
+		return limit
+	case v > -limit:
+		return int(v)
+	}
+	return -limit
+}
 
 // viewArea returns the upper left corner of the viewport in physical
 // coordinates, and the distances to its right and bottom edges (at least 1).
@@ -1417,6 +1534,7 @@ func graphicsPut(fx, fy float64, arr []int32, action string) {
 	// Second pass: apply pixels to framebuffer.
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
+	gfxChanged = true
 	for row := 0; row < h; row++ {
 		dy := y + row
 		if dy < 0 || dy >= len(fb) {

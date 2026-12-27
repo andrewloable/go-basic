@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/loabletech/go-basic/internal/ast"
-	"github.com/loabletech/go-basic/internal/lexer"
-	"github.com/loabletech/go-basic/internal/parser"
-	"github.com/loabletech/go-basic/internal/semantic"
+	"github.com/andrewloable/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/lexer"
+	"github.com/andrewloable/go-basic/internal/parser"
+	"github.com/andrewloable/go-basic/internal/semantic"
 )
 
 // generate is an internal helper: builds an ast.Program from stmts,
@@ -37,7 +37,7 @@ func TestEmptyProgram(t *testing.T) {
 		t.Error("output missing 'func main()'")
 	}
 	// Should import the runtime.
-	if !strings.Contains(out, `rt "github.com/loabletech/go-basic/runtime"`) {
+	if !strings.Contains(out, `rt "github.com/andrewloable/go-basic/runtime"`) {
 		t.Error("output missing runtime import")
 	}
 }

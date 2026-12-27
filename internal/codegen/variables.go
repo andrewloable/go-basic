@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // ---------------------------------------------------------------------------
@@ -174,7 +174,7 @@ func (g *CodeGenerator) isFuncName(name string) bool {
 	if g.subFuncNames[upper] || base == upper || !g.subFuncNames[base] || g.program == nil {
 		return g.subFuncNames[upper] || g.subFuncNames[base]
 	}
-	for _, stmt := range g.program.Statements {
+	for _, stmt := range g.procedures() {
 		declared, goT := "", ""
 		switch s := stmt.(type) {
 		case *ast.FunctionDeclaration:
@@ -197,7 +197,7 @@ func (g *CodeGenerator) function(name string) (declared, goT string) {
 		return "", ""
 	}
 	base := strings.TrimRight(name, "%&!#$")
-	for _, stmt := range g.program.Statements {
+	for _, stmt := range g.procedures() {
 		var d, t string
 		switch s := stmt.(type) {
 		case *ast.FunctionDeclaration:
@@ -216,6 +216,20 @@ func (g *CodeGenerator) function(name string) (declared, goT string) {
 		}
 	}
 	return declared, goT
+}
+
+// procedures returns the SUBs, FUNCTIONs and DEF FNs of the program. It looks for
+// them only once, because every call needs them.
+func (g *CodeGenerator) procedures() []ast.Statement {
+	if g.procStmts == nil {
+		g.procStmts = []ast.Statement{}
+		for _, stmt := range g.program.Statements {
+			if isProcedure(stmt) {
+				g.procStmts = append(g.procStmts, stmt)
+			}
+		}
+	}
+	return g.procStmts
 }
 
 // callType returns the Go type of a call of the FUNCTION or DEF FN, or "" if

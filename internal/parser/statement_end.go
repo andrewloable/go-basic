@@ -1,8 +1,8 @@
 package parser
 
 import (
-	"github.com/loabletech/go-basic/internal/ast"
-	"github.com/loabletech/go-basic/internal/lexer"
+	"github.com/andrewloable/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/lexer"
 )
 
 // parseWholeStatement parses one statement and checks that nothing follows it.

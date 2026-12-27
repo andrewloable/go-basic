@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/loabletech/go-basic/internal/ast"
-	"github.com/loabletech/go-basic/internal/semantic"
+	"github.com/andrewloable/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/semantic"
 )
 
 // ---------------------------------------------------------------------------
@@ -568,24 +568,6 @@ func TestEmitUnaryDefault(t *testing.T) {
 	out := generate(t, stmts)
 	if !strings.Contains(out, "~") {
 		t.Errorf("expected '~' in output, got:\n%s", out)
-	}
-}
-
-func TestEmitFnCallExpression(t *testing.T) {
-	stmts := []ast.Statement{
-		&ast.PrintStatement{
-			Expressions: []ast.Expression{
-				&ast.FnCallExpression{
-					Name: "FNsquare",
-					Args: []ast.Expression{&ast.NumberLiteral{Value: 4, OriginalText: "4"}},
-				},
-			},
-			Separators: []string{""},
-		},
-	}
-	out := generate(t, stmts)
-	if !strings.Contains(out, "fn_FNsquare(") {
-		t.Errorf("expected 'fn_FNsquare(' in output, got:\n%s", out)
 	}
 }
 

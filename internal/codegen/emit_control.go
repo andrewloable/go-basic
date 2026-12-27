@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // ---------------------------------------------------------------------------
@@ -267,8 +267,6 @@ func (g *CodeGenerator) emitYield(cond ast.Expression, body []ast.Statement) {
 	waits := onlyComments(body)
 	walkNodes(cond, func(n any) bool {
 		switch n := n.(type) {
-		case *ast.FnCallExpression:
-			waits = false
 		case *ast.FunctionCall:
 			waits = waits && !g.isFuncName(n.Name)
 		case *ast.ArrayAccess:
@@ -475,7 +473,7 @@ func (g *CodeGenerator) emitSelectCase(s *ast.SelectCaseStatement) {
 // BASIC programs frequently do this because their variables are implicitly
 // declared anywhere. The solution used here is variable hoisting: when any
 // GOTO exists in the program, all main-level variables are declared with "var"
-// at the top of main() (see collectMainVariables in codegen.go), before any
+// at the top of basicMain() (see collectMainVariables in codegen.go), before any
 // goto target label, making the jump-over problem impossible.
 //
 // TUTORIAL — GOSUB: a case of semantic mismatch

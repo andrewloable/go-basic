@@ -41,8 +41,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
-	"github.com/loabletech/go-basic/internal/lexer"
+	"github.com/andrewloable/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/lexer"
 )
 
 // Parser holds the state needed during a single-pass parse.
@@ -67,10 +67,10 @@ import (
 // errors (rather than stopping at the first) lets the user fix multiple
 // mistakes in one compile cycle — a major quality-of-life improvement.
 type Parser struct {
-	l         *lexer.Lexer
-	curToken  lexer.Token // token currently being examined ("current" lookahead)
-	peekToken lexer.Token // next token (one position ahead, "future" lookahead)
-	errors    []string    // all parse errors collected so far; nil until an error occurs
+	rest      []lexer.Token // the tokens after peekToken; the last one is TOKEN_EOF
+	curToken  lexer.Token   // token currently being examined ("current" lookahead)
+	peekToken lexer.Token   // next token (one position ahead, "future" lookahead)
+	errors    []string      // all parse errors collected so far; nil until an error occurs
 
 	// spelling maps an upper-cased name, without type suffix, to the first
 	// spelling seen. BASIC names are case-insensitive but Go names are not, so
@@ -100,7 +100,7 @@ type Parser struct {
 	recs recordNames // variables of a TYPE, see records.go
 
 	defaultSuffix map[ast.Position]string // names that get another suffix, see names.go
-	injected      []lexer.Token           // tokens to read before the next one of l
+	injected      []lexer.Token           // tokens to read before those of rest
 
 	ownNames map[string]bool // see scanOwnNames
 	skipping bool            // in a $IF branch that is not compiled
@@ -118,10 +118,11 @@ type Parser struct {
 // After New() returns, the parser is ready to inspect the first real token
 // via p.curToken without any special-casing in ParseProgram.
 func New(l *lexer.Lexer) *Parser {
-	p := &Parser{l: l, spelling: make(map[string]string), namedConsts: make(map[string]int64)}
-	p.recs = scanRecords(*l)
-	p.defaultSuffix = scanDefaultSuffixes(*l)
-	p.ownNames = scanOwnNames(*l)
+	p := &Parser{rest: l.AllTokens(), spelling: make(map[string]string), namedConsts: make(map[string]int64)}
+	names := newNameScan(p.rest)
+	p.recs = names.scanRecords()
+	p.defaultSuffix = names.changedSuffixes()
+	p.ownNames = names.scanOwnNames()
 	// Prime the two-token window: call nextToken twice so both curToken and
 	// peekToken hold real tokens before ParseProgram starts.
 	p.nextToken()
@@ -181,21 +182,23 @@ func (p *Parser) ParseProgram() *ast.Program {
 //
 // This is the single most-called method in the parser. The pattern:
 //
-//	p.curToken  = p.peekToken       // old "next" becomes "current"
-//	p.peekToken = p.l.NextToken()   // fetch a fresh token from the lexer
+//	p.curToken  = p.peekToken   // old "next" becomes "current"
+//	p.peekToken = p.rest[0]     // the next token of the program
 //
 // Think of it as sliding a two-character window along a string: the right
-// character moves into the left slot, and the lexer fills the new right slot.
-// The lexer is called lazily — it produces tokens one at a time on demand,
-// rather than scanning the entire source up-front. This keeps memory usage
-// proportional to the window size (two tokens), not the input size.
+// character moves into the left slot, and the next token fills the new right
+// slot. New has already read all tokens, because the scans of the names need
+// the whole program before the first statement is parsed.
 func (p *Parser) nextToken() {
 	p.curToken, p.curRaw = p.peekToken, p.peekRaw
 	p.checkComment()
 	if len(p.injected) > 0 {
 		p.peekToken, p.injected = p.injected[0], p.injected[1:]
 	} else {
-		p.peekToken = p.l.NextToken()
+		p.peekToken = p.following(0)
+		if len(p.rest) > 1 {
+			p.rest = p.rest[1:]
+		}
 	}
 	if p.isOwnName(p.peekToken) {
 		p.peekToken.Type = lexer.TOKEN_IDENTIFIER
@@ -212,6 +215,11 @@ func (p *Parser) nextToken() {
 		}
 		p.peekToken.Literal += suffix
 	}
+}
+
+// following returns token n of rest, or TOKEN_EOF after the end.
+func (p *Parser) following(n int) lexer.Token {
+	return p.rest[min(n, len(p.rest)-1)]
 }
 
 // spell returns the first spelling of a name without type suffix.
@@ -232,36 +240,6 @@ func (p *Parser) curTokenIs(t lexer.TokenType) bool {
 // peekTokenIs checks if the peek token has the given type.
 func (p *Parser) peekTokenIs(t lexer.TokenType) bool {
 	return p.peekToken.Type == t
-}
-
-// expectPeek is the "assert and advance" helper used throughout grammar rules.
-//
-// Many grammar rules have mandatory tokens in fixed positions, for example:
-//
-//	FOR counter = start TO end
-//	              ^           ^ these '=' and 'TO' are mandatory
-//
-// expectPeek checks that the next token is what the grammar requires. If it
-// is, the window advances (consuming the expected token) and the method returns
-// true so parsing can continue. If it is not, a descriptive error is recorded
-// and the method returns false so the caller can decide how to recover.
-//
-// This pattern separates "is the next thing what I expect?" from "now what?" —
-// the caller handles the false case, typically by returning nil or skipping to
-// the end of the line.
-func (p *Parser) expectPeek(t lexer.TokenType) bool {
-	if p.peekTokenIs(t) {
-		p.nextToken()
-		return true
-	}
-	p.peekError(t)
-	return false
-}
-
-// peekError records an error about unexpected peek token.
-func (p *Parser) peekError(t lexer.TokenType) {
-	p.addError("expected %s, got %s (%q)",
-		lexer.TokenName(t), lexer.TokenName(p.peekToken.Type), p.peekToken.Literal)
 }
 
 // addError records a parse error with position information.

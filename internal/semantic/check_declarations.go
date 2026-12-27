@@ -3,7 +3,7 @@ package semantic
 import (
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // ---------------------------------------------------------------------------
@@ -52,6 +52,7 @@ func (c *checker) constStatement(s *checkScope, st *ast.ConstStatement) {
 	if id := c.variableIn(s, st.Value); id != nil {
 		c.errorf(id.BasePos, "the value is not a constant expression: %s is no constant", id.Name+id.TypeSuffix)
 	}
+	c.namedConst(s, st)
 	if p := c.procedureNamed(name); p != nil {
 		c.duplicateProc(st.BasePos, st.Name, p)
 	} else if s.params[name] {

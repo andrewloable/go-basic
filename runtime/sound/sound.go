@@ -11,7 +11,7 @@ import (
 
 	"github.com/ebitengine/oto/v3"
 
-	rt "github.com/loabletech/go-basic/runtime"
+	rt "github.com/andrewloable/go-basic/runtime"
 )
 
 func init() { rt.RegisterSound(play) }
@@ -43,13 +43,11 @@ func initAudio(sampleRate int) error {
 	return audioInitErr
 }
 
-// play starts the samples and returns at once. It stops the ones before.
+// play starts the samples and returns at once. The caller waits until they have
+// ended (see rt.SoundBackend).
 func play(pcm []byte, sampleRate int) {
 	if err := initAudio(sampleRate); err != nil {
 		return // silently fail if audio not available
-	}
-	if lastPlayer != nil {
-		lastPlayer.Close()
 	}
 	lastPlayer = audioCtx.NewPlayer(bytes.NewReader(pcm))
 	lastPlayer.Play()

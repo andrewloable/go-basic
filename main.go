@@ -9,11 +9,14 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/codegen"
-	"github.com/loabletech/go-basic/internal/lexer"
-	"github.com/loabletech/go-basic/internal/parser"
-	"github.com/loabletech/go-basic/internal/semantic"
+	"github.com/andrewloable/go-basic/internal/codegen"
+	"github.com/andrewloable/go-basic/internal/lexer"
+	"github.com/andrewloable/go-basic/internal/parser"
+	"github.com/andrewloable/go-basic/internal/semantic"
 )
+
+// version is the release this source belongs to: the same as the git tag.
+const version = "v1.1.0"
 
 const shortUsage = `go-basic — Turbo BASIC / QBasic to Go Transpiler
 
@@ -23,6 +26,7 @@ Usage:
   go-basic compile <file.bas>                  Compile to executable binary
   go-basic compile <file.bas> -o <output>      Compile with custom output name
   go-basic help                                Show detailed help
+  go-basic version                             Show the version
 
 Options:
   --force   Print parse and semantic errors as warnings and continue.
@@ -37,7 +41,7 @@ Description:
   modules for them.
 
   The generated Go code depends on the runtime library at:
-    github.com/loabletech/go-basic/runtime
+    github.com/andrewloable/go-basic/runtime
 `
 
 const detailedHelp = `Supported BASIC Features:
@@ -69,8 +73,7 @@ Examples:
   go-basic compile hello.bas                   Compile to ./hello binary
   go-basic compile hello.bas -o myapp          Compile with custom output name
 
-  # Manual build workflow (needs a published go-basic version that has the
-  # package github.com/loabletech/go-basic/runtime):
+  # Manual build workflow (needs go-basic v1.1.0 or later):
   mkdir out && cd out && go mod init myapp
   go-basic transpile ../hello.bas -o main.go
   go mod tidy
@@ -211,6 +214,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "help", "--help", "-h":
 		fmt.Fprint(stdout, shortUsage)
 		fmt.Fprint(stdout, detailedHelp)
+		return 0
+	case "version", "--version":
+		fmt.Fprintln(stdout, "go-basic "+version)
 		return 0
 	case "transpile":
 		usage = "usage: go-basic transpile <file.bas> [-o <file.go>] [--force]"

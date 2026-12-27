@@ -385,10 +385,6 @@ Parameters are passed **by reference** by default. Use `BYVAL` for pass-by-value
 SUB Demo(BYVAL x AS INTEGER, y AS STRING)
 ```
 
-**Limit of go-basic:** in the generated Go program, a parameter that the procedure only
-reads is passed by value. If the procedure changes the same variable through `SHARED`,
-the parameter keeps the value it had at the time of the call.
-
 ### FUNCTION / END FUNCTION (Turbo BASIC extension)
 
 ```basic
@@ -1323,18 +1319,7 @@ A `FOR` loop ends when the next value of its counter would be too large for the 
 
 ### Procedures and arrays
 
-- A parameter that the procedure only reads is passed by value. It does not see a change of the same variable through `SHARED` or through another parameter:
-
-  ```basic
-  N = 1
-  CALL S(N)
-  SUB S(A)
-      SHARED N
-      N = 5
-      PRINT A      ' prints 1; with a parameter by reference it would be 5
-  END SUB
-  ```
-
+- A parameter that the procedure only reads does not see a change that an `ON ERROR` handler of the main program makes to the same variable, or a recursive call through a `STATIC` variable.
 - An argument of another numeric type than its parameter is copied, and written back when the procedure returns. (QuickBASIC does not accept such a call.) If the procedure changes the parameter and also the variable under its `SHARED` name, the value of the parameter wins:
 
   ```basic

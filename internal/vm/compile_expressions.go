@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
-	"github.com/loabletech/go-basic/runtime"
+	"github.com/andrewloable/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/runtime"
 )
 
 // ---------------------------------------------------------------------------
@@ -92,8 +92,6 @@ func (c *Compiler) compileExpression(expr ast.Expression) {
 		c.compileFunctionCall(e)
 	case *ast.ArrayAccess:
 		c.compileArrayAccess(e)
-	case *ast.FnCallExpression:
-		c.compileFnCallExpr(e)
 	case *ast.FieldAccessExpression:
 		c.compileFieldAccessExpr(e)
 	default:
@@ -478,22 +476,6 @@ func (c *Compiler) compileArrayAccess(aa *ast.ArrayAccess) {
 	}
 	c.markDims(nameIdx, len(aa.Indices))
 	c.emit(OpLoadArray, nameIdx, line)
-}
-
-// ---------------------------------------------------------------------------
-// Utility
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// DEF FN call
-// ---------------------------------------------------------------------------
-
-// compileFnCallExpr compiles a DEF FN call (FN name(args) syntax).
-func (c *Compiler) compileFnCallExpr(e *ast.FnCallExpression) {
-	line := e.Pos().Line
-	name := strings.ToUpper(e.Name)
-
-	c.compileCall(lookupProc(c.defFns, name), name, e.Args, line)
 }
 
 // ---------------------------------------------------------------------------

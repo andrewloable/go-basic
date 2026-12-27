@@ -207,7 +207,7 @@ func TestProgramErrors(t *testing.T) {
 		warning = "# github.com/hajimehoshi/ebiten/v2/internal/x\nx.m:1:2: warning: 'y' is deprecated\n1 warning generated.\n"
 		failed  = "# github.com/ebitengine/oto/v3\nx.c:1:2: warning: old\nx.c:3:4: fatal error: 'asoundlib.h' file not found\n"
 		pkgconf = "# [pkg-config --cflags  -- alsa]\nPackage alsa was not found\n"
-		program = "# github.com/loabletech/go-basic/app\napp/main.go:5:2: undefined: x\n"
+		program = "# github.com/andrewloable/go-basic/app\napp/main.go:5:2: undefined: x\n"
 		goLine  = "go: updates to go.mod needed\n"
 	)
 	for _, c := range []struct{ name, in, want string }{

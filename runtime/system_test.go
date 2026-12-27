@@ -55,110 +55,33 @@ func TestTimeStr(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// SwapInt
-// ---------------------------------------------------------------------------
-
-func TestSwapInt(t *testing.T) {
-	a, b := 10, 20
-	SwapInt(&a, &b)
-	if a != 20 || b != 10 {
-		t.Errorf("after SwapInt: a=%d, b=%d, want a=20, b=10", a, b)
-	}
-}
-
-func TestSwapIntSameValue(t *testing.T) {
-	a, b := 5, 5
-	SwapInt(&a, &b)
-	if a != 5 || b != 5 {
-		t.Errorf("after SwapInt same: a=%d, b=%d, want a=5, b=5", a, b)
-	}
-}
-
-func TestSwapIntNegative(t *testing.T) {
-	a, b := -3, 7
-	SwapInt(&a, &b)
-	if a != 7 || b != -3 {
-		t.Errorf("after SwapInt: a=%d, b=%d, want a=7, b=-3", a, b)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// SwapFloat
-// ---------------------------------------------------------------------------
-
-func TestSwapFloat(t *testing.T) {
-	a, b := 1.5, 2.5
-	SwapFloat(&a, &b)
-	if a != 2.5 || b != 1.5 {
-		t.Errorf("after SwapFloat: a=%g, b=%g, want a=2.5, b=1.5", a, b)
-	}
-}
-
-func TestSwapFloatZero(t *testing.T) {
-	a, b := 0.0, 3.14
-	SwapFloat(&a, &b)
-	if a != 3.14 || b != 0 {
-		t.Errorf("after SwapFloat: a=%g, b=%g, want a=3.14, b=0", a, b)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// SwapString
-// ---------------------------------------------------------------------------
-
-func TestSwapString(t *testing.T) {
-	a, b := "hello", "world"
-	SwapString(&a, &b)
-	if a != "world" || b != "hello" {
-		t.Errorf("after SwapString: a=%q, b=%q, want a=\"world\", b=\"hello\"", a, b)
-	}
-}
-
-func TestSwapStringEmpty(t *testing.T) {
-	a, b := "", "something"
-	SwapString(&a, &b)
-	if a != "something" || b != "" {
-		t.Errorf("after SwapString: a=%q, b=%q", a, b)
-	}
-}
-
-// ---------------------------------------------------------------------------
 // CommandStr
 // ---------------------------------------------------------------------------
 
 func TestCommandStr(t *testing.T) {
-	// CommandStr returns os.Args[1:] joined by space.
-	// In test mode os.Args[0] is the test binary. We cannot easily control
-	// os.Args in tests, but we can at least verify it does not panic and
-	// returns a string.
-	_ = CommandStr()
+	args := os.Args
+	defer func() { os.Args = args }()
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{{nil, ""}, {[]string{"prog"}, ""}, {[]string{"prog", "/x", "File.txt"}, "/x File.txt"}} {
+		os.Args = tc.args
+		if got := CommandStr(); got != tc.want {
+			t.Errorf("CommandStr() with %q = %q, want %q", tc.args, got, tc.want)
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
-// EnvironGet / EnvironSet
+// EnvironGet
 // ---------------------------------------------------------------------------
 
-func TestEnvironGetSet(t *testing.T) {
-	key := "GO_BASIC_TEST_ENV_VAR_12345"
-	// Make sure it does not exist initially.
-	os.Unsetenv(key)
-	got := EnvironGet(key)
-	if got != "" {
-		t.Errorf("EnvironGet before set = %q, want empty", got)
+func TestEnvironGet(t *testing.T) {
+	const key = "GO_BASIC_TEST_ENV_VAR_12345"
+	t.Setenv(key, "test_value")
+	if got := EnvironGet(key); got != "test_value" {
+		t.Errorf("EnvironGet = %q, want %q", got, "test_value")
 	}
-
-	err := EnvironSet(key, "test_value")
-	if err != nil {
-		t.Fatalf("EnvironSet: %v", err)
-	}
-
-	got = EnvironGet(key)
-	if got != "test_value" {
-		t.Errorf("EnvironGet after set = %q, want %q", got, "test_value")
-	}
-
-	// Clean up.
-	os.Unsetenv(key)
 }
 
 func TestEnvironGetNonExistent(t *testing.T) {
@@ -166,21 +89,6 @@ func TestEnvironGetNonExistent(t *testing.T) {
 	if got != "" {
 		t.Errorf("EnvironGet for nonexistent = %q, want empty", got)
 	}
-}
-
-func TestEnvironSetOverwrite(t *testing.T) {
-	key := "GO_BASIC_TEST_OVERWRITE"
-	os.Unsetenv(key)
-
-	EnvironSet(key, "first")
-	EnvironSet(key, "second")
-
-	got := EnvironGet(key)
-	if got != "second" {
-		t.Errorf("EnvironGet after overwrite = %q, want %q", got, "second")
-	}
-
-	os.Unsetenv(key)
 }
 
 // ---------------------------------------------------------------------------
@@ -196,7 +104,7 @@ func TestDelayNegative(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Fre / Peek / Poke
+// Fre / Peek
 // ---------------------------------------------------------------------------
 
 func TestFreReturnsPositive(t *testing.T) {
@@ -211,11 +119,6 @@ func TestPeekReturnsZero(t *testing.T) {
 	if got != 0 {
 		t.Errorf("Peek(0) = %g, want 0", got)
 	}
-}
-
-func TestPokeNoOp(t *testing.T) {
-	// Poke is a documented no-op; verify it does not panic.
-	Poke(0, 255)
 }
 
 // ---------------------------------------------------------------------------

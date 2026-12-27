@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // ---------------------------------------------------------------------------
@@ -281,7 +281,7 @@ func (g *CodeGenerator) emitInputFromStdin(s *ast.ReadStatement) {
 // The strategy is to redirect writes from the main buffer (g.buf) to a
 // separate buffer (g.funcBuf) while walking the procedure body.  After the
 // entire program has been processed, funcBuf is appended to the output after
-// the closing brace of main(), producing valid Go.
+// the closing brace of basicMain(), producing valid Go.
 //
 // emitSubDecl / emitFuncDecl temporarily swap g.buf with a fresh buffer so
 // that nested emitStatement() calls still write through the same pointer,
@@ -447,15 +447,8 @@ func (g *CodeGenerator) emitFuncDecl(s *ast.FunctionDeclaration) {
 
 func (g *CodeGenerator) emitDefFn(s *ast.DefFnDeclaration) {
 	// The parser stores "FNname" in s.Name for both "DEF FNname" and "DEF FN
-	// name", and builds a FunctionCall with that name at the call site.  Only
-	// an AST built in another way has a name without FN; it is called through
-	// emitFnCallExpression, which adds the prefix "fn_".
-	var name string
-	if strings.HasPrefix(strings.ToUpper(s.Name), "FN") {
-		name = mangleName(s.Name)
-	} else {
-		name = "fn_" + mangleName(s.Name)
-	}
+	// name", and builds a FunctionCall with that name at the call site.
+	name := mangleName(s.Name)
 	params := g.emitParams(s.Params, nil)
 	retType := g.goTypeForIdent(s.Name)
 
@@ -478,7 +471,7 @@ func (g *CodeGenerator) emitDefFn(s *ast.DefFnDeclaration) {
 	g.buf = bytes.Buffer{}
 	g.indent = 1
 	g.inDefFn = s.SingleLineExpr == nil
-	// Use a fresh declared map so that variables hoisted in main() are not
+	// Use a fresh declared map so that variables hoisted in basicMain() are not
 	// treated as already-declared inside this DEF FN body.  Each DEF FN
 	// function has its own local scope in Go.
 	g.declared = make(map[string]bool)

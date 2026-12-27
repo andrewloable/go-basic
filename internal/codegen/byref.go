@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // ---------------------------------------------------------------------------
@@ -12,8 +12,9 @@ import (
 //
 // BASIC passes variables by reference. A parameter becomes a Go pointer only if
 // the procedure can store into it: with a statement, or by passing it on to a
-// by-reference parameter. The table is made before any code is generated, so
-// that declarations and calls agree.
+// by-reference parameter. It becomes one too if the procedure can change the same
+// variable under another name; see collectAliases. The table is made before any
+// code is generated, so that declarations and calls agree.
 //
 // The argument must have the Go type of the parameter to be passed by address.
 // Another numeric type and a STRING * n variable go through a copy, which is
@@ -86,6 +87,84 @@ func (g *CodeGenerator) collectByRef(program *ast.Program) {
 				}
 				return true
 			})
+		}
+	}
+}
+
+// collectAliases adds the parameters to g.byRef that a procedure only reads, but
+// that can stand for a variable which it changes in another way: through another
+// parameter, or a variable of the main program. That variable must have the type
+// of the parameter, or one of them must be a field of the other. All other
+// parameters stay by value, which is faster.
+func (g *CodeGenerator) collectAliases(program *ast.Program) {
+	g.collectChanges()
+	globals := make(map[string]string) // Go types
+	for _, v := range g.packageVars {
+		globals[v.name] = strings.TrimLeft(v.typ, "[]") // of an element
+	}
+	for _, stmt := range program.Statements {
+		var name string
+		var params []ast.Parameter
+		switch s := stmt.(type) {
+		case *ast.SubDeclaration:
+			if !s.IsForward {
+				name, params = strings.ToUpper(s.Name), s.Params
+			}
+		case *ast.FunctionDeclaration:
+			if !s.IsForward {
+				name, params = strings.ToUpper(s.Name), s.Params
+			}
+		}
+		byRef := g.byRef[name]
+		if byRef == nil || len(params) == 0 {
+			continue
+		}
+		// The types of the changed variables, without and with those of their fields.
+		stored, inStored := make(map[string]bool), make(map[string]bool)
+		store := func(goT string) {
+			stored[goT] = true
+			g.addTypes(inStored, goT)
+		}
+		for v := range g.procChanges[name] {
+			store(globals[v])
+		}
+		for _, p := range params {
+			if p.IsArray && g.procStores[name][g.arrayName(p.Name)] || byRef[mangleName(p.Name)] {
+				store(g.goTypeForParamType(p.Type, p.Name))
+			}
+		}
+		for _, p := range params {
+			if p.IsArray || p.IsByVal {
+				continue
+			}
+			goT, types := g.goTypeForParamType(p.Type, p.Name), make(map[string]bool)
+			g.addTypes(types, goT)
+			alias := inStored[goT]
+			for t := range types {
+				alias = alias || stored[t]
+			}
+			if alias {
+				byRef[mangleName(p.Name)] = true
+			}
+		}
+	}
+}
+
+// addTypes adds the Go type goT to types, and the types of all fields if it is a
+// record.
+func (g *CodeGenerator) addTypes(types map[string]bool, goT string) {
+	if goT == "" || types[goT] {
+		return
+	}
+	types[goT] = true
+	if !isRecordType(goT) {
+		return
+	}
+	for _, stmt := range g.program.Statements {
+		if t, ok := stmt.(*ast.TypeBlockStatement); ok && goTypeName(t.Name) == goT {
+			for _, f := range t.Fields {
+				g.addTypes(types, g.goTypeForParamType(f.TypeName, f.Name))
+			}
 		}
 	}
 }
@@ -234,7 +313,7 @@ func (g *CodeGenerator) wrapCall(name string, args []string, copies []refCopy) s
 		}
 		fmt.Fprintf(&after, "; if %s != o%d_ { *r%d_ = %s }", p, i, i, val)
 	}
-	for _, stmt := range g.program.Statements {
+	for _, stmt := range g.procedures() {
 		if f, ok := stmt.(*ast.FunctionDeclaration); ok && strings.EqualFold(f.Name, name) {
 			return fmt.Sprintf("func() %s { %sret_ := %s%s; return ret_ }()",
 				g.goTypeForReturnType(f.ReturnType, f.Name), before.String(), call, after.String())

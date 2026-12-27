@@ -202,14 +202,50 @@ func Clng(x float64) (int32, error) {
 }
 
 // ToInt16 converts a value for a store in an INTEGER. It rounds like CINT and
-// panics with "Overflow" when the value does not fit.
+// panics with "Overflow" when the value does not fit. The helpers for integers
+// are so short that Go inlines them.
 func ToInt16(x float64) int16 {
-	return Must(Cint(x))
+	x = math.RoundToEven(x)
+	if !(x >= -32768 && x <= 32767) { // also true for NaN
+		return int16(Overflow())
+	}
+	return int16(x)
 }
 
 // ToInt32 converts a value for a store in a LONG; see ToInt16.
 func ToInt32(x float64) int32 {
-	return Must(Clng(x))
+	if n := int32(x); float64(n) == x { // most subscripts are whole numbers
+		return n
+	}
+	return roundToInt32(x)
+}
+
+// roundToInt32 is ToInt32 for a fraction, or a value that does not fit. It stays
+// a call, see Raise.
+//
+//go:noinline
+func roundToInt32(x float64) int32 {
+	x = math.RoundToEven(x)
+	if !(x >= -2147483648 && x <= 2147483647) { // also true for NaN
+		return int32(Overflow())
+	}
+	return int32(x)
+}
+
+// IntToInt16 is ToInt16 for a whole number.
+func IntToInt16(n int) int16 {
+	if n != int(int16(n)) {
+		return int16(Overflow())
+	}
+	return int16(n)
+}
+
+// IntToInt32 is ToInt32 for a whole number.
+func IntToInt32(n int) int32 {
+	if n != int(int32(n)) {
+		return int32(Overflow())
+	}
+	return int32(n)
 }
 
 // number is any Go type of a BASIC number.
@@ -237,7 +273,10 @@ func ToDouble[T number](x T) float64 {
 	return d
 }
 
-// Overflow raises error 6. The result is for its use in an expression.
+// Overflow raises error 6. The result is for its use in an expression. It stays a
+// call, see Raise.
+//
+//go:noinline
 func Overflow() float64 {
 	Raise(6)
 	return 0
@@ -260,20 +299,28 @@ func Incr[T int16 | int32 | float32 | float64](v *T, amount float64) {
 
 // IDiv is the \ operator. Both operands are rounded to a LONG first.
 func IDiv(a, b float64) int {
-	x, y := int(ToInt32(a)), int(ToInt32(b))
-	if y == 0 {
-		panic(newError(11))
-	}
-	return x / y
+	return IntDiv(int(ToInt32(a)), int(ToInt32(b)))
 }
 
 // Mod is the MOD operator. The result has the sign of a.
 func Mod(a, b float64) int {
-	x, y := int(ToInt32(a)), int(ToInt32(b))
-	if y == 0 {
-		panic(newError(11))
+	return IntMod(int(ToInt32(a)), int(ToInt32(b)))
+}
+
+// IntDiv is IDiv for operands that are whole numbers in the range of a LONG.
+func IntDiv(a, b int) int {
+	if b == 0 {
+		Raise(11)
 	}
-	return x % y
+	return a / b
+}
+
+// IntMod is Mod for operands that are whole numbers in the range of a LONG.
+func IntMod(a, b int) int {
+	if b == 0 {
+		Raise(11)
+	}
+	return a % b
 }
 
 // Csng converts a float64 to float32 (single precision).

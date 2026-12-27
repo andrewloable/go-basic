@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // ---------------------------------------------------------------------------
@@ -118,6 +118,8 @@ type checker struct {
 	main   *checkScope
 	errs   []checkError
 
+	constValues map[*ast.ConstStatement]*constResult // see namedConst
+
 	passings []passing
 }
 
@@ -130,6 +132,8 @@ func check(prog *ast.Program, table *SymbolTable, known []string) []string {
 		procs:  make(map[ast.Statement]*procedure),
 		byName: make(map[string]*procedure),
 		main:   newCheckScope(nil),
+
+		constValues: make(map[*ast.ConstStatement]*constResult),
 	}
 	c.collectProgram(prog.Statements)
 	for _, stmt := range prog.Statements {

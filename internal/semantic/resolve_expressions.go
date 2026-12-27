@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // ---------------------------------------------------------------------------
@@ -19,9 +19,9 @@ import (
 //     "unused variable" warning pass to identify variables that were declared
 //     but never read.
 //
-//  2. Validate call sites — when the resolver encounters a function call like
-//     MySub(A, B), it looks up MySub's Symbol to find its Params list and
-//     checks that the argument count matches.
+//  2. Find the arguments — the names in the arguments of a call are used too.
+//     The checker compares their number and types with the parameters
+//     (checker.functionCall).
 //
 // The resolver does NOT evaluate expressions or compute types at this point.
 // Type inference (what Go type does this expression produce?) is handled in
@@ -99,29 +99,12 @@ func (r *Resolver) resolveFunctionCall(fc *ast.FunctionCall) {
 	// Check if the function was declared.
 	sym := r.Table.Lookup(fc.Name)
 	if sym == nil {
-		// Could be a built-in – we allow it, but don't register it.
-		// TUTORIAL: BASIC has many built-in functions (ABS, SIN, LEFT$, etc.)
-		// that are not declared in the user program. The resolver does not
-		// have a built-in registry, so it simply allows any unknown function
-		// call to pass unchecked. The code generator (Phase 4) has the authoritative
-		// list of built-ins and will report an error at generation time if a
-		// function is truly unknown.
+		// A built-in function such as ABS or LEFT$ has no symbol. The parser
+		// rejects those that are not supported, and the checker reports an
+		// undefined FN name.
 		return
 	}
 	sym.Used = true
-	// Check argument count for user-defined subs/functions.
-	// TUTORIAL: Argument count checking is a basic form of type checking.
-	// We can only check count here, not argument types, because BASIC's
-	// implicit type coercions make type-checking individual arguments complex.
-	// Checking count is still valuable — passing 3 args to a 2-param SUB is
-	// almost certainly a bug.
-	if (sym.Type == SymFunction || sym.Type == SymSub || sym.Type == SymDefFn) && sym.Params != nil {
-		if len(fc.Args) != len(sym.Params) {
-			r.addError(fc.Pos().Line, fc.Pos().Column,
-				"wrong number of arguments for %s %q: expected %d, got %d",
-				sym.Type, fc.Name, len(sym.Params), len(fc.Args))
-		}
-	}
 }
 
 func (r *Resolver) resolveArrayAccess(aa *ast.ArrayAccess) {

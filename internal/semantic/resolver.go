@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // ---------------------------------------------------------------------------
@@ -20,8 +20,8 @@ import (
 //     symbol table. This is called "defining" or "declaring" the symbol.
 //
 //  2. Symbol resolution — subsequent uses of the same name look up the
-//     existing Symbol in the table to verify that it exists and is used
-//     correctly (right number of arguments, etc.).
+//     existing Symbol in the table and mark it as used. The checker (check.go)
+//     then verifies types, arguments and subscripts.
 //
 // The Resolver does not transform the AST or generate any output code. Its
 // only outputs are:

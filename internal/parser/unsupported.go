@@ -4,8 +4,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
-	"github.com/loabletech/go-basic/internal/lexer"
+	"github.com/andrewloable/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/lexer"
 )
 
 // ---------------------------------------------------------------------------
@@ -39,10 +39,9 @@ func (p *Parser) rejectFunction(pos ast.Position, name string) {
 
 // scanOwnNames returns the upper-cased names of unsupported functions that the
 // program defines itself, as an array, a variable, a parameter, a constant or a
-// procedure. l is a copy of the lexer.
-func scanOwnNames(l lexer.Lexer) map[string]bool {
+// procedure.
+func (s *nameScan) scanOwnNames() map[string]bool {
 	own := make(map[string]bool)
-	s := nameScan{tokens: l.AllTokens()}
 	add := func(i int) {
 		if i < len(s.tokens) {
 			name := strings.ToUpper(s.tokens[i].Literal)
@@ -107,8 +106,7 @@ func (p *Parser) isOwnName(t lexer.Token) bool {
 		if !p.ownNames["SCREEN"] {
 			return false
 		}
-		rest := *p.l
-		next := rest.NextToken().Type
+		next := p.following(0).Type
 		return next == lexer.TOKEN_LPAREN || next == lexer.TOKEN_EQ
 	}
 	return false

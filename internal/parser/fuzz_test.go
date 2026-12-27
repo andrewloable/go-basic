@@ -3,7 +3,7 @@ package parser
 import (
 	"testing"
 
-	"github.com/loabletech/go-basic/internal/lexer"
+	"github.com/andrewloable/go-basic/internal/lexer"
 )
 
 // FuzzParser tests that the parser never panics on arbitrary input.

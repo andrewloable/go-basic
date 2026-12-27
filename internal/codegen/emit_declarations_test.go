@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // ---------------------------------------------------------------------------
@@ -255,8 +255,8 @@ func TestSubByRefParam(t *testing.T) {
 		&ast.SubDeclaration{
 			Name: "Add",
 			Params: []ast.Parameter{
-				{Name: "a"},
-				{Name: "b"},
+				{Name: "a", Type: "DOUBLE"},
+				{Name: "b", Type: "DOUBLE"},
 				{Name: "result"},
 			},
 			Body: []ast.Statement{
@@ -277,8 +277,9 @@ func TestSubByRefParam(t *testing.T) {
 	if !strings.Contains(out, "*float32") {
 		t.Errorf("expected '*float32' for by-ref param 'result', got:\n%s", out)
 	}
-	// 'a' and 'b' are read-only, should NOT be pointers.
-	if strings.Contains(out, "a *float32") {
+	// 'a' and 'b' are read-only and cannot be the variable 'result', which has
+	// another type: they should NOT be pointers.
+	if strings.Contains(out, "a *") {
 		t.Errorf("'a' should not be a pointer param, got:\n%s", out)
 	}
 	// Inside the body, assignment to 'result' should dereference: *result = ...

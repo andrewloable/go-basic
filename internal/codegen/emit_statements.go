@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // ---------------------------------------------------------------------------
@@ -20,9 +20,9 @@ import (
 // statement kind has non-trivial output it delegates to a dedicated emit*()
 // method; trivial cases (END, BEEP, …) are inlined in the switch.
 //
-// Statements that have no meaningful Go equivalent (POKE, CLEAR,
-// unsupported file I/O) emit a comment or a no-op so the generated file still
-// compiles.  The "default" branch at the bottom is a safety net that emits a
+// Statements that have no meaningful Go equivalent (POKE, ON KEY GOSUB) emit a
+// comment or a no-op so the generated file still compiles.  Statements that
+// are not supported never get here: the parser reports them.  The "default" branch at the bottom is a safety net that emits a
 // TODO comment for any node type that was added to the parser but not yet
 // handled here.
 //
@@ -42,9 +42,9 @@ import (
 //   ...
 //   }
 //
-// The compiler checks that all cases are handled (via the default fallthrough),
-// and each case gives us a typed pointer to the concrete node — no reflection
-// or unsafe casts needed. This is idiomatic Go and entirely equivalent to the
+// Each case gives us a typed pointer to the concrete node — no reflection or
+// unsafe casts needed. Go does not check that all node types have a case; the
+// default branch catches the others. This is idiomatic Go and entirely equivalent to the
 // classic visitor for a single-traversal code generator.
 //
 // When adding support for a new BASIC statement:
@@ -232,11 +232,7 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 	case *ast.TypeBlockStatement:
 		g.emitTypeBlock(s)
 	case *ast.FnAssignStatement:
-		if g.inDefFn {
-			g.writeLinef("%s = %s", g.funcRetVar, g.convertTo(g.funcRetType, g.emitExpr(s.Value), s.Value))
-		} else {
-			g.writeLinef("_fn_%s = %s", mangleName(s.Name), g.emitExpr(s.Value))
-		}
+		g.writeLinef("%s = %s", g.funcRetVar, g.convertTo(g.funcRetType, g.emitExpr(s.Value), s.Value))
 	case *ast.FieldAssignStatement:
 		// Struct/TYPE field assignment: obj.Field = value
 		field := &ast.FieldAccessExpression{BasePos: s.BasePos, Object: s.Object, Field: s.Field}
@@ -280,6 +276,9 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 //	PRINT USING f$; → rt.Out.Item(rt.PrintUsing(f, values))
 //	PRINT A;        → no rt.Out.Newline()
 //
+// rt.Out.Hold, HoldItem and Show around these calls make the statement write its
+// text at once; see holdPrint.
+//
 // PRINT # makes the same calls on the Printer of the file.
 // ---------------------------------------------------------------------------
 
@@ -302,25 +301,114 @@ func (g *CodeGenerator) emitPrintItems(out string, format ast.Expression, items 
 		for _, expr := range items {
 			args = append(args, g.checkedValue(expr, g.emitExpr(expr)))
 		}
-		g.writeLinef("%s.Item(rt.PrintUsing(%s, []interface{}{%s}))", out, g.emitExpr(format), strings.Join(args, ", "))
-	} else {
-		for i, expr := range items {
-			g.emitPrintItem(out, expr)
-			if i < len(seps) && seps[i] == "," {
-				g.writeLinef("%s.Comma()", out)
-			}
+		item := "Item"
+		if !trailingSep && out == screenPrinter {
+			item = "HoldItem"
+		}
+		g.writeLinef("%s.%s(rt.PrintUsing(%s, []interface{}{%s}))", out, item, g.emitExpr(format), strings.Join(args, ", "))
+		if !trailingSep {
+			g.writeLinef("%s.Newline()", out)
+		}
+		return
+	}
+	var calls []printCall
+	for i, expr := range items {
+		if code := g.emitPrintItem(expr); code != "" {
+			calls = append(calls, printCall{code, g.isQuiet(expr)})
+		}
+		if i < len(seps) && seps[i] == "," {
+			calls = append(calls, printCall{"Comma()", true})
 		}
 	}
 	if !trailingSep {
-		g.writeLinef("%s.Newline()", out)
+		calls = append(calls, printCall{"Newline()", true})
+	}
+	if out == screenPrinter {
+		calls = holdPrint(calls)
+	}
+	for _, c := range calls {
+		g.writeLinef("%s.%s", out, c.code)
 	}
 }
 
-func (g *CodeGenerator) emitPrintItem(out string, expr ast.Expression) {
+// screenPrinter is the Go name of the Printer of PRINT without a file.
+const screenPrinter = "rt.Out"
+
+// printCall is a call of a method of a Printer. quiet is that of its arguments,
+// see isQuiet.
+type printCall struct {
+	code  string
+	quiet bool
+}
+
+// holdPrint adds the calls that make a PRINT statement write its text at once.
+// The text appears before the program calculates an argument that is not quiet.
+func holdPrint(calls []printCall) []printCall {
+	var result []printCall
+	holding := false
+	for i, c := range calls {
+		if holding && !c.quiet {
+			result = append(result, printCall{"Show()", true})
+			holding = false
+		}
+		if !holding && i+1 < len(calls) && calls[i+1].quiet { // more text follows
+			if c.quiet {
+				result = append(result, printCall{"Hold()", true})
+				holding = true
+			} else if strings.HasPrefix(c.code, "Item(") {
+				c.code, holding = "Hold"+c.code, true
+			}
+		}
+		result = append(result, c)
+	}
+	if holding && calls[len(calls)-1].code != "Newline()" { // Newline shows the text
+		result = append(result, printCall{"Show()", true})
+	}
+	return result
+}
+
+// quietFuncs are the built-in functions that only calculate a value.
+var quietFuncs = map[string]bool{
+	"ABS": true, "SGN": true, "INT": true, "FIX": true, "CEIL": true, "SQR": true,
+	"EXP": true, "EXP2": true, "EXP10": true, "LOG": true, "LOG2": true, "LOG10": true,
+	"SIN": true, "COS": true, "TAN": true, "ATN": true, "RND": true,
+	"CINT": true, "CLNG": true, "CSNG": true, "CDBL": true,
+	"LEFT$": true, "RIGHT$": true, "MID$": true, "LEN": true, "INSTR": true, "ASC": true,
+	"CHR$": true, "STR$": true, "VAL": true, "HEX$": true, "OCT$": true, "BIN$": true,
+	"UCASE$": true, "LCASE$": true, "LTRIM$": true, "RTRIM$": true, "TRIM$": true,
+	"SPACE$": true, "STRING$": true, "LBOUND": true, "UBOUND": true,
+	"MKI$": true, "MKL$": true, "MKS$": true, "MKD$": true,
+	"CVI": true, "CVL": true, "CVS": true, "CVD": true,
+	"TAB": true, "SPC": true, "POS": true,
+}
+
+// isQuiet reports whether the program can calculate e without a call of a
+// procedure and without use of the screen, the keyboard or a file. An error is
+// possible.
+func (g *CodeGenerator) isQuiet(e ast.Expression) bool {
+	quiet := true
+	walkNodes(e, func(n any) bool {
+		switch n := n.(type) {
+		case *ast.FunctionCall:
+			quiet = quiet && quietFuncs[strings.ToUpper(n.Name)] && !g.isFuncName(n.Name)
+		case *ast.ArrayAccess:
+			quiet = quiet && !g.isFuncName(n.Name+n.TypeSuffix)
+		case *ast.Identifier:
+			name := n.Name + n.TypeSuffix
+			quiet = quiet && !strings.EqualFold(name, "INKEY$") && !g.isFuncName(name)
+		}
+		return quiet
+	})
+	return quiet
+}
+
+// emitPrintItem returns the call of a method of the Printer for the item expr of
+// PRINT, or "" for none.
+func (g *CodeGenerator) emitPrintItem(expr ast.Expression) string {
 	switch e := expr.(type) {
 	case *ast.StringLiteral:
 		if e.Value == "" {
-			return
+			return ""
 		}
 	case *ast.FunctionCall:
 		if len(e.Args) != 1 {
@@ -328,14 +416,12 @@ func (g *CodeGenerator) emitPrintItem(out string, expr ast.Expression) {
 		}
 		switch strings.ToUpper(e.Name) {
 		case "TAB":
-			g.writeLinef("%s.Tab(%s)", out, g.intExpr(e.Args[0]))
-			return
+			return "Tab(" + g.intExpr(e.Args[0]) + ")"
 		case "SPC":
-			g.writeLinef("%s.Spc(%s)", out, g.intExpr(e.Args[0]))
-			return
+			return "Spc(" + g.intExpr(e.Args[0]) + ")"
 		}
 	}
-	g.writeLinef("%s.Item(%s)", out, g.emitPrintable(expr))
+	return "Item(" + g.emitPrintable(expr) + ")"
 }
 
 // emitPrintable emits expr for the runtime functions that choose the text of a

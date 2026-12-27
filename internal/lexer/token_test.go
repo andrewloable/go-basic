@@ -5,50 +5,6 @@ import (
 	"testing"
 )
 
-// TestTokenPosition verifies that Token.Position() returns "line:col".
-func TestTokenPosition(t *testing.T) {
-	tok := Token{Type: TOKEN_PRINT, Literal: "PRINT", Line: 5, Column: 10}
-	got := tok.Position()
-	want := "5:10"
-	if got != want {
-		t.Errorf("Position(): got %q, want %q", got, want)
-	}
-}
-
-// TestTokenPosition_FirstColumn verifies position at line 1, column 1.
-func TestTokenPosition_FirstColumn(t *testing.T) {
-	tok := Token{Type: TOKEN_EOF, Literal: "", Line: 1, Column: 1}
-	got := tok.Position()
-	want := "1:1"
-	if got != want {
-		t.Errorf("Position(): got %q, want %q", got, want)
-	}
-}
-
-// TestTokenString verifies that Token.String() includes the token name, literal, and position.
-func TestTokenString(t *testing.T) {
-	tok := Token{Type: TOKEN_PRINT, Literal: "PRINT", Line: 1, Column: 1}
-	s := tok.String()
-	if !strings.Contains(s, "PRINT") {
-		t.Errorf("String() %q does not contain token name PRINT", s)
-	}
-	if !strings.Contains(s, "1:1") {
-		t.Errorf("String() %q does not contain position 1:1", s)
-	}
-}
-
-// TestTokenString_WithLiteral verifies the quoted literal appears in Token.String().
-func TestTokenString_WithLiteral(t *testing.T) {
-	tok := Token{Type: TOKEN_STRING, Literal: "hello", Line: 3, Column: 7}
-	s := tok.String()
-	if !strings.Contains(s, `"hello"`) {
-		t.Errorf("String() %q does not contain quoted literal \"hello\"", s)
-	}
-	if !strings.Contains(s, "3:7") {
-		t.Errorf("String() %q does not contain position 3:7", s)
-	}
-}
-
 // TestTokenName_KnownType verifies that TokenName returns a known name.
 func TestTokenName_KnownType(t *testing.T) {
 	got := TokenName(TOKEN_AND)

@@ -3,8 +3,8 @@ package parser
 import (
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
-	"github.com/loabletech/go-basic/internal/lexer"
+	"github.com/andrewloable/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/lexer"
 )
 
 // parseDimStatement handles DIM (declare) and REDIM (re-dimension) statements.
@@ -101,14 +101,12 @@ func (p *Parser) atOpenArray() bool {
 	if len(p.injected) > 0 {
 		return p.peekTokenIs(lexer.TOKEN_LPAREN) && p.injected[0].Type == lexer.TOKEN_RPAREN
 	}
-	rest := *p.l
-	return p.peekTokenIs(lexer.TOKEN_LPAREN) && rest.NextToken().Type == lexer.TOKEN_RPAREN
+	return p.peekTokenIs(lexer.TOKEN_LPAREN) && p.following(0).Type == lexer.TOKEN_RPAREN
 }
 
 // openArrayFollows reports whether "A()" follows the current token.
 func (p *Parser) openArrayFollows() bool {
-	rest := *p.l
-	return len(p.injected) == 0 && rest.NextToken().Type == lexer.TOKEN_LPAREN && rest.NextToken().Type == lexer.TOKEN_RPAREN
+	return len(p.injected) == 0 && p.following(0).Type == lexer.TOKEN_LPAREN && p.following(1).Type == lexer.TOKEN_RPAREN
 }
 
 // splitDim turns the comma at the current token into ": DIM", with the same

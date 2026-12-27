@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	rt "github.com/loabletech/go-basic/runtime"
+	rt "github.com/andrewloable/go-basic/runtime"
 )
 
 // Suppress unused import warnings.
@@ -24,20 +24,25 @@ func basicMain() {
 	// Test IF/THEN/ELSE constructs
 	x = float32(15)
 	if (x > 20) {
+		rt.Out.Hold()
 		rt.Out.Item("x is greater than 20")
 		rt.Out.Newline()
 	} else if (x > 10) {
+		rt.Out.Hold()
 		rt.Out.Item("x is greater than 10")
 		rt.Out.Newline()
 	} else if (x > 5) {
+		rt.Out.Hold()
 		rt.Out.Item("x is greater than 5")
 		rt.Out.Newline()
 	} else {
+		rt.Out.Hold()
 		rt.Out.Item("x is 5 or less")
 		rt.Out.Newline()
 	}
 	//  Single-line IF
 	if (x == 15) {
+		rt.Out.Hold()
 		rt.Out.Item("x is exactly 15")
 		rt.Out.Newline()
 	}

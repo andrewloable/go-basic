@@ -76,6 +76,9 @@ func initConsole() bool {
 // console.
 func openKeyboard() bool { return initConsole() }
 
+// typedAhead returns "": INKEY$ takes only one key at a time from the system.
+func typedAhead() (line string, entered bool) { return "", false }
+
 // RestoreTerminal restores the original console mode.
 func RestoreTerminal() {
 	termMu.Lock()

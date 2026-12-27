@@ -440,7 +440,7 @@ func TestBackspaceRemovesCharacter(t *testing.T) {
 	for _, k := range []string{"a", "é", "\x08", "b", "\r"} {
 		gfxKeyBuf <- k
 	}
-	if got := GraphicsReadLine(); got != "ab" {
+	if got := graphicsReadLine(true); got != "ab" {
 		t.Errorf("line = %q, want ab", got)
 	}
 	UninstallTextWriter()

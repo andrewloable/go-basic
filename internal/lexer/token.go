@@ -459,16 +459,6 @@ type Token struct {
 	Column  int       // 1-based byte column of the first character of this token
 }
 
-// Position returns a human-readable position string.
-func (t Token) Position() string {
-	return fmt.Sprintf("%d:%d", t.Line, t.Column)
-}
-
-// String returns a human-readable token representation.
-func (t Token) String() string {
-	return fmt.Sprintf("%s(%q) at %s", tokenNames[t.Type], t.Literal, t.Position())
-}
-
 // keywords maps uppercase keyword strings to their token types.
 var keywords = map[string]TokenType{
 	"PRINT":     TOKEN_PRINT,

@@ -166,7 +166,7 @@ func (dt DataType) String() string {
 //                needs to know where in the source file the problem is.
 //
 //   Params     — For SUBs and FUNCTIONs, the types of formal parameters. Used
-//                to check that call sites pass the right number of arguments.
+//                to check the number of arguments when there is only a DECLARE.
 //
 //   ReturnType — For FUNCTIONs, the return type. Needed by codegen to emit
 //                the correct Go function signature.

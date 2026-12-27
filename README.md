@@ -13,12 +13,14 @@ A Turbo BASIC / QBasic to Go transpiler. Compiles classic `.bas` files into stan
 becomes a Go program with this body (`rt` is the runtime library of go-basic):
 
 ```go
+rt.Out.Hold()
 rt.Out.Item("HELLO WORLD")
 rt.Out.Newline()
 {
 	end_0 := float32(5)
 	step_0 := float32(1)
 	for I = float32(1); (step_0 > 0 && I <= end_0) || (step_0 < 0 && I >= end_0) || (step_0 == 0); I += step_0 {
+		rt.Out.Hold()
 		rt.Out.Item("COUNT:")
 		rt.Out.Item(I)
 		rt.Out.Newline()
@@ -91,7 +93,7 @@ On Linux a program with graphics also needs a display (an X server or XWayland) 
 ### Build
 
 ```bash
-git clone https://github.com/loabletech/go-basic.git
+git clone https://github.com/andrewloable/go-basic.git
 cd go-basic
 go build -o go-basic .
 ```
@@ -184,7 +186,7 @@ go build -o myapp .
 ./myapp
 ```
 
-This works only with a published version of go-basic that has the package `github.com/loabletech/go-basic/runtime`. In older versions the package was internal, and Go does not let other modules import it. Without such a version, use `go-basic compile`.
+This needs go-basic v1.1.0 or later: `go mod tidy` downloads its package `github.com/andrewloable/go-basic/runtime`. In older versions that package was internal, and Go does not let other modules import it.
 
 ## How It Works
 
@@ -252,7 +254,6 @@ All programs in `examples/` transpile, and the generated Go code compiles. Two t
 - `ON KEY`, `ON TIMER` and the other event traps are compile errors, and so are `KEY(n) ON` and `TIMER ON`.
 - Blanks around keywords are needed in most places: `1TO5` and `THEN100` work, but `PRINT5` and `FORI=1` are names.
 - There is no DOS memory: `PEEK` returns 0 and `POKE` does nothing.
-- A parameter that a procedure only reads does not see a change of the same variable through `SHARED`.
 - A variable that is passed to a parameter of another numeric type is written back only when the procedure returns.
 - A `SUB` cannot take a 1-D array in one call and a 2-D array in another.
 - `PUT` of a variable-length string to a `RANDOM` file does not write the 2-byte length that QuickBASIC writes.

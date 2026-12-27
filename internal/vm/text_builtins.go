@@ -5,8 +5,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
-	"github.com/loabletech/go-basic/runtime"
+	"github.com/andrewloable/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/runtime"
 )
 
 // ---------------------------------------------------------------------------

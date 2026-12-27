@@ -11,7 +11,10 @@ import (
 // Faults: errors raised by expressions and statements
 // ---------------------------------------------------------------------------
 
-// Raise raises the BASIC error with the number code.
+// Raise raises the BASIC error with the number code. It stays a call, so that the
+// functions that use it are short enough to be inlined.
+//
+//go:noinline
 func Raise(code int) { panic(newError(validCode(code))) }
 
 // Div is the BASIC operator /.
@@ -66,8 +69,11 @@ func NotNegative(n int) int {
 
 // asBasicError returns the BASIC error for a recovered panic value, or nil if
 // it is not one. Array accesses and integer divisions are plain Go code, so
-// their faults arrive as Go runtime errors.
+// their faults arrive as Go runtime errors. Every error comes here before the
+// program does anything else, so this is the place to show what an interrupted
+// PRINT has printed.
 func asBasicError(r any) *BasicError {
+	Out.Show()
 	switch e := r.(type) {
 	case *BasicError:
 		return e

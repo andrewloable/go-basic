@@ -19,20 +19,11 @@ func InputChars(n int) (string, error) {
 	if IsGraphicsWindowOpen() {
 		return waitKeys("", n), nil
 	}
-	// INPUT may have read ahead.
-	ahead := ""
-	if k := min(n, stdin.Buffered()); k > 0 {
-		var err error
-		if ahead, err = ReadChars(stdin, k); err != nil {
-			return "", err
-		}
-	}
-	if len(ahead) < n && openKeyboard() {
+	if openKeyboard() {
 		defer RestoreTerminal()
-		return waitKeys(ahead, n), nil
+		return waitKeys("", n), nil
 	}
-	rest, err := ReadChars(stdin, n-len(ahead))
-	return ahead + rest, err
+	return ReadChars(stdin, n)
 }
 
 // waitKeys adds the next keys to s until it has n characters.

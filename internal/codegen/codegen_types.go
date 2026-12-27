@@ -5,8 +5,8 @@ import (
 	"math"
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
-	"github.com/loabletech/go-basic/internal/semantic"
+	"github.com/andrewloable/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/semantic"
 )
 
 // ---------------------------------------------------------------------------
@@ -493,7 +493,7 @@ func (g *CodeGenerator) goTypeForExpr(expr ast.Expression) string {
 		return "int" // -A% does not fit in an INTEGER for -32768
 	case *ast.BinaryExpr:
 		op := strings.ToUpper(e.Operator)
-		// rt.IDiv and rt.Mod return a Go int.
+		// rt.IDiv, rt.Mod and the Go operators give a Go int.
 		if op == "\\" || op == "MOD" {
 			return "int"
 		}
@@ -541,9 +541,6 @@ func (g *CodeGenerator) goTypeForExpr(expr ast.Expression) string {
 			return g.goTypeForIdent(e.Name)
 		}
 		return builtinType
-	case *ast.FnCallExpression:
-		// DEF FN functions: infer from suffix of function name.
-		return g.goTypeForIdent(e.Name)
 	case *ast.FieldAccessExpression:
 		if f := g.recordField(e); f != nil {
 			return g.goTypeForParamType(f.TypeName, f.Name)

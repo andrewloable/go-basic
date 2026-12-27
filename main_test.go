@@ -88,3 +88,12 @@ func TestTranspileExamples(t *testing.T) {
 		})
 	}
 }
+
+func TestVersion(t *testing.T) {
+	for _, arg := range []string{"version", "--version"} {
+		var out, errOut strings.Builder
+		if code := run([]string{arg}, &out, &errOut); code != 0 || out.String() != "go-basic "+version+"\n" || errOut.String() != "" {
+			t.Errorf("%s: exit %d, %q, %q", arg, code, out.String(), errOut.String())
+		}
+	}
+}

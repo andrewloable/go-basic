@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/loabletech/go-basic/internal/codegen"
-	"github.com/loabletech/go-basic/internal/lexer"
-	"github.com/loabletech/go-basic/internal/parser"
-	"github.com/loabletech/go-basic/internal/semantic"
+	"github.com/andrewloable/go-basic/internal/codegen"
+	"github.com/andrewloable/go-basic/internal/lexer"
+	"github.com/andrewloable/go-basic/internal/parser"
+	"github.com/andrewloable/go-basic/internal/semantic"
 )
 
 // generateProgram creates a synthetic BASIC program of the given size.

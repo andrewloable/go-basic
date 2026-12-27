@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/ast"
 )
 
 // ---------------------------------------------------------------------------
@@ -652,18 +652,5 @@ func TestEmitStatementFieldAssign(t *testing.T) {
 	out := generate(t, stmts)
 	if !strings.Contains(out, "obj.x") {
 		t.Errorf("FIELD ASSIGN: expected 'obj.x' in output, got:\n%s", out)
-	}
-}
-
-func TestEmitStatementFnAssign(t *testing.T) {
-	stmts := []ast.Statement{
-		&ast.FnAssignStatement{
-			Name:  "FNtest",
-			Value: &ast.NumberLiteral{Value: 99, OriginalText: "99"},
-		},
-	}
-	out := generate(t, stmts)
-	if !strings.Contains(out, "_fn_") {
-		t.Errorf("FN ASSIGN: expected '_fn_' in output, got:\n%s", out)
 	}
 }

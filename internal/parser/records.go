@@ -3,8 +3,8 @@ package parser
 import (
 	"strings"
 
-	"github.com/loabletech/go-basic/internal/ast"
-	"github.com/loabletech/go-basic/internal/lexer"
+	"github.com/andrewloable/go-basic/internal/ast"
+	"github.com/andrewloable/go-basic/internal/lexer"
 )
 
 // ---------------------------------------------------------------------------
@@ -28,29 +28,22 @@ type recordNames struct {
 }
 
 // scanRecords finds the TYPE names and the record variables of the main
-// program. l is a copy of the lexer, so the parser does not lose tokens.
-func scanRecords(l lexer.Lexer) recordNames {
+// program.
+func (s *nameScan) scanRecords() recordNames {
 	recs := recordNames{types: map[string]bool{}, main: map[string]bool{}, shared: map[string]bool{}}
-	tokens := l.AllTokens()
+	tokens := s.tokens
 	for i := 1; i < len(tokens); i++ {
 		if tokens[i-1].Type == lexer.TOKEN_TYPE {
 			recs.types[strings.ToUpper(tokens[i].Literal)] = true
 		}
 	}
-	inProc := false
-	prev := lexer.TOKEN_EOL
 	for i := 0; i < len(tokens); i++ {
-		switch t := tokens[i].Type; t {
-		case lexer.TOKEN_SUB, lexer.TOKEN_FUNCTION:
-			if prev != lexer.TOKEN_DECLARE && prev != lexer.TOKEN_EXIT {
-				inProc = prev != lexer.TOKEN_END
-			}
+		switch tokens[i].Type {
 		case lexer.TOKEN_DIM, lexer.TOKEN_COMMON, lexer.TOKEN_STATIC:
-			if !inProc {
+			if s.scopes[i] == s.main {
 				i = recs.scanDecls(tokens, i)
 			}
 		}
-		prev = tokens[i].Type
 	}
 	return recs
 }

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	rt "github.com/loabletech/go-basic/runtime"
+	rt "github.com/andrewloable/go-basic/runtime"
 )
 
 // Suppress unused import warnings.
@@ -25,6 +25,7 @@ func basicMain() {
 
 	// Test all loop constructs
 	//  FOR/NEXT
+	rt.Out.Hold()
 	rt.Out.Item("FOR loop:")
 	rt.Out.Newline()
 	{
@@ -36,6 +37,7 @@ func basicMain() {
 	}
 	rt.Out.Newline()
 	//  FOR with STEP
+	rt.Out.Hold()
 	rt.Out.Item("FOR with STEP:")
 	rt.Out.Newline()
 	{
@@ -47,6 +49,7 @@ func basicMain() {
 	}
 	rt.Out.Newline()
 	//  WHILE/WEND
+	rt.Out.Hold()
 	rt.Out.Item("WHILE loop:")
 	rt.Out.Newline()
 	x = float32(1)
@@ -58,6 +61,7 @@ func basicMain() {
 	}
 	rt.Out.Newline()
 	//  DO WHILE/LOOP
+	rt.Out.Hold()
 	rt.Out.Item("DO WHILE loop:")
 	rt.Out.Newline()
 	x = float32(1)
@@ -69,6 +73,7 @@ func basicMain() {
 	}
 	rt.Out.Newline()
 	//  DO/LOOP UNTIL
+	rt.Out.Hold()
 	rt.Out.Item("DO UNTIL loop:")
 	rt.Out.Newline()
 	x = float32(1)

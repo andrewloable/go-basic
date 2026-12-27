@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	rt "github.com/loabletech/go-basic/runtime"
+	rt "github.com/andrewloable/go-basic/runtime"
 )
 
 // Suppress unused import warnings.
@@ -34,6 +34,7 @@ func basicMain() {
 
 	// Test DATA/READ/RESTORE
 	// DATA (values collected into dataPool)
+	rt.Out.Hold()
 	rt.Out.Item("Reading data:")
 	rt.Out.Newline()
 	{
@@ -46,6 +47,7 @@ func basicMain() {
 	}
 	rt.Out.Newline()
 	dataIdx = 0 // RESTORE
+	rt.Out.Hold()
 	rt.Out.Item("After RESTORE:")
 	rt.Out.Newline()
 	{

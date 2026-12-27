@@ -11,8 +11,8 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 
-	rt "github.com/loabletech/go-basic/runtime"
-	_ "github.com/loabletech/go-basic/runtime/window/display" // runs before Ebitengine starts
+	rt "github.com/andrewloable/go-basic/runtime"
+	_ "github.com/andrewloable/go-basic/runtime/window/display" // runs before Ebitengine starts
 )
 
 func init() { rt.RegisterWindow(run) }
@@ -21,7 +21,6 @@ func init() { rt.RegisterWindow(run) }
 func run(width, height, mode int) error {
 	setWindow(width, height, mode)
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
-	ebiten.SetScreenFilterEnabled(false) // nearest-neighbor for pixel art look
 	// The normal end, ebiten.Termination, is no error here.
 	return ebiten.RunGame(&graphicsWindow{width: width, height: height})
 }

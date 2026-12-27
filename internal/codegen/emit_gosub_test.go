@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/loabletech/go-basic/internal/lexer"
-	"github.com/loabletech/go-basic/internal/parser"
-	"github.com/loabletech/go-basic/internal/semantic"
+	"github.com/andrewloable/go-basic/internal/lexer"
+	"github.com/andrewloable/go-basic/internal/parser"
+	"github.com/andrewloable/go-basic/internal/semantic"
 )
 
 func TestGotoIntoBlock(t *testing.T) {

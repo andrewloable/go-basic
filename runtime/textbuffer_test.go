@@ -34,7 +34,7 @@ func TestNewTextBuffer(t *testing.T) {
 
 func TestTextBufferClear(t *testing.T) {
 	tb := NewTextBuffer(80, 25)
-	tb.PutString("Hello")
+	(&textWriter{buf: tb}).Write([]byte("Hello"))
 	tb.SetColor(4, 1)
 	tb.Clear()
 
@@ -177,20 +177,6 @@ func TestTextBufferScroll(t *testing.T) {
 	// Bottom row should be cleared.
 	if tb.Cells[2][0].Char != ' ' {
 		t.Errorf("Cells[2][0].Char after scroll = %q, want ' '", tb.Cells[2][0].Char)
-	}
-}
-
-func TestTextBufferPutString(t *testing.T) {
-	tb := NewTextBuffer(80, 25)
-	tb.PutString("Hi")
-	if tb.Cells[0][0].Char != 'H' {
-		t.Errorf("Cells[0][0].Char = %q, want 'H'", tb.Cells[0][0].Char)
-	}
-	if tb.Cells[0][1].Char != 'i' {
-		t.Errorf("Cells[0][1].Char = %q, want 'i'", tb.Cells[0][1].Char)
-	}
-	if tb.CursorR != 0 || tb.CursorC != 2 {
-		t.Errorf("cursor = (%d, %d), want (0, 2)", tb.CursorR, tb.CursorC)
 	}
 }
 

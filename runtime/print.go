@@ -100,6 +100,9 @@ type Printer struct {
 
 	width int // columns of the screen, 0 for a file: its lines have no limit
 	row   int // of the screen, 0-based
+
+	holding bool   // between Hold and Show
+	held    []byte // the text since Hold
 }
 
 const (
@@ -120,6 +123,29 @@ func NewScreenPrinter(w io.Writer) *Printer {
 	return &Printer{w: w, eol: "\n", width: screenWidth}
 }
 
+// Hold makes the Printer keep the text until Show or Newline, so that a PRINT
+// statement writes all of its text at once. Until then nothing may run that
+// uses the screen, waits, or ends the program, except an error: asBasicError
+// shows the text.
+func (p *Printer) Hold() { p.holding = true }
+
+// Show writes the text since Hold.
+func (p *Printer) Show() {
+	p.holding = false
+	if len(p.held) > 0 {
+		s := string(p.held)
+		p.held = p.held[:0]
+		p.send(s)
+	}
+}
+
+// HoldItem is Hold and Item. Unlike a call of Hold before Item, it holds nothing
+// while the program calculates v.
+func (p *Printer) HoldItem(v any) {
+	p.Hold()
+	p.Item(v)
+}
+
 // Item prints a string as it is, and a number with a blank after it.
 func (p *Printer) Item(v any) {
 	s, ok := v.(string)
@@ -134,7 +160,7 @@ func (p *Printer) Item(v any) {
 func (p *Printer) Comma() {
 	n := zoneWidth - p.col%zoneWidth
 	if p.width > 0 && p.col+n+zoneWidth > p.width {
-		p.Newline()
+		p.write(p.eol)
 		return
 	}
 	p.Spc(n)
@@ -148,7 +174,7 @@ func (p *Printer) Tab(n int) {
 		n = (n-1)%p.width + 1
 	}
 	if p.col > n-1 {
-		p.Newline()
+		p.write(p.eol)
 	}
 	p.Spc(n - 1 - p.col)
 }
@@ -161,12 +187,16 @@ func (p *Printer) Spc(n int) {
 	p.write(Spc(n))
 }
 
-// Newline ends the line.
-func (p *Printer) Newline() { p.write(p.eol) }
+// Newline ends the line and the PRINT statement.
+func (p *Printer) Newline() {
+	p.write(p.eol)
+	p.Show()
+}
 
 // Write is the WRITE statement: commas between the values, strings in quotes,
 // numbers without blanks.
 func (p *Printer) Write(values ...any) {
+	p.Hold()
 	for i, v := range values {
 		if i > 0 {
 			p.write(",")
@@ -242,12 +272,21 @@ func (p *Printer) write(s string) {
 			p.advance(1)
 		}
 	}
+	if p.w == nil && !utf8.ValidString(s) && isTerminal(os.Stdout) {
+		s = cp437ToUTF8(s)
+	}
+	if p.holding {
+		p.held = append(p.held, s...)
+		return
+	}
+	p.send(s)
+}
+
+// send writes s to the file or to the screen.
+func (p *Printer) send(s string) {
 	if p.w != nil {
 		io.WriteString(p.w, s)
 		return
-	}
-	if !utf8.ValidString(s) && isTerminal(os.Stdout) {
-		s = cp437ToUTF8(s)
 	}
 	writeScreen(s)
 }

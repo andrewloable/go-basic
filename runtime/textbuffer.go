@@ -28,6 +28,7 @@ type TextBuffer struct {
 	CursorR      int          // 0-based cursor row
 	CursorC      int          // 0-based cursor column
 	CurFg, CurBg byte         // current color state
+	changed      bool         // since the window converted the cells
 	top, bottom  int          // 0-based first and last row of the scroll region (VIEW PRINT)
 }
 
@@ -62,6 +63,7 @@ func NewTextBuffer(cols, rows int) *TextBuffer {
 func (tb *TextBuffer) Clear() {
 	tb.mu.Lock()
 	defer tb.mu.Unlock()
+	tb.changed = true
 	for r := range tb.Cells {
 		for c := range tb.Cells[r] {
 			tb.Cells[r][c] = TextCell{Char: ' ', Fg: tb.CurFg, Bg: tb.CurBg}
@@ -75,6 +77,7 @@ func (tb *TextBuffer) Clear() {
 func (tb *TextBuffer) clearRegion() {
 	tb.mu.Lock()
 	defer tb.mu.Unlock()
+	tb.changed = true
 	for _, row := range tb.Cells[tb.top : tb.bottom+1] {
 		for c := range row {
 			row[c] = TextCell{Char: ' ', Fg: tb.CurFg, Bg: tb.CurBg}
@@ -130,6 +133,7 @@ func (tb *TextBuffer) PutChar(ch byte) {
 
 // putCharLocked is the internal implementation (caller must hold tb.mu).
 func (tb *TextBuffer) putCharLocked(ch byte) {
+	tb.changed = true
 	switch ch {
 	case '\n':
 		tb.nextRowLocked()
@@ -174,6 +178,7 @@ func (tb *TextBuffer) renderCellToFB(row, col int, ch, fg, bg byte) {
 	}
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
+	gfxChanged = true
 	s := CurrentScreen
 	if s == nil || s.Framebuffer == nil {
 		return
@@ -202,15 +207,6 @@ func (s *Screen) textColors(fg, bg byte) (byte, byte) {
 		bg = 0
 	}
 	return visible, bg
-}
-
-// PutString writes a string of characters to the buffer.
-func (tb *TextBuffer) PutString(s string) {
-	tb.mu.Lock()
-	defer tb.mu.Unlock()
-	for i := 0; i < len(s); i++ {
-		tb.putCharLocked(s[i])
-	}
 }
 
 // nextRowLocked moves the cursor to the start of the next row. In the last row of
@@ -245,6 +241,7 @@ func (tb *TextBuffer) scrollFB() {
 	}
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
+	gfxChanged = true
 	s := CurrentScreen
 	if s == nil || s.Framebuffer == nil {
 		return

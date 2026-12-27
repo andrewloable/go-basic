@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	rt "github.com/loabletech/go-basic/runtime"
+	rt "github.com/andrewloable/go-basic/runtime"
 )
 
 // Suppress unused import warnings.
@@ -23,8 +23,10 @@ func basicMain() {
 	errh_handler = func() int {
 label_handler:
 		if false { goto label_handler }
+		rt.Out.Hold()
 		rt.Out.Item("Error caught!")
 		rt.Out.Newline()
+		rt.Out.Hold()
 		rt.Out.Item("Error code:")
 		rt.Out.Item(float64(errState.Err()))
 		rt.Out.Newline()
@@ -34,21 +36,25 @@ label_handler:
 	}
 	// Test error handling
 	errState.SetHandler("label_handler", errh_handler) // ON ERROR GOTO handler
+	rt.Out.Hold()
 	rt.Out.Item("Before error")
 	rt.Out.Newline()
 	errState.Trap(func() {
 		rt.Raise(int(5))
 	})
 	//  Illegal function call
+	rt.Out.Hold()
 	rt.Out.Item("This should not print")
 	rt.Out.Newline()
 	rt.RestoreTerminal()
 	os.Exit(0)
 label_handler:
 	if false { goto label_handler }
+	rt.Out.Hold()
 	rt.Out.Item("Error caught!")
 	rt.Out.Newline()
 	errState.Trap(func() {
+		rt.Out.Hold()
 		rt.Out.Item("Error code:")
 		rt.Out.Item(float64(errState.Err()))
 		rt.Out.Newline()
