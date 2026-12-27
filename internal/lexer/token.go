@@ -603,7 +603,6 @@ var keywords = map[string]TokenType{
 	"TRON":      TOKEN_TRON,
 	"TROFF":     TOKEN_TROFF,
 	"TIMER":     TOKEN_TIMER,
-	"DELAY":     TOKEN_DELAY,
 	"MTIMER":    TOKEN_MTIMER,
 	"TAB":       TOKEN_TAB,
 	"SPC":       TOKEN_SPC,

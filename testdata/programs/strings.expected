@@ -70,7 +70,7 @@ func basicMain() {
 	rt.Out.Item("]")
 	rt.Out.Newline()
 	rt.Out.Item("STRING$(3,42): ")
-	rt.Out.Item(rt.StringRepeat(int(3), byte(42)))
+	rt.Out.Item(rt.StringRepeat(int(3), rt.CharByte(float64(42))))
 	rt.Out.Newline()
 	rt.RestoreTerminal()
 	os.Exit(0)

@@ -20,6 +20,9 @@ import (
 //   - in a scope with DIM A AS INTEGER, A! is another variable than A, while A%
 //     is the same variable, so there the suffix % is dropped;
 //   - A! is another name than FUNCTION A%, SUB A or the keyword A.
+//
+// The suffix is no part of the name of a constant, so it is always dropped: after
+// CONST N% = 5 the names N, N% and N& all mean this constant.
 // ---------------------------------------------------------------------------
 
 const typeSuffixes = "%&!#$"
@@ -42,8 +45,20 @@ type declKey struct {
 // has its default type.
 type typedNames struct {
 	decls    map[declKey]byte
-	shared   []declKey // SHARED A: declared in the main program
-	seesMain bool      // DEF FN
+	shared   []sharedName    // SHARED A: declared in the main program
+	seesMain bool            // DEF FN
+	consts   map[string]bool // CONST
+	scalars  map[string]bool // declared scalars, which hide a constant
+}
+
+// sharedName is a name of SHARED without AS, and its suffix or 0.
+type sharedName struct {
+	declKey
+	suffix byte
+}
+
+func newTypedNames() *typedNames {
+	return &typedNames{decls: map[declKey]byte{}, consts: map[string]bool{}, scalars: map[string]bool{}}
 }
 
 // nameScan finds the suffixes to drop.
@@ -54,19 +69,25 @@ type nameScan struct {
 	mainShared map[declKey]byte // DIM SHARED: also seen by SUB and FUNCTION
 	scopes     []*typedNames    // the scope of each token
 	otherName  map[string]bool  // SUBs, and FUNCTIONs with another type
+
+	arrayParams map[string][]bool // for each procedure: which parameters are arrays
+	bareArrays  map[int]bool      // tokens that name an array without parentheses
 }
 
 // scanDefaultSuffixes returns the positions of the names whose suffix is equal
 // to the default type. l is a copy of the lexer.
 func scanDefaultSuffixes(l lexer.Lexer) map[ast.Position]bool {
 	s := &nameScan{
-		tokens:     l.AllTokens(),
-		main:       &typedNames{decls: map[declKey]byte{}},
-		mainShared: map[declKey]byte{},
-		otherName:  map[string]bool{},
+		tokens:      l.AllTokens(),
+		main:        newTypedNames(),
+		mainShared:  map[declKey]byte{},
+		otherName:   map[string]bool{},
+		arrayParams: map[string][]bool{},
+		bareArrays:  map[int]bool{},
 	}
 	s.scanDefTypes()
 	s.scanScopes()
+	s.scanBareArrays()
 	drop := make(map[ast.Position]bool)
 	for i, tok := range s.tokens {
 		if s.scopes[i] != nil && tok.Type == lexer.TOKEN_IDENTIFIER && s.isDefault(i) {
@@ -169,9 +190,10 @@ func (s *nameScan) scanScopes() {
 			case prev == lexer.TOKEN_END:
 				scope = s.main
 			case prev == lexer.TOKEN_DECLARE:
-				s.scanProc(i, &typedNames{decls: map[declKey]byte{}})
+				s.scanProc(i, newTypedNames())
 			case s.startsStatement(i):
-				proc := &typedNames{decls: map[declKey]byte{}, seesMain: t == lexer.TOKEN_DEF}
+				proc := newTypedNames()
+				proc.seesMain = t == lexer.TOKEN_DEF
 				if end := s.scanProc(i, proc); end > 0 {
 					scope = proc
 					oneLine = t == lexer.TOKEN_DEF && s.typeOf(end) == lexer.TOKEN_EQ
@@ -182,6 +204,10 @@ func (s *nameScan) scanScopes() {
 			if s.startsStatement(i) {
 				s.scanDecls(i, scope)
 			}
+		case lexer.TOKEN_CONST:
+			if s.startsStatement(i) {
+				s.scanConsts(i, scope)
+			}
 		}
 		if oneLine && isStatementEnd(s.typeOf(i)) {
 			scope, oneLine = s.main, false
@@ -189,6 +215,88 @@ func (s *nameScan) scanScopes() {
 		if !inType {
 			s.scopes[i] = scope
 		}
+	}
+}
+
+// scanConsts reads the names of CONST A = 1, B = 2 at token i.
+func (s *nameScan) scanConsts(i int, scope *typedNames) {
+	for depth := 0; !isStatementEnd(s.typeOf(i)); i++ {
+		switch s.typeOf(i) {
+		case lexer.TOKEN_LPAREN:
+			depth++
+		case lexer.TOKEN_RPAREN:
+			depth--
+		case lexer.TOKEN_CONST, lexer.TOKEN_COMMA:
+			if depth == 0 && s.typeOf(i+1) == lexer.TOKEN_IDENTIFIER {
+				name, _ := s.split(i + 1)
+				scope.consts[name] = true
+			}
+		}
+	}
+}
+
+// scanBareArrays fills bareArrays: the names in ERASE, LBOUND, UBOUND and the
+// graphics statements GET and PUT, the arguments for array parameters, and the
+// names in SHARED that only an array of the main program has.
+func (s *nameScan) scanBareArrays() {
+	for i := range s.tokens {
+		switch t := s.typeOf(i); t {
+		case lexer.TOKEN_ERASE:
+			for j := i + 1; !isStatementEnd(s.typeOf(j)); j++ {
+				s.bareArrays[j] = true
+			}
+		case lexer.TOKEN_LBOUND, lexer.TOKEN_UBOUND:
+			s.bareArrays[i+2] = true
+		case lexer.TOKEN_GET, lexer.TOKEN_PUT:
+			if next := s.typeOf(i + 1); s.startsStatement(i) && (next == lexer.TOKEN_LPAREN || next == lexer.TOKEN_STEP) {
+				s.markArgs(i+1, []bool{false, true})
+			}
+		case lexer.TOKEN_SHARED:
+			scope := s.scopes[i]
+			if !s.startsStatement(i) || scope == nil || scope == s.main {
+				continue
+			}
+			for j := i + 1; !isStatementEnd(s.typeOf(j)); j++ {
+				if s.typeOf(j) == lexer.TOKEN_IDENTIFIER {
+					name, _ := s.split(j)
+					_, scalar := s.main.decls[declKey{name, false}]
+					s.bareArrays[j] = !scalar && s.main.decls[declKey{name, true}] != 0
+				}
+			}
+		case lexer.TOKEN_IDENTIFIER:
+			name, _ := s.split(i)
+			arrays := s.arrayParams[name]
+			if len(arrays) == 0 {
+				continue
+			}
+			if s.typeOf(i+1) == lexer.TOKEN_LPAREN {
+				s.markArgs(i+2, arrays)
+			} else if s.startsStatement(i) || s.typeOf(i-1) == lexer.TOKEN_CALL {
+				s.markArgs(i+1, arrays)
+			}
+		}
+	}
+}
+
+// markArgs adds the arguments from token i on that are only a name, and for
+// which arrays is true, to bareArrays.
+func (s *nameScan) markArgs(i int, arrays []bool) {
+	first := true // token of the argument
+	for arg, depth := 0, 0; arg < len(arrays) && depth >= 0 && !isStatementEnd(s.typeOf(i)); i++ {
+		switch t := s.typeOf(i); {
+		case t == lexer.TOKEN_LPAREN:
+			depth++
+		case t == lexer.TOKEN_RPAREN:
+			depth--
+		case t == lexer.TOKEN_COMMA && depth == 0:
+			arg++
+			first = true
+			continue
+		case first && arrays[arg]:
+			next := s.typeOf(i + 1)
+			s.bareArrays[i] = next == lexer.TOKEN_COMMA || next == lexer.TOKEN_RPAREN || isStatementEnd(next)
+		}
+		first = false
 	}
 }
 
@@ -209,7 +317,17 @@ func (s *nameScan) scanProc(i int, proc *typedNames) int {
 	}
 	i++
 	if s.typeOf(i) == lexer.TOKEN_LPAREN {
-		i = s.scanList(i+1, true, func(key declKey, typed byte, _ bool) { proc.decls[key] = typed }) + 1
+		var arrays []bool
+		i = s.scanList(i+1, true, func(key declKey, suffix, typed byte, _ bool) {
+			arrays = append(arrays, key.array)
+			if suffix == 0 {
+				proc.decls[key] = typed
+			}
+			if !key.array {
+				proc.scalars[key.name] = true
+			}
+		}) + 1
+		s.arrayParams[name] = arrays
 	}
 	if !isSub && !isDef && s.typeOf(i) == lexer.TOKEN_AS && i+1 < len(s.tokens) {
 		suffix = suffixOf[strings.ToUpper(s.tokens[i+1].Literal)]
@@ -232,10 +350,15 @@ func (s *nameScan) scanDecls(i int, scope *typedNames) {
 			break
 		}
 	}
-	s.scanList(i, false, func(key declKey, typed byte, hasType bool) {
+	s.scanList(i, false, func(key declKey, suffix, typed byte, hasType bool) {
+		if !fromMain && !key.array {
+			scope.scalars[key.name] = true
+		}
 		switch {
 		case fromMain && !hasType:
-			scope.shared = append(scope.shared, key)
+			scope.shared = append(scope.shared, sharedName{key, suffix})
+			return
+		case suffix != 0:
 			return
 		case fromMain: // SHARED A AS INTEGER is the A of the main program
 			s.main.decls[key] = typed
@@ -252,7 +375,7 @@ func (s *nameScan) scanDecls(i int, scope *typedNames) {
 // scanList calls add for each name of a list of declarations that starts at
 // token i, and returns the index of the token that ends it. hasType is true for
 // a name with AS, and typed is the value for typedNames.
-func (s *nameScan) scanList(i int, params bool, add func(key declKey, typed byte, hasType bool)) int {
+func (s *nameScan) scanList(i int, params bool, add func(key declKey, suffix, typed byte, hasType bool)) int {
 	for {
 		for s.typeOf(i) == lexer.TOKEN_BYVAL {
 			i++
@@ -286,9 +409,7 @@ func (s *nameScan) scanList(i int, params bool, add func(key declKey, typed byte
 				typed = 0
 			}
 		}
-		if suffix == 0 {
-			add(key, typed, hasType)
-		}
+		add(key, suffix, typed, hasType)
 		for s.typeOf(i) != lexer.TOKEN_COMMA { // also skips STRING * n
 			if isStatementEnd(s.typeOf(i)) || params && s.typeOf(i) == lexer.TOKEN_RPAREN {
 				return i
@@ -306,20 +427,31 @@ func (s *nameScan) isDefault(i int) bool {
 	if suffix == 0 || s.otherName[base] || isReservedWord(base) {
 		return false
 	}
-	typed := s.declaredAs(declKey{base, s.typeOf(i+1) == lexer.TOKEN_LPAREN}, s.scopes[i])
+	array := s.typeOf(i+1) == lexer.TOKEN_LPAREN || s.bareArrays[i]
+	if !array && s.isConst(base, s.scopes[i]) {
+		return true
+	}
+	typed := s.declaredAs(declKey{base, array}, s.scopes[i], suffix)
 	if typed == 0 {
 		typed = s.defaultOf(base)
 	}
 	return suffix == typed
 }
 
-// declaredAs returns the value of typedNames for a name in scope.
-func (s *nameScan) declaredAs(key declKey, scope *typedNames) byte {
+// isConst reports whether the name without suffix is a constant in scope. A
+// parameter or a DIM in a procedure hides a constant of the main program.
+func (s *nameScan) isConst(name string, scope *typedNames) bool {
+	return scope.consts[name] || s.main.consts[name] && (scope == s.main || !scope.scalars[name])
+}
+
+// declaredAs returns the value of typedNames for a name in scope that is written
+// with suffix.
+func (s *nameScan) declaredAs(key declKey, scope *typedNames, suffix byte) byte {
 	if typed, ok := scope.decls[key]; ok {
 		return typed
 	}
 	for _, k := range scope.shared {
-		if k.name == key.name && s.main.decls[key] != 0 {
+		if k.name == key.name && s.main.decls[key] != 0 && (k.suffix == 0 || k.suffix == suffix) {
 			return s.main.decls[key]
 		}
 	}

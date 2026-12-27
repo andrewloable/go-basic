@@ -1,6 +1,9 @@
 package runtime
 
-import "io"
+import (
+	"io"
+	"reflect"
+)
 
 // GET and PUT with a variable. The variables are passed by address; their Go
 // type gives the BASIC type and so the format in the file, which is the format
@@ -128,4 +131,24 @@ func (fm *FileManager) GetVar(num, where int, vars ...any) error {
 		data = data[sizes[i]:]
 	}
 	return nil
+}
+
+// FixStr returns s as the value of a STRING * n variable: cut, or filled with
+// blanks.
+func FixStr(s string, n int) string { return LsetStr(Space(n), s) }
+
+// FixVar gives v, a STRING * n variable or an array of them, its fixed length: after
+// its creation, and after a procedure has changed it as a STRING parameter.
+func FixVar[T string | []string | [][]string | [][][]string | [][][][]string](v *T, n int) {
+	fixValue(reflect.ValueOf(v).Elem(), n)
+}
+
+func fixValue(v reflect.Value, n int) {
+	if v.Kind() == reflect.String {
+		v.SetString(FixStr(v.String(), n))
+		return
+	}
+	for i := range v.Len() {
+		fixValue(v.Index(i), n)
+	}
 }

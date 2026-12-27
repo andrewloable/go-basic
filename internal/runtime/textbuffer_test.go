@@ -262,8 +262,9 @@ func TestTextWriterCSICursorMovement(t *testing.T) {
 func TestTextWriterIncompleteCSI(t *testing.T) {
 	tb := NewTextBuffer(80, 25)
 	tw := &textWriter{buf: tb}
-	// Incomplete CSI at end of buffer - should be written as literal chars.
+	// Incomplete CSI at the end of the output - should be written as literal chars.
 	tw.Write([]byte("\033["))
+	tw.flush()
 	// ESC (0x1B) and '[' should be written as literal characters.
 	if tb.Cells[0][0].Char != 0x1B {
 		t.Errorf("Cells[0][0].Char = 0x%02X, want 0x1B (ESC)", tb.Cells[0][0].Char)

@@ -1,6 +1,6 @@
 package vm
 
-import (
+import ( "math"
 	"strings"
 
 	"github.com/loabletech/go-basic/internal/runtime"
@@ -10,6 +10,15 @@ import (
 // Arithmetic opcode handlers
 // ---------------------------------------------------------------------------
 
+// intResult returns the result of an operation on two integers: exact, or f, the
+// same as a DOUBLE, when it is so large that it may not fit in an int64.
+func intResult(exact int64, f float64) Value {
+	if math.Abs(f) < 1<<53 {
+		return IntVal(exact)
+	}
+	return FloatVal(f)
+}
+
 func (vm *VM) execAdd() {
 	b := vm.pop()
 	a := vm.pop()
@@ -17,7 +26,7 @@ func (vm *VM) execAdd() {
 		// String addition is concatenation.
 		vm.push(StringVal(a.Str + b.Str))
 	} else if a.Type == ValInt && b.Type == ValInt {
-		vm.push(IntVal(a.Int + b.Int))
+		vm.push(intResult(a.Int+b.Int, float64(a.Int)+float64(b.Int)))
 	} else {
 		vm.push(FloatVal(a.asFloat() + b.asFloat()))
 	}
@@ -27,7 +36,7 @@ func (vm *VM) execSub() {
 	b := vm.pop()
 	a := vm.pop()
 	if a.Type == ValInt && b.Type == ValInt {
-		vm.push(IntVal(a.Int - b.Int))
+		vm.push(intResult(a.Int-b.Int, float64(a.Int)-float64(b.Int)))
 	} else {
 		vm.push(FloatVal(a.asFloat() - b.asFloat()))
 	}
@@ -37,7 +46,7 @@ func (vm *VM) execMul() {
 	b := vm.pop()
 	a := vm.pop()
 	if a.Type == ValInt && b.Type == ValInt {
-		vm.push(IntVal(a.Int * b.Int))
+		vm.push(intResult(a.Int*b.Int, float64(a.Int)*float64(b.Int)))
 	} else {
 		vm.push(FloatVal(a.asFloat() * b.asFloat()))
 	}
@@ -48,7 +57,7 @@ func (vm *VM) execDiv() error {
 	a := vm.pop()
 	bf := b.asFloat()
 	if bf == 0 {
-		return vm.runtimeError("division by zero")
+		return vm.basicError(errDivisionByZero)
 	}
 	vm.push(FloatVal(a.asFloat() / bf))
 	return nil
@@ -59,7 +68,7 @@ func (vm *VM) execIDiv() error {
 	a := vm.pop()
 	bi := b.toLong()
 	if bi == 0 {
-		return vm.runtimeError("division by zero")
+		return vm.basicError(errDivisionByZero)
 	}
 	vm.push(IntVal(a.toLong() / bi))
 	return nil
@@ -70,7 +79,7 @@ func (vm *VM) execMod() error {
 	a := vm.pop()
 	bi := b.toLong()
 	if bi == 0 {
-		return vm.runtimeError("division by zero (MOD)")
+		return vm.basicError(errDivisionByZero)
 	}
 	vm.push(IntVal(a.toLong() % bi))
 	return nil

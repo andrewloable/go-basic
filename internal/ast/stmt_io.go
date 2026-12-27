@@ -38,6 +38,7 @@ type ReadStatement struct {
 	Prompt      string // prompt string for INPUT (if any), already decoded
 	IsLineInput bool   // true for LINE INPUT (read whole line)
 	NoQuestion  bool   // INPUT "prompt", x: no "? " after the prompt
+	StayOnLine  bool   // INPUT ; x: the Enter key does not move the cursor
 }
 
 func (n *ReadStatement) statementNode()      {}

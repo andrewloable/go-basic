@@ -77,9 +77,9 @@ func sineWavePCM(freqHz, durationSec float64) []byte {
 }
 
 // playTone starts a sine wave tone at the given frequency and duration and
-// returns at once. The caller waits (see SoundBackend).
+// returns at once. The caller waits (see SoundBackend). Headless programs are mute.
 func playTone(freqHz, durationSec float64) {
-	if freqHz <= 0 || durationSec <= 0 {
+	if GraphicsHeadless || freqHz <= 0 || durationSec <= 0 {
 		return
 	}
 	// Clamp frequency to Nyquist limit.

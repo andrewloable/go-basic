@@ -144,6 +144,8 @@ func (g *CodeGenerator) emitIdentifier(id *ast.Identifier) string {
 	case "ERL":
 		g.needErrState = true
 		return "float64(errState.Erl())"
+	case "CSRLIN":
+		return "rt.Out.Row()"
 	case "ERADR":
 		return "float64(0) /* ERADR: not applicable in transpiled code */"
 	case "TIMER":
@@ -569,11 +571,7 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 		if len(fc.Args) >= 2 && g.isStringExpr(fc.Args[1]) {
 			return fmt.Sprintf("rt.StringRepeat(%s, rt.FirstByte(%s))", count(0), g.argN(args, 1))
 		}
-		char := g.argN(args, 1)
-		if len(fc.Args) >= 2 {
-			char = g.wholeNumber(fc.Args[1], char)
-		}
-		return fmt.Sprintf("rt.StringRepeat(%s, byte(%s))", count(0), char)
+		return fmt.Sprintf("rt.StringRepeat(%s, rt.CharByte(%s))", count(0), castF64(1))
 
 	// Conversion binary functions.
 	case "MKI$":
@@ -621,20 +619,32 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 	case "ENVIRON$":
 		return fmt.Sprintf("rt.EnvironGet(%s)", g.oneArg(args))
 
+	// Keyboard, cursor and USING after other PRINT items.
+	case "INPUT$":
+		if len(args) >= 2 {
+			g.needFileManager = true
+			return fmt.Sprintf("rt.Must(fm.FileInputChars(%s, %s))", count(0), count(1))
+		}
+		return fmt.Sprintf("rt.Must(rt.InputChars(%s))", count(0))
+	case "POS":
+		return "rt.Out.Pos()"
+	case ast.UsingFunc:
+		return fmt.Sprintf("rt.PrintUsing(%s, []interface{}{%s})", g.argN(args, 0), strings.Join(args[1:], ", "))
+
 	// TAB / SPC.
 	case "TAB":
-		return fmt.Sprintf("rt.Spc(int(%s))", g.oneArg(args))
+		return fmt.Sprintf("rt.Spc(%s)", count(0))
 	case "SPC":
-		return fmt.Sprintf("rt.Spc(int(%s))", g.oneArg(args))
+		return fmt.Sprintf("rt.Spc(%s)", count(0))
 
 	// Graphics functions.
 	case "POINT":
 		if len(args) >= 2 {
 			return fmt.Sprintf("rt.Point(%s, %s)", castF64(0), castF64(1))
 		}
-		return fmt.Sprintf("rt.PointInfo(int(%s))", g.argN(args, 0))
+		return fmt.Sprintf("rt.PointInfo(%s)", count(0))
 	case "PMAP":
-		return fmt.Sprintf("rt.Pmap(%s, int(%s))", castF64(0), g.argN(args, 1))
+		return fmt.Sprintf("rt.Pmap(%s, %s)", castF64(0), count(1))
 
 	// Memory / hardware stubs.
 	case "FRE":
@@ -657,12 +667,12 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 	case "LOF", "LOC", "SEEK":
 		g.needFileManager = true
 		method := map[string]string{"LOF": "Lof", "LOC": "Loc", "SEEK": "FileSeekPos"}[name]
-		return fmt.Sprintf("float64(rt.Must(fm.%s(int(%s))))", method, g.oneArg(args))
+		return fmt.Sprintf("float64(rt.Must(fm.%s(%s)))", method, count(0))
 	case "EOF":
 		// EOF(filenum) returns -1 (true) or 0 (false) in BASIC.
 		if len(args) > 0 {
 			g.needFileManager = true
-			return fmt.Sprintf("func() float64 { if rt.Must(fm.Eof(int(%s))) { return -1 }; return 0 }()", args[0])
+			return fmt.Sprintf("func() float64 { if rt.Must(fm.Eof(%s)) { return -1 }; return 0 }()", count(0))
 		}
 		return "float64(0) /* EOF: no file number */"
 
@@ -838,7 +848,15 @@ func (g *CodeGenerator) coerceCallArgs(fc *ast.FunctionCall, args []string) (res
 					result[i] = g.arrayName(id.Name + id.TypeSuffix)
 				}
 				if name := wholeArray(fc.Args[i]); name != "" {
-					result[i] += g.lowerArg(g.arrayName(name))
+					g.checkArrayArg(fc.Args[i], name, params[i])
+					if length := g.fixedLength(fc.Args[i]); length != nil {
+						copies = append(copies, refCopy{index: i, arg: g.arrayName(name), array: true, fix: g.intExpr(length)})
+					}
+					lower := g.lowerArg(g.arrayName(name))
+					if g.isArrayRef(&params[i]) {
+						result[i], lower = "&"+result[i], strings.Replace(lower, ", ", ", &", 1)
+					}
+					result[i] += lower
 				}
 			}
 			continue // array params don't need scalar casts
@@ -857,12 +875,14 @@ func (g *CodeGenerator) coerceCallArgs(fc *ast.FunctionCall, args []string) (res
 			}
 			if id, ok := fc.Args[i].(*ast.Identifier); ok && argType == paramType && g.paramsByRef[mangleName(id.Name+id.TypeSuffix)] && !g.isResultVar(id) {
 				result[i] = mangleName(id.Name + id.TypeSuffix) // already a pointer
+			} else if length := g.fixedLength(fc.Args[i]); argType == paramType && length != nil {
+				copies = append(copies, refCopy{index: i, arg: result[i], fix: g.intExpr(length)})
+				result[i] = fmt.Sprintf("r%d_", i)
 			} else if argType == paramType {
 				result[i] = fmt.Sprintf("&%s", result[i])
 			} else if numericWidth(argType) >= 0 && numericWidth(paramType) >= 0 {
-				c := refCopy{i, result[i], argType, paramType}
-				copies = append(copies, c)
-				result[i] = "&" + c.name()
+				c := refCopy{index: i, arg: result[i], argType: argType, param: paramType}
+				copies, result[i] = addCopy(copies, c, fc.Args[i])
 			} else {
 				// Non-addressable (literal, expression, function call, etc.):
 				// use inline func to create a temp addressable value.

@@ -116,11 +116,11 @@ func TestUnsupportedAndErrors(t *testing.T) {
 		{"vm_get", "GET #1, 1\n", "statement GET is not supported"},
 		{"vm_mid_one_arg", `PRINT MID$("a")`, "MID$ expects 2 to 3 argument(s), got 1 at line 1"},
 		{"vm_len_no_arg", "PRINT LEN()", "LEN expects 1 argument(s), got 0"},
-		{"vm_input_past_end", "INPUT A\n", "line 1: input past end"},
-		{"vm_file_past_end", "OPEN \"" + file + "\" FOR OUTPUT AS #1\nCLOSE #1\nOPEN \"" + file + "\" FOR INPUT AS #1\nINPUT #1, A\n", "line 4: input past end of file"},
-		{"vm_file_not_open", "PRINT #1, 5\n", "line 1:"},
-		{"vm_dim_negative", "DIM A(-5)\n", "invalid size"},
-		{"vm_dim_huge", "DIM A(1000000, 1000000)\n", "invalid size"},
+		{"vm_input_past_end", "INPUT A\n", "Error 62: Input past end of file in line 1"},
+		{"vm_file_past_end", "OPEN \"" + file + "\" FOR OUTPUT AS #1\nCLOSE #1\nOPEN \"" + file + "\" FOR INPUT AS #1\nINPUT #1, A\n", "Error 62: Input past end of file in line 4"},
+		{"vm_file_not_open", "PRINT #1, 5\n", "Error 52: Bad file number in line 1"},
+		{"vm_dim_negative", "DIM A(-5)\n", "Error 9: Subscript out of range in line 1"},
+		{"vm_dim_huge", "DIM A(1000000, 1000000)\n", "Error 7: Out of memory in line 1"},
 		{"vm_incr_constant", "INCR 5\n", "INCR requires a variable"},
 	}
 	for _, tt := range tests {

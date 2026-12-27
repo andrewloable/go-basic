@@ -17,6 +17,7 @@ type capturedTone struct {
 // restore function.
 func installMockBackend(t *testing.T) (*[]capturedTone, func()) {
 	t.Helper()
+	playState = newMMLState()
 	tones := &[]capturedTone{}
 	orig := SoundBackend
 	SoundBackend = func(freq, dur float64) {
@@ -251,6 +252,7 @@ type timing struct {
 // so that it needs no audio device and does not wait.
 func recordTiming(t *testing.T) *timing {
 	t.Helper()
+	playState = newMMLState()
 	rec := &timing{}
 	origBackend, origSleep := SoundBackend, sleepFn
 	t.Cleanup(func() { SoundBackend, sleepFn = origBackend, origSleep })

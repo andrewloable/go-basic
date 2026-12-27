@@ -54,6 +54,9 @@ func (c *Compiler) declareFieldType(idx int32, record, field string) {
 		if stripSuffix(name) != field {
 			continue
 		}
+		if f.Length != nil {
+			c.fixedLen[idx] = f.Length
+		}
 		t = asTypes[strings.ToUpper(f.TypeName)]
 		if t == 0 && name != field {
 			t = name[len(name)-1]
@@ -82,6 +85,14 @@ func (c *Compiler) typeOf(idx int32) byte {
 	return 0
 }
 
+// valueType is typeOf with the default type for a variable without a type.
+func (c *Compiler) valueType(idx int32) byte {
+	if t := c.typeOf(idx); t != 0 {
+		return t
+	}
+	return '!'
+}
+
 // emitConvert converts the top of the stack to the type of a variable.
 func (c *Compiler) emitConvert(idx int32, line int) {
 	t := c.typeOf(idx)
@@ -91,6 +102,7 @@ func (c *Compiler) emitConvert(idx int32, line int) {
 	if t != 0 {
 		c.emit(OpConvert, int32(t), line)
 	}
+	c.emitFix(idx, line)
 }
 
 // emitParse converts a DATA item or a field of a file to a string or a number.

@@ -84,7 +84,7 @@ func (g *CodeGenerator) recordSize(line int, typ string, depth int) string {
 		switch {
 		case ok:
 		case f.Length != nil:
-			size = "int(" + g.emitExpr(f.Length) + ")"
+			size = g.intExpr(f.Length)
 		case g.typeBlock(f.TypeName) != nil:
 			size = g.recordSize(line, f.TypeName, depth+1)
 		default:

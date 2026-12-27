@@ -89,6 +89,9 @@ type Parser struct {
 	// NEXT, WEND, LOOP, or the keyword after END.
 	openBlocks []lexer.TokenType
 
+	// forCounters holds the counter of each open FOR, innermost last.
+	forCounters []*ast.Identifier
+
 	namedConsts map[string]int64 // %NAME constants by upper-case name
 	metaIfs     []metaIf         // open $IF blocks, innermost last
 	inMetaCond  bool             // parsing the condition of $IF or $ELSEIF

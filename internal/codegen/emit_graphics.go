@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/loabletech/go-basic/internal/ast"
@@ -56,6 +57,9 @@ func (g *CodeGenerator) emitLine(s *ast.LineStmt) {
 		color = "float64(" + g.emitExpr(s.Color) + ")"
 	}
 	boxMode := strconv.Quote(s.BoxMode)
+	if s.Style != nil {
+		boxMode += ", " + g.bitOperand(s.Style, g.emitExpr(s.Style))
+	}
 	if s.IsStep2 {
 		// The second point is relative to the first one, which must be
 		// evaluated only once.
@@ -97,10 +101,10 @@ func (g *CodeGenerator) emitView(s *ast.ViewStatement) {
 		top := "1"
 		bottom := "25"
 		if s.Top != nil {
-			top = g.emitExpr(s.Top)
+			top = g.intExpr(s.Top)
 		}
 		if s.Bottom != nil {
-			bottom = g.emitExpr(s.Bottom)
+			bottom = g.intExpr(s.Bottom)
 		}
 		g.writeLinef("rt.ViewPrint(float64(%s), float64(%s))", top, bottom)
 		return
@@ -151,7 +155,7 @@ func (g *CodeGenerator) optionalInt(expr ast.Expression) string {
 	if expr == nil {
 		return "-1"
 	}
-	return fmt.Sprintf("int(%s)", g.emitExpr(expr))
+	return g.notNegative(expr)
 }
 
 func (g *CodeGenerator) emitColor(s *ast.ColorStatement) {
@@ -162,16 +166,34 @@ func (g *CodeGenerator) emitColor(s *ast.ColorStatement) {
 // Graphics GET / PUT (sprite capture and blit)
 // ---------------------------------------------------------------------------
 
+// unusedZero reports whether the elements of the array with the Go name that
+// have a subscript 0 do not exist in BASIC: OPTION BASE 1 without a lower bound.
+func (g *CodeGenerator) unusedZero(name string) bool {
+	b := g.boundsOf(name)
+	return g.optionBase() == 1 && !b.hasLower() && !slices.Contains(b.explicit, true)
+}
+
+// spriteWhole emits a whole array with one dimension for spriteArray.
+func (g *CodeGenerator) spriteWhole(name, elem string, pointer bool) string {
+	switch {
+	case g.unusedZero(name) && pointer:
+		return fmt.Sprintf("func() *[]%s { a_ := %s[1:]; return &a_ }()", elem, name)
+	case g.unusedZero(name):
+		return name + "[1:]"
+	case pointer:
+		return "&" + name
+	}
+	return name + "[:]"
+}
+
 // spriteArray emits the array operand of GET (a pointer to a slice) or PUT (a
-// slice). A(n) is the part of the array that starts at element n.
+// slice). A(n) is the part of the array that starts at element n. For an array
+// with two or more dimensions see spriteMulti.
 func (g *CodeGenerator) spriteArray(e ast.Expression, pointer bool) string {
 	switch e := e.(type) {
 	case *ast.Identifier:
 		name := g.useArray(e.Name+e.TypeSuffix, 1)
-		if pointer {
-			return "&" + name
-		}
-		return name + "[:]"
+		return g.spriteWhole(name, g.arrayElemType(e.Name+e.TypeSuffix), pointer)
 	case *ast.ArrayAccess:
 		name := g.useArray(e.Name+e.TypeSuffix, len(e.Indices))
 		if len(e.Indices) == 1 {
@@ -181,12 +203,67 @@ func (g *CodeGenerator) spriteArray(e ast.Expression, pointer bool) string {
 			}
 			return part
 		}
-		if pointer {
-			return "&" + name
-		}
-		return name + "[:]"
+		return g.spriteWhole(name, g.arrayElemType(e.Name+e.TypeSuffix), pointer)
 	}
 	return g.emitExpr(e)
+}
+
+// spriteMulti returns what GET and PUT need for an array with two or more
+// dimensions: the element type, the array, and the index of the first element
+// as further arguments. ok is false for another operand.
+func (g *CodeGenerator) spriteMulti(e ast.Expression) (elem, array, index string, ok bool) {
+	var name string
+	var indices []ast.Expression
+	switch e := e.(type) {
+	case *ast.Identifier:
+		name = e.Name + e.TypeSuffix
+	case *ast.ArrayAccess:
+		name, indices = e.Name+e.TypeSuffix, e.Indices
+	default:
+		return "", "", "", false
+	}
+	array = g.useArray(name, len(indices))
+	if g.arrayDimsOf(array) < 2 {
+		return "", "", "", false
+	}
+	first := ""
+	if g.unusedZero(array) {
+		first = "-1"
+	}
+	for d, idx := range indices {
+		index += ", " + g.bitOperand(idx, g.emitExpr(idx)) + g.boundsOf(array).offset(d, "-") + first
+	}
+	if first != "" {
+		return g.arrayElemType(name), "rt.SpriteFromOne(" + array + ")", index, true
+	}
+	return g.arrayElemType(name), array, index, true
+}
+
+// emitPalette emits PALETTE and PALETTE USING.
+func (g *CodeGenerator) emitPalette(s *ast.PaletteStatement) {
+	switch {
+	case s.Array != nil:
+		name := ""
+		switch e := s.Array.(type) {
+		case *ast.Identifier:
+			name = e.Name + e.TypeSuffix
+		case *ast.ArrayAccess:
+			name = e.Name + e.TypeSuffix
+		}
+		if elem := g.arrayElemType(name); name == "" || g.isFuncName(name) || numericWidth(elem) < 0 {
+			g.fail(s.Pos().Line, "PALETTE USING requires a numeric array")
+			return
+		}
+		if elem, array, index, ok := g.spriteMulti(s.Array); ok {
+			g.writeLinef("rt.PaletteUsing(rt.SpriteValues[%s](%s%s))", elem, array, index)
+			return
+		}
+		g.writeLinef("rt.PaletteUsing(%s)", g.spriteArray(s.Array, false))
+	case s.Index == nil:
+		g.writeLine("rt.PaletteReset()")
+	default:
+		g.writeLinef("rt.PaletteRemap(%s, %s)", g.intExpr(s.Index), g.intExpr(s.Color))
+	}
 }
 
 func (g *CodeGenerator) emitGraphicsGet(s *ast.GraphicsGetStatement) {
@@ -196,19 +273,29 @@ func (g *CodeGenerator) emitGraphicsGet(s *ast.GraphicsGetStatement) {
 	if s.X2 != nil && s.Y2 != nil {
 		x2, y2 = g.emitPoint(s.X2, s.Y2, false)
 	}
-	array := g.spriteArray(s.ArrayVar, true)
+	fn := "GraphicsGet"
+	elem, array, index, ok := g.spriteMulti(s.ArrayVar)
+	if ok {
+		fn, array = "GraphicsGetMulti["+elem+"]", array+index
+	} else {
+		array = g.spriteArray(s.ArrayVar, true)
+	}
 	if s.IsStep2 {
 		// As in emitLine: relative to the first point, evaluated only once.
-		g.writeLinef("{ getX_, getY_ := %s, %s; rt.GraphicsGet(getX_, getY_, getX_+%s, getY_+%s, %s) }",
-			x1, y1, x2, y2, array)
+		g.writeLinef("{ getX_, getY_ := %s, %s; rt.%s(getX_, getY_, getX_+%s, getY_+%s, %s) }",
+			x1, y1, fn, x2, y2, array)
 		return
 	}
-	g.writeLinef("rt.GraphicsGet(%s, %s, %s, %s, %s)", x1, y1, x2, y2, array)
+	g.writeLinef("rt.%s(%s, %s, %s, %s, %s)", fn, x1, y1, x2, y2, array)
 }
 
 func (g *CodeGenerator) emitGraphicsPut(s *ast.GraphicsPutStatement) {
 	x, y := g.emitPoint(s.X, s.Y, s.IsStep)
-	array := g.spriteArray(s.ArrayVar, false)
 	action := strconv.Quote(s.Action)
+	if elem, array, index, ok := g.spriteMulti(s.ArrayVar); ok {
+		g.writeLinef("rt.GraphicsPutMulti[%s](%s, %s, %s, %s%s)", elem, x, y, array, action, index)
+		return
+	}
+	array := g.spriteArray(s.ArrayVar, false)
 	g.writeLinef("rt.GraphicsPut(%s, %s, %s, %s)", x, y, array, action)
 }

@@ -1,10 +1,14 @@
-// textwriter.go — Stdout interceptor for text-mode rendering in Ebitengine.
+// textwriter.go — Text output into the Ebitengine window.
 //
-// When the Ebitengine window is open and the program switches to SCREEN 0,
-// this module replaces os.Stdout with a pipe. A background goroutine reads
-// from the pipe, parses ANSI escape sequences (emitted by LOCATE/CLS/COLOR),
-// and writes characters into the TextBuffer. The Ebitengine Draw() method
-// then renders the TextBuffer contents using the CP437 bitmap font.
+// When the Ebitengine window is open, the text of the BASIC program goes to the
+// TextBuffer: writeScreen parses the ANSI escape sequences (emitted by
+// LOCATE/CLS/COLOR) and writes the characters. It does so before it returns, so
+// text, CLS and drawing statements take effect in program order. The Ebitengine
+// Draw() method renders the TextBuffer using the CP437 bitmap font.
+//
+// Other writers of os.Stdout, such as the programs that SHELL starts, need a
+// file: this module replaces os.Stdout with a pipe, and a background goroutine
+// copies its text to the TextBuffer. syncText waits for that goroutine.
 
 package runtime
 
@@ -13,20 +17,41 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // textWriter implements io.Writer and parses ANSI CSI sequences from the
 // output stream, translating them into TextBuffer operations.
 type textWriter struct {
-	buf *TextBuffer
+	buf     *TextBuffer
+	pending []byte // the start of an escape sequence, until its end arrives
+}
+
+// flush writes an incomplete escape sequence as text.
+func (tw *textWriter) flush() {
+	for _, c := range tw.pending {
+		tw.buf.PutChar(c)
+	}
+	tw.pending = nil
 }
 
 // Write parses bytes for ANSI escape sequences and writes characters
-// to the text buffer.
+// to the text buffer. It keeps an incomplete sequence at the end of p for the
+// next call.
 func (tw *textWriter) Write(p []byte) (n int, err error) {
+	n = len(p)
+	if len(tw.pending) > 0 {
+		p = append(tw.pending, p...)
+		tw.pending = nil
+	}
 	i := 0
 	for i < len(p) {
-		if p[i] == 0x1B && i+1 < len(p) && p[i+1] == '[' {
+		if p[i] == 0x1B && i+1 == len(p) {
+			tw.pending = []byte{0x1B}
+			break
+		}
+		if p[i] == 0x1B && p[i+1] == '[' {
 			// Start of CSI sequence: \033[ ... <letter>
 			j := i + 2
 			// Collect parameter bytes (digits, semicolons, question marks).
@@ -34,11 +59,15 @@ func (tw *textWriter) Write(p []byte) (n int, err error) {
 				j++
 			}
 			if j >= len(p) {
-				// Incomplete sequence at end of buffer — write remaining as literal.
-				for k := i; k < len(p); k++ {
-					tw.buf.PutChar(p[k])
-				}
+				tw.pending = append([]byte(nil), p[i:]...)
 				break
+			}
+			if p[j] == 0x1B {
+				// Another sequence starts: this one stays incomplete.
+				for ; i < j; i++ {
+					tw.buf.PutChar(p[i])
+				}
+				continue
 			}
 			// p[j] is the command letter.
 			cmd := p[j]
@@ -51,7 +80,7 @@ func (tw *textWriter) Write(p []byte) (n int, err error) {
 			i++
 		}
 	}
-	return len(p), nil
+	return n, nil
 }
 
 // handleCSI processes a parsed CSI sequence.
@@ -89,6 +118,24 @@ func (tw *textWriter) handleCSI(cmd byte, params string) {
 		}
 		tw.buf.SetCursor(row, col)
 
+	case 'n':
+		// The mark of syncText.
+		if params == syncParams {
+			select {
+			case textSynced <- struct{}{}:
+			default:
+			}
+		}
+
+	case 'r':
+		// Scroll region (VIEW PRINT): \033[top;bottomr, 1-based.
+		first, last, _ := strings.Cut(params, ";")
+		top, errT := strconv.Atoi(first)
+		bottom, errB := strconv.Atoi(last)
+		if errT == nil && errB == nil {
+			tw.buf.setRegion(top-1, bottom-1)
+		}
+
 	case 'J':
 		// Erase display: \033[2J = clear screen.
 		// Only clears the text buffer. The graphics framebuffer is managed
@@ -105,8 +152,10 @@ func (tw *textWriter) handleCSI(cmd byte, params string) {
 			return
 		}
 		parts := strings.Split(params, ";")
+		tw.buf.mu.Lock()
 		fg := tw.buf.CurFg
 		bg := tw.buf.CurBg
+		tw.buf.mu.Unlock()
 		for _, p := range parts {
 			code, err := strconv.Atoi(p)
 			if err != nil {
@@ -263,6 +312,10 @@ func ansiBgToBasic(code int) (byte, bool) {
 	return 0, false
 }
 
+// pipeQuietTime is how long the reader waits for more text after the program has
+// closed the pipe.
+const pipeQuietTime = 200 * time.Millisecond
+
 var (
 	// textWriterMu protects textwriter install/uninstall.
 	textWriterMu sync.Mutex
@@ -279,9 +332,56 @@ var (
 	// readerDone is closed when the reader goroutine has read the whole pipe.
 	readerDone chan struct{}
 
+	// readerClosing tells the reader goroutine that this process has closed the
+	// write end. A child process of SHELL can still hold it open.
+	readerClosing atomic.Bool
+
 	// textWriterActive tracks whether the interceptor is installed.
 	textWriterActive bool
+
+	// directText writes the text of the BASIC goroutine, which alone uses it.
+	directText textWriter
+
+	// textSynced gets a value when the reader goroutine meets the mark of syncText.
+	textSynced = make(chan struct{}, 1)
 )
+
+// syncParams are the parameters of the escape sequence that syncText sends
+// through the pipe. No terminal uses it.
+const syncParams = "?7071"
+
+// writeScreen writes text of the BASIC program, which can have escape sequences,
+// to the text buffer if the window shows it, and to os.Stdout otherwise.
+func writeScreen(s string) {
+	if !IsTextWriterActive() {
+		os.Stdout.WriteString(s)
+		return
+	}
+	directText.buf = TextBuf.Load()
+	directText.Write([]byte(s))
+}
+
+// syncText waits until everything that was written to os.Stdout is in the text
+// buffer. The statements that move the cursor or change the screen call it, so
+// that text of other writers, such as a SHELL command, keeps its place.
+func syncText() {
+	if !IsTextWriterActive() {
+		return
+	}
+	directText.buf = TextBuf.Load()
+	directText.flush()
+	select {
+	case <-textSynced: // left over
+	default:
+	}
+	if _, err := pipeWriter.WriteString("\033[" + syncParams + "n"); err != nil {
+		return
+	}
+	select {
+	case <-textSynced:
+	case <-readerDone:
+	}
+}
 
 // InstallTextWriter replaces os.Stdout with a pipe that feeds characters
 // into the TextBuffer (80x25). Must be called when the Ebitengine window is open.
@@ -325,6 +425,7 @@ func InstallTextWriterWithSize(cols, rows int) {
 	// Spawn a goroutine to read from the pipe and feed the text writer.
 	done := make(chan struct{})
 	readerDone = done
+	readerClosing.Store(false)
 	go func() {
 		defer close(done)
 		tw := &textWriter{}
@@ -339,7 +440,11 @@ func InstallTextWriterWithSize(cols, rows int) {
 			if err != nil {
 				break
 			}
+			if readerClosing.Load() {
+				pr.SetReadDeadline(time.Now().Add(pipeQuietTime))
+			}
 		}
+		tw.flush()
 	}()
 }
 
@@ -352,12 +457,18 @@ func UninstallTextWriter() {
 		return
 	}
 
+	directText.buf = TextBuf.Load()
+	directText.flush()
+
 	// Restore stdout first so subsequent writes go to the real stdout.
 	os.Stdout = savedStdout
 
 	// Close the pipe and wait until the reader goroutine has shown the rest of
-	// the output. It never locks textWriterMu, so this cannot deadlock.
+	// the output. It never locks textWriterMu, so this cannot deadlock. The
+	// deadline ends the wait when a child process keeps the pipe open.
 	pipeWriter.Close()
+	readerClosing.Store(true)
+	pipeReader.SetReadDeadline(time.Now().Add(pipeQuietTime))
 	<-readerDone
 	pipeReader.Close()
 

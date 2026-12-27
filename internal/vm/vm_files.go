@@ -1,11 +1,7 @@
 package vm
 
 import (
-	"bufio"
-	"errors"
-	"io"
 	"math"
-	"os"
 	"strings"
 
 	"github.com/loabletech/go-basic/internal/runtime"
@@ -19,21 +15,13 @@ import (
 func (vm *VM) execConvert(t byte) error {
 	v := vm.pop()
 	if (v.Type == ValString) != (t == '$') {
-		return vm.runtimeError("type mismatch")
+		return vm.basicError(errTypeMismatch)
 	}
 	switch t {
 	case '%':
-		n, err := runtime.Cint(v.asFloat())
-		if err != nil {
-			return vm.runtimeError("overflow")
-		}
-		v = IntVal(int64(n))
+		v = IntVal(int64(runtime.ToInt16(v.asFloat())))
 	case '&':
-		n, err := runtime.Clng(v.asFloat())
-		if err != nil {
-			return vm.runtimeError("overflow")
-		}
-		v = IntVal(int64(n))
+		v = IntVal(int64(runtime.ToInt32(v.asFloat())))
 	case '!', '#':
 		v = FloatVal(v.asFloat()) // a product of integers would overflow
 	}
@@ -66,22 +54,16 @@ func parseValue(v Value, isStr bool) Value {
 // readLine prints the prompt with constant index prompt (-1 for none) and reads one
 // line without its line end.
 func (vm *VM) readLine(prompt int32) (string, error) {
+	text, stay := "", false
 	if prompt >= 0 {
-		vm.printStr(vm.chunk.Constants[prompt].Str)
+		stay = prompt&inputStay != 0
+		text = vm.chunk.Constants[prompt&^inputStay].Str
 	}
-	if vm.input == nil {
-		vm.input = bufio.NewReader(os.Stdin)
+	line, err := vm.inputLine(text, stay)
+	if err != nil {
+		return "", vm.fault(err)
 	}
-	defer vm.out.ResetColumn(0) // after the Enter key
-	runtime.RestoreTerminal()   // INKEY$ switches echo and line editing off
-	line, err := vm.input.ReadString('\n')
-	if err != nil && line == "" {
-		if errors.Is(err, io.EOF) {
-			return "", vm.runtimeError("input past end")
-		}
-		return "", vm.runtimeError("%s", err)
-	}
-	return strings.TrimRight(line, "\r\n"), nil
+	return line, nil
 }
 
 // readFields reads a line for INPUT.  types has a '$' or a '#' for each variable.
@@ -96,6 +78,9 @@ func (vm *VM) readFields(prompt int32, types string) error {
 			// In front of the rest: an array index can call a function with INPUT.
 			vm.inputFields = append(values, vm.inputFields...)
 			return nil
+		}
+		if prompt >= 0 && prompt&inputStay != 0 {
+			vm.out.Newline()
 		}
 		vm.printStr("?Redo from start\n")
 	}
@@ -167,8 +152,8 @@ func (vm *VM) execIO(inst Instruction) error {
 		vm.printStr(runtime.PrintUsing(vm.pop().Str, values))
 
 	case OpOpen:
-		recLen := int(vm.pop().asInt())
-		num := int(vm.pop().asInt())
+		recLen := int(vm.pop().toLong())
+		num := int(vm.pop().toLong())
 		err = vm.files.FileOpen(num, vm.pop().Str, runtime.FileMode(inst.Operand), recLen)
 
 	case OpClose:
@@ -176,7 +161,7 @@ func (vm *VM) execIO(inst Instruction) error {
 			err = vm.files.FileCloseAll()
 			break
 		}
-		num := int(vm.pop().asInt())
+		num := int(vm.pop().toLong())
 		if _, notOpen := vm.files.Lof(num); notOpen != nil {
 			break // CLOSE of a file that is not open has no effect
 		}
@@ -186,7 +171,7 @@ func (vm *VM) execIO(inst Instruction) error {
 		layout := vm.pop().Str
 		values := vm.popValues(inst.Operand)
 		var p *runtime.Printer
-		if p, err = vm.files.Printer(int(vm.pop().asInt())); err != nil {
+		if p, err = vm.files.Printer(int(vm.pop().toLong())); err != nil {
 			break
 		}
 		if layout[0] == 'U' {
@@ -209,16 +194,16 @@ func (vm *VM) execIO(inst Instruction) error {
 
 	case OpFileWrite:
 		values := printables(vm.popValues(inst.Operand))
-		err = vm.files.FileWrite(int(vm.pop().asInt()), values...)
+		err = vm.files.FileWrite(int(vm.pop().toLong()), values...)
 
 	case OpFileInput:
-		num := int(vm.pop().asInt())
+		num := int(vm.pop().toLong())
 		eof, eofErr := vm.files.Eof(num)
 		if eofErr != nil {
-			return vm.runtimeError("%s", eofErr)
+			return vm.fault(eofErr)
 		}
 		if eof {
-			return vm.runtimeError("input past end of file #%d", num)
+			return vm.basicError(errInputPastEnd)
 		}
 		var text string
 		switch inst.Operand {
@@ -232,7 +217,7 @@ func (vm *VM) execIO(inst Instruction) error {
 		vm.push(StringVal(text))
 	}
 	if err != nil {
-		return vm.runtimeError("%s", err)
+		return vm.fault(err)
 	}
 	return nil
 }

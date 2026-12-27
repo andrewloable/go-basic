@@ -281,6 +281,10 @@ var builtinMap = map[string]BuiltinID{
 	"FREEFILE": BuiltinFreefile,
 	"LOC":      BuiltinLoc,
 	"SEEK":     BuiltinSeek,
+
+	"INPUT$": builtinInputChars,
+	"POS":    builtinPos,
+	"CSRLIN": builtinCsrlin,
 }
 
 // builtinArgs holds the minimum and maximum argument count of the built-in
@@ -302,6 +306,9 @@ var builtinArgs = map[BuiltinID][2]int{
 	BuiltinPoint:   {2, 2},
 
 	BuiltinFreefile: {0, 0},
+
+	builtinInputChars: {1, 2},
+	builtinCsrlin:     {0, 0},
 }
 
 // bareBuiltin finds a built-in function that can be used without arguments.
@@ -339,6 +346,8 @@ func (c *Compiler) compileBuiltin(id BuiltinID, name string, args []ast.Expressi
 	switch {
 	case id == BuiltinMid && len(args) == 2:
 		c.emit(OpPush, c.addConstant(IntVal(runtime.ToEnd)), line) // to the end of the string
+	case id == builtinInputChars && len(args) == 1:
+		c.emit(OpPush, c.addConstant(IntVal(keyboardFile)), line)
 	case id == BuiltinRnd && len(args) == 0:
 		c.emit(OpPush, c.addConstant(IntVal(1)), line)
 	}
@@ -377,6 +386,10 @@ func (c *Compiler) compileFunctionCall(fc *ast.FunctionCall) {
 		return
 	}
 
+	if name == ast.UsingFunc {
+		c.compileUsing(fc.Args, line)
+		return
+	}
 	if name == "LBOUND" || name == "UBOUND" {
 		c.compileBounds(name, fc.Args, line)
 		return
@@ -405,6 +418,10 @@ func (c *Compiler) compileBounds(name string, args []ast.Expression, line int) {
 	var fields []ast.TypeField
 	if rec := c.recVars[c.boundsArray(args[0])]; rec != "" {
 		param.Type, fields = rec, c.flatFields(rec)[:1]
+	}
+	// UBOUND can be the first use of an array without DIM.
+	if idx := c.boundsArray(args[0]); idx >= 0 && c.chunk.ArrayDims[idx] == 0 {
+		c.markDims(idx, 1)
 	}
 	c.compileArrayArg(args[0], param, fields, name, line)
 	id := builtinLBound
@@ -498,12 +515,44 @@ func isWholeNumber(f float64) bool {
 	return f == math.Trunc(f) && !math.IsInf(f, 0) && !math.IsNaN(f)
 }
 
+// isConstExpr reports whether e has only literals, named constants and operators,
+// and with calls also built-in functions.  A bound that was left out is constant.
+func (c *Compiler) isConstExpr(e ast.Expression, calls bool) bool {
+	switch e := e.(type) {
+	case nil, *ast.NumberLiteral, *ast.StringLiteral:
+		return true
+	case *ast.Identifier:
+		_, ok := c.constMap[strings.ToUpper(e.Name+e.TypeSuffix)]
+		return ok
+	case *ast.GroupExpr:
+		return c.isConstExpr(e.Inner, calls)
+	case *ast.UnaryExpr:
+		return c.isConstExpr(e.Operand, calls)
+	case *ast.BinaryExpr:
+		return c.isConstExpr(e.Left, calls) && c.isConstExpr(e.Right, calls)
+	case *ast.FunctionCall:
+		for _, arg := range e.Args {
+			calls = calls && c.isConstExpr(arg, calls)
+		}
+		_, ok := builtinMap[strings.ToUpper(e.Name)]
+		return ok && calls
+	}
+	return false
+}
+
 // evalConstExpr evaluates the value of a CONST at compile time: it compiles the
 // expression, which may use earlier constants, into a chunk of its own and runs it.
-func (c *Compiler) evalConstExpr(expr ast.Expression) (Value, error) {
+// The type suffix of name, if any, converts the value.
+func (c *Compiler) evalConstExpr(name string, expr ast.Expression) (Value, error) {
+	if !c.isConstExpr(expr, true) {
+		return Value{}, errors.New("the value is not a constant expression")
+	}
 	sub := NewCompiler(nil)
 	sub.constMap = c.constMap
 	sub.compileExpression(expr)
+	if last := name[len(name)-1]; strings.IndexByte(typeSuffixes, last) >= 0 {
+		sub.emit(OpConvert, int32(last), expr.Pos().Line)
+	}
 	if len(sub.errors) > 0 {
 		return Value{}, errors.New(sub.errors[0])
 	}

@@ -234,6 +234,10 @@ type CodeGenerator struct {
 	paramsByRef map[string]bool
 	// byRef holds the paramsByRef of every SUB and FUNCTION, by upper-cased name.
 	byRef map[string]map[string]bool
+	// arrayParams describes the array parameters, and paramsOf holds the
+	// parameters of every procedure by upper-cased name; see arrayref.go.
+	arrayParams map[*ast.Parameter]*arrayParam
+	paramsOf    map[string][]ast.Parameter
 
 	// arrays and scalars describe how the program uses each mangled name; see
 	// variables.go.
@@ -364,6 +368,7 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 	// Pre-pass: find the names that are used as arrays and as scalars.
 	g.collectUsage(program)
 	g.collectByRef(program)
+	g.collectArrayParams(program)
 
 	// Pre-pass: collect SHARED variables from SUB/FUNCTION bodies.
 	// These will be emitted as package-level var declarations.
@@ -827,6 +832,12 @@ func (g *CodeGenerator) collectConstants(stmts []ast.Statement) {
 				}
 			}
 		case *ast.DimStatement:
+			if s.IsShared {
+				for _, d := range s.Declarations {
+					g.addPackageVar(g.declName(d), g.goTypeForDim(d))
+				}
+			}
+		case *ast.RedimStatement:
 			if s.IsShared {
 				for _, d := range s.Declarations {
 					g.addPackageVar(g.declName(d), g.goTypeForDim(d))

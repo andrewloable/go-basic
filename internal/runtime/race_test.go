@@ -93,7 +93,7 @@ func TestDrawWhileReading(t *testing.T) {
 // screen modes change too.
 func TestAllDrawingWhileReading(t *testing.T) {
 	pretendWindow(t)
-	var sprite []int16
+	sprite := make([]int16, 200)
 	whileReading(func() {
 		for i := 0; i < 20; i++ {
 			ScreenMode(13)

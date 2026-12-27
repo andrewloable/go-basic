@@ -22,9 +22,13 @@ func setStdin(r io.Reader) { stdin = bufio.NewReader(r) }
 // ReadLine reads one line without its line end, from the graphics window if it
 // is open and from the standard input otherwise. The last line may have no line
 // end. After it, the error is io.EOF (BASIC error 62).
-func ReadLine() (string, error) {
+func ReadLine() (string, error) { return readLine(false) }
+
+// readLine is ReadLine. With stay, the Enter key does not move the cursor of the
+// graphics window.
+func readLine(stay bool) (string, error) {
 	if IsGraphicsWindowOpen() {
-		return GraphicsReadLine(), nil
+		return graphicsReadLine(!stay), nil
 	}
 	RestoreTerminal() // INKEY$ switches echo and line editing off
 	line, err := stdin.ReadString('\n')
@@ -35,10 +39,21 @@ func ReadLine() (string, error) {
 }
 
 // InputPrompt prints the prompt and reads a whole line, for LINE INPUT.
-func InputPrompt(prompt string) (string, error) {
+func InputPrompt(prompt string) (string, error) { return inputLine(prompt, false) }
+
+// InputPromptStay is InputPrompt for LINE INPUT ; "prompt"; A$: the cursor stays
+// on the line after the Enter key.
+func InputPromptStay(prompt string) (string, error) { return inputLine(prompt, true) }
+
+func inputLine(prompt string, stay bool) (string, error) {
 	Out.Item(prompt)
-	defer Out.ResetColumn(0) // after the Enter key
-	return ReadLine()
+	line, err := readLine(stay)
+	Out.Entered(line, stay && err == nil)
+	if stay && err == nil && !IsGraphicsWindowOpen() && isTerminal(os.Stdin) && isTerminal(os.Stdout) {
+		// The terminal has shown the Enter key: go back up to the end of the text.
+		fmt.Printf("\033[A\033[%dG", Out.Pos())
+	}
+	return line, err
 }
 
 // InputSplitLine reads the values of an INPUT statement from one line. vars are
@@ -46,6 +61,16 @@ func InputPrompt(prompt string) (string, error) {
 // used. It asks again until the line has a valid value for each variable, so
 // that the statement changes all its variables or none.
 func InputSplitLine(prompt string, vars ...any) ([]string, error) {
+	return inputFields(prompt, false, vars)
+}
+
+// InputSplitLineStay is InputSplitLine for INPUT ; "prompt"; A: the cursor stays
+// on the line after the Enter key.
+func InputSplitLineStay(prompt string, vars ...any) ([]string, error) {
+	return inputFields(prompt, true, vars)
+}
+
+func inputFields(prompt string, stay bool, vars []any) ([]string, error) {
 	types := make([]byte, len(vars))
 	for i, v := range vars {
 		types[i] = '#'
@@ -58,31 +83,41 @@ func InputSplitLine(prompt string, vars ...any) ([]string, error) {
 		}
 	}
 	for {
-		line, err := InputPrompt(prompt)
+		line, err := inputLine(prompt, stay)
 		if err != nil {
 			return nil, err
 		}
 		if fields, ok := SplitInput(line, string(types)); ok {
 			return fields, nil
 		}
-		fmt.Println("?Redo from start")
+		if stay {
+			Out.Newline()
+		}
+		Out.Item("?Redo from start\n")
 	}
 }
 
 // SplitInput splits a line at the commas that are not in quotes. types has a '$'
-// or a '#' for each variable. It returns false when the number of fields is wrong
-// or a number is not valid. Quotes around a string are
+// or a '#' for each variable. It returns false when the number of fields is wrong,
+// a number is not valid or text follows a quoted string. A quote counts only at
+// the start of a field. Quotes around a string are
 // removed, and the exponent letter D of a number becomes E.
 func SplitInput(line, types string) ([]string, bool) {
 	var fields []string
-	quoted, start := false, 0
-	for i := 0; i <= len(line); i++ {
-		if i == len(line) || line[i] == ',' && !quoted {
-			fields = append(fields, strings.TrimSpace(line[start:i]))
-			start = i + 1
-		} else if line[i] == '"' {
-			quoted = !quoted
+	for more := true; more; {
+		var field, end string
+		line = strings.TrimSpace(line)
+		if len(fields) < len(types) && types[len(fields)] == '$' && strings.HasPrefix(line, `"`) {
+			field, end, _ = strings.Cut(line[1:], `"`) // the last quote may be missing
+			end, line, more = strings.Cut(end, ",")
+			if strings.TrimSpace(end) != "" {
+				return nil, false
+			}
+		} else {
+			field, line, more = strings.Cut(line, ",")
+			field = strings.TrimSpace(field)
 		}
+		fields = append(fields, field)
 	}
 	if len(fields) != len(types) {
 		return nil, false
@@ -95,8 +130,6 @@ func SplitInput(line, types string) ([]string, bool) {
 			if !strings.HasPrefix(f, "&") {
 				fields[i] = strings.Replace(strings.ToUpper(f), "D", "E", 1) // for Val
 			}
-		} else if strings.HasPrefix(f, `"`) {
-			fields[i] = strings.TrimSuffix(f[1:], `"`)
 		}
 	}
 	return fields, true
@@ -105,8 +138,18 @@ func SplitInput(line, types string) ([]string, bool) {
 // isInputNumber reports whether s is a BASIC number. An empty field counts as 0.
 func isInputNumber(s string) bool {
 	s = strings.ToUpper(s)
-	if s == "" || strings.HasPrefix(s, "&") {
+	if s == "" {
 		return true
+	}
+	if radix, ok := strings.CutPrefix(s, "&"); ok {
+		digits, base := strings.TrimPrefix(radix, "O"), 8
+		if hex, ok := strings.CutPrefix(radix, "H"); ok {
+			digits, base = hex, 16
+		} else if bin, ok := strings.CutPrefix(radix, "B"); ok {
+			digits, base = bin, 2
+		}
+		_, err := strconv.ParseUint(digits, base, 32)
+		return err == nil
 	}
 	if strings.Trim(s, "+-.0123456789ED") != "" {
 		return false

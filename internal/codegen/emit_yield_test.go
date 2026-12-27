@@ -7,7 +7,7 @@ import (
 	"github.com/loabletech/go-basic/internal/ast"
 )
 
-// Only a DO/LOOP without condition and body gets rt.LoopYield().
+// Only a loop without a body gets rt.LoopYield().
 func TestLoopYieldOnlyInEmptyLoop(t *testing.T) {
 	cond := &ast.NumberLiteral{Value: 1, NumType: ast.NumInt}
 	body := []ast.Statement{&ast.IncrStatement{Variable: &ast.Identifier{Name: "x"}}}
@@ -22,6 +22,11 @@ func TestLoopYieldOnlyInEmptyLoop(t *testing.T) {
 		{"do_while_top", &ast.DoLoopStatement{Condition: cond, TestAtTop: true, Body: body}, false},
 		{"do_until_bottom", &ast.DoLoopStatement{Condition: cond, IsUntil: true, Body: body}, false},
 		{"while", &ast.WhileStatement{Condition: cond, Body: body}, false},
+		{"empty_until", &ast.DoLoopStatement{Condition: cond, IsUntil: true}, true},
+		{"empty_do_while", &ast.DoLoopStatement{Condition: cond, TestAtTop: true}, true},
+		{"empty_while", &ast.WhileStatement{Condition: cond}, true},
+		{"empty_while_numbered", &ast.WhileStatement{Condition: cond, Body: []ast.Statement{&ast.LineNumberStatement{Number: 20}}}, true},
+		{"empty_while_fn", &ast.WhileStatement{Condition: &ast.FnCallExpression{Name: "A"}}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -82,7 +82,7 @@ S$ = "hello"
 	t.Logf("Generated code:\n%s", out)
 }
 
-// TestDataReadTypeCast verifies that READ statements cast tv_ to the target type.
+// TestDataReadTypeCast verifies that READ statements cast the value to the target type.
 func TestDataReadTypeCast(t *testing.T) {
 	src := `
 DATA 10, 20, 30
@@ -105,12 +105,12 @@ READ B!
 	}
 
 	// int16 target is rounded and checked
-	if !strings.Contains(out, "= rt.ToInt16(tv_)") {
-		t.Errorf("expected rt.ToInt16(tv_) for READ into A%%, got:\n%s", out)
+	if !strings.Contains(out, "= rt.ToInt16(rt.DataNumber(") {
+		t.Errorf("expected rt.ToInt16 for READ into A%%, got:\n%s", out)
 	}
-	// float32 target should have float32(tv_) cast
-	if !strings.Contains(out, "= float32(tv_)") {
-		t.Errorf("expected float32(tv_) cast for READ into B!, got:\n%s", out)
+	// float32 target should have a float32 cast
+	if !strings.Contains(out, "= float32(rt.DataNumber(") {
+		t.Errorf("expected float32 cast for READ into B!, got:\n%s", out)
 	}
 
 	t.Logf("Generated code:\n%s", out)

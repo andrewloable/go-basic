@@ -136,10 +136,11 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 	case *ast.ScopeStatement:
 		g.writeLinef("// %s %s", s.Modifier, strings.Join(s.Variables, ", "))
 		g.emitDim(&ast.DimStatement{BasePos: s.BasePos, Declarations: arrayDecls(s)})
+		g.fixScope(s)
 	case *ast.EraseStatement:
 		g.emitErase(s)
 	case *ast.BeepStatement:
-		g.writeLine("fmt.Print(\"\\a\") // BEEP")
+		g.writeLine("rt.Beep() // BEEP")
 	case *ast.OpenStatement:
 		g.emitOpen(s)
 	case *ast.CloseStatement:
@@ -178,16 +179,16 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 		g.emitLocate(s)
 	case *ast.ClsStatement:
 		if s.Mode != nil {
-			g.writeLinef("rt.Cls(int(%s))", g.emitExpr(s.Mode))
+			g.writeLinef("rt.Cls(%s)", g.notNegative(s.Mode))
 		} else {
 			g.writeLine("rt.Cls(-1)") // not CLS 0: a graphics viewport limits it
 		}
 	case *ast.ScreenStatement:
 		if s.Mode != nil { // SCREEN without a mode keeps the current one
-			g.writeLinef("rt.ScreenMode(int(%s))", g.emitExpr(s.Mode))
+			g.writeLinef("rt.ScreenMode(%s)", g.intExpr(s.Mode))
 		}
 	case *ast.PaletteStatement:
-		g.writeLinef("rt.PaletteRemap(int(%s), int(%s))", g.emitExpr(s.Index), g.emitExpr(s.Color))
+		g.emitPalette(s)
 	case *ast.ColorStatement:
 		g.emitColor(s)
 	case *ast.CircleStmt:
@@ -243,6 +244,7 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 		// CLEAR resets all variables, also those that the generator has not
 		// seen yet: bodyCode replaces the mark.
 		g.buf.WriteString(clearMark)
+		g.fixAfterClear()
 	case *ast.TypeBlockStatement:
 		g.emitTypeBlock(s)
 	case *ast.FnAssignStatement:
@@ -258,7 +260,7 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 		if !g.isRecordCopy(s.BasePos.Line, goT, s.Value) {
 			val = g.convertTo(goT, val, s.Value)
 		}
-		g.writeLinef("%s = %s", target, val)
+		g.writeLinef("%s = %s", target, g.fixValue(field, val))
 	case *ast.ResumeStatement:
 		g.emitResume(s)
 	case *ast.PlayStatement:
@@ -266,7 +268,7 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 	case *ast.SoundStatement:
 		g.writeLinef("rt.Sound(float64(%s), float64(%s))", g.emitExpr(s.Frequency), g.emitExpr(s.Duration))
 	case *ast.ErrorStatement:
-		g.emitRaise(fmt.Sprintf("int(%s)", g.emitExpr(s.Code)))
+		g.emitRaise(g.intExpr(s.Code))
 
 	case *ast.OnEventGosubStatement:
 		g.writeLinef("// ON %s GOSUB %s (event-driven callbacks not yet supported)", s.EventType, s.Target)
@@ -342,10 +344,10 @@ func (g *CodeGenerator) emitPrintItem(out string, expr ast.Expression) {
 		}
 		switch strings.ToUpper(e.Name) {
 		case "TAB":
-			g.writeLinef("%s.Tab(int(%s))", out, g.emitExpr(e.Args[0]))
+			g.writeLinef("%s.Tab(%s)", out, g.intExpr(e.Args[0]))
 			return
 		case "SPC":
-			g.writeLinef("%s.Spc(int(%s))", out, g.emitExpr(e.Args[0]))
+			g.writeLinef("%s.Spc(%s)", out, g.intExpr(e.Args[0]))
 			return
 		}
 	}
@@ -447,7 +449,7 @@ func (g *CodeGenerator) emitLet(s *ast.LetStatement) {
 	// on non-byte-slice values; string concatenation and fmt.Sprint handle coercion).
 	// A record is copied: Go copies structs by value, as BASIC does.
 	if g.isRecordCopy(s.BasePos.Line, goT, s.Value) || goT == "string" {
-		val := g.emitExpr(s.Value)
+		val := g.fixValue(s.Name, g.emitExpr(s.Value))
 		if g.paramsByRef[name] {
 			g.writeLinef("*%s = %s", name, val)
 			return
@@ -494,7 +496,7 @@ func (g *CodeGenerator) emitArrayAssignment(s *ast.ArrayAssignment) {
 	if !g.isRecordCopy(s.BasePos.Line, elemType, s.Value) {
 		val = g.convertTo(elemType, val, s.Value)
 	}
-	g.writeLinef("%s%s = %s", arrName, index, val)
+	g.writeLinef("%s%s = %s", arrName, index, g.fixValue(s.Array, val))
 }
 
 // ---------------------------------------------------------------------------
@@ -504,7 +506,10 @@ func (g *CodeGenerator) emitArrayAssignment(s *ast.ArrayAssignment) {
 func (g *CodeGenerator) emitSwap(s *ast.SwapStatement) {
 	a := g.emitExpr(s.Var1)
 	b := g.emitExpr(s.Var2)
-	g.writeLinef("%s, %s = %s, %s", a, b, b, a)
+	if g.goTypeForExpr(s.Var1) != g.goTypeForExpr(s.Var2) {
+		g.fail(s.BasePos.Line, "type mismatch: SWAP requires two variables of the same type")
+	}
+	g.writeLinef("%s, %s = %s, %s", a, b, g.fixValue(s.Var1, b), g.fixValue(s.Var2, a))
 }
 
 // emitMidAssign emits the MID$ statement.
@@ -512,7 +517,7 @@ func (g *CodeGenerator) emitMidAssign(s *ast.MidAssignStatement) {
 	target := g.emitExpr(s.Target)
 	length := "-1"
 	if s.Length != nil {
-		length = g.bitOperand(s.Length, g.emitExpr(s.Length))
+		length = g.notNegative(s.Length)
 	}
 	g.writeLinef("%s = rt.MidSet(%s, %s, %s, %s)", target, target, g.bitOperand(s.Start, g.emitExpr(s.Start)), length, g.emitExpr(s.Value))
 }
@@ -545,6 +550,8 @@ func (g *CodeGenerator) emitErase(s *ast.EraseStatement) {
 	for _, name := range s.Names {
 		mn := g.useArray(name, 0)
 		g.emitResetArray(mn, "ERASE")
+		typ, length := g.findDecl(mangleName(name))
+		g.fixNew(mn, typ, length, g.arrayDimsOf(mn))
 	}
 }
 
@@ -595,7 +602,9 @@ func (g *CodeGenerator) emitLabel(s *ast.LabelStatement) {
 }
 
 func (g *CodeGenerator) emitRem(s *ast.RemStatement) {
-	g.writeLinef("// %s", s.Text)
+	// Go source is UTF-8 without NUL characters and byte order marks.
+	text := strings.NewReplacer("\x00", "", "\ufeff", "").Replace(strings.ToValidUTF8(s.Text, "?"))
+	g.writeLinef("// %s", text)
 }
 
 // emitRestore emits the RESTORE statement (reset dataIdx).
@@ -622,6 +631,7 @@ func (g *CodeGenerator) emitTypeBlock(s *ast.TypeBlockStatement) {
 	}
 	g.funcWriteLine(0, "}")
 	g.funcWriteLine(0, "")
+	g.emitFixMethod(s)
 }
 
 // emitOnComputedGoto emits an ON expr GOTO t1, t2, ... as a series of if/goto.

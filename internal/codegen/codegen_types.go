@@ -116,7 +116,15 @@ func mangleName(name string) string {
 		suffix = "_dbl"
 	}
 
-	result := sanitizeGoIdent(base) + suffix
+	result := sanitizeGoIdent(base)
+	// The dot of x.pct becomes _: keep it apart from x% and other generated names.
+	for _, end := range []string{"_pct", "_lng", "_sng", "_dbl", "_str", "_lower", "_arr", recordSuffix, "_dot"} {
+		if strings.HasSuffix(result, end) {
+			result += "_dot"
+			break
+		}
+	}
+	result += suffix
 
 	// Handle Go reserved words.
 	switch result {
@@ -457,6 +465,8 @@ func (g *CodeGenerator) goTypeForExpr(expr ast.Expression) string {
 			return "float32" // emitted as float32(rng.Rnd(1))
 		case "TIMER", "FREEFILE", "ERR", "ERL", "ERADR":
 			return "float64"
+		case "CSRLIN":
+			return "int"
 		}
 		if g.isResultVar(e) {
 			return g.funcRetType
@@ -549,7 +559,7 @@ func (g *CodeGenerator) goTypeForExpr(expr ast.Expression) string {
 func goTypeForBuiltin(name string) string {
 	switch name {
 	// Integer-returning functions.
-	case "LEN", "INSTR", "ASC", "SGN", "LBOUND", "UBOUND":
+	case "LEN", "INSTR", "ASC", "SGN", "LBOUND", "UBOUND", "POS":
 		return "int"
 	// int16-returning conversion functions.
 	case "CINT", "CVI":
@@ -564,7 +574,7 @@ func goTypeForBuiltin(name string) string {
 	case "LEFT$", "RIGHT$", "MID$", "CHR$", "STR$", "HEX$", "OCT$", "BIN$",
 		"UCASE$", "LCASE$", "LTRIM$", "RTRIM$", "TRIM$", "SPACE$", "STRING$",
 		"MKI$", "MKL$", "MKS$", "MKD$", "DATE$", "TIME$", "INKEY$",
-		"COMMAND$", "ENVIRON$", "TAB", "SPC":
+		"COMMAND$", "ENVIRON$", "TAB", "SPC", "INPUT$", ast.UsingFunc:
 		return "string"
 	// float64-returning functions (the vast majority).
 	default:

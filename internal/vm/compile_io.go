@@ -21,6 +21,9 @@ func (c *Compiler) compileInput(s *ast.ReadStatement) {
 	if text != "" {
 		prompt = c.addConstant(StringVal(text))
 	}
+	if s.StayOnLine {
+		prompt = c.addConstant(StringVal(text)) | inputStay
+	}
 
 	if s.IsLineInput {
 		if len(s.Variables) != 1 || !c.isStringTarget(s.Variables[0]) {

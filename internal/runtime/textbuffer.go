@@ -28,6 +28,7 @@ type TextBuffer struct {
 	CursorR      int          // 0-based cursor row
 	CursorC      int          // 0-based cursor column
 	CurFg, CurBg byte         // current color state
+	top, bottom  int          // 0-based first and last row of the scroll region (VIEW PRINT)
 }
 
 // TextBuf is the package-level text buffer instance, created when the
@@ -43,6 +44,8 @@ func NewTextBuffer(cols, rows int) *TextBuffer {
 		Rows:  rows,
 		CurFg: 7,
 		CurBg: 0,
+
+		bottom: rows - 1,
 	}
 	tb.Cells = make([][]TextCell, rows)
 	for r := range tb.Cells {
@@ -54,7 +57,8 @@ func NewTextBuffer(cols, rows int) *TextBuffer {
 	return tb
 }
 
-// Clear resets all cells to spaces and moves the cursor to the top-left.
+// Clear resets all cells to spaces and moves the cursor to the top-left of the
+// scroll region.
 func (tb *TextBuffer) Clear() {
 	tb.mu.Lock()
 	defer tb.mu.Unlock()
@@ -63,8 +67,29 @@ func (tb *TextBuffer) Clear() {
 			tb.Cells[r][c] = TextCell{Char: ' ', Fg: tb.CurFg, Bg: tb.CurBg}
 		}
 	}
-	tb.CursorR = 0
+	tb.CursorR = tb.top
 	tb.CursorC = 0
+}
+
+// clearRegion resets the cells of the scroll region to spaces.
+func (tb *TextBuffer) clearRegion() {
+	tb.mu.Lock()
+	defer tb.mu.Unlock()
+	for _, row := range tb.Cells[tb.top : tb.bottom+1] {
+		for c := range row {
+			row[c] = TextCell{Char: ' ', Fg: tb.CurFg, Bg: tb.CurBg}
+		}
+	}
+}
+
+// setRegion limits scrolling to the 0-based rows top to bottom and moves the
+// cursor to the start of the first one.
+func (tb *TextBuffer) setRegion(top, bottom int) {
+	tb.mu.Lock()
+	defer tb.mu.Unlock()
+	tb.top = min(max(top, 0), tb.Rows-1)
+	tb.bottom = min(max(bottom, tb.top), tb.Rows-1)
+	tb.CursorR, tb.CursorC = tb.top, 0
 }
 
 // SetCursor moves the cursor to the given 0-based row and column.
@@ -107,12 +132,7 @@ func (tb *TextBuffer) PutChar(ch byte) {
 func (tb *TextBuffer) putCharLocked(ch byte) {
 	switch ch {
 	case '\n':
-		tb.CursorC = 0
-		tb.CursorR++
-		if tb.CursorR >= tb.Rows {
-			tb.scrollUpLocked()
-			tb.CursorR = tb.Rows - 1
-		}
+		tb.nextRowLocked()
 	case '\r':
 		tb.CursorC = 0
 	case '\t':
@@ -124,12 +144,7 @@ func (tb *TextBuffer) putCharLocked(ch byte) {
 			tb.CursorC++
 		}
 		if tb.CursorC >= tb.Cols {
-			tb.CursorC = 0
-			tb.CursorR++
-			if tb.CursorR >= tb.Rows {
-				tb.scrollUpLocked()
-				tb.CursorR = tb.Rows - 1
-			}
+			tb.nextRowLocked()
 		}
 	case '\b':
 		// Backspace: move cursor back one column.
@@ -144,12 +159,7 @@ func (tb *TextBuffer) putCharLocked(ch byte) {
 		}
 		tb.CursorC++
 		if tb.CursorC >= tb.Cols {
-			tb.CursorC = 0
-			tb.CursorR++
-			if tb.CursorR >= tb.Rows {
-				tb.scrollUpLocked()
-				tb.CursorR = tb.Rows - 1
-			}
+			tb.nextRowLocked()
 		}
 	}
 }
@@ -168,6 +178,7 @@ func (tb *TextBuffer) renderCellToFB(row, col int, ch, fg, bg byte) {
 	if s == nil || s.Framebuffer == nil {
 		return
 	}
+	fg, bg = s.textColors(fg, bg)
 	// Calculate character cell height: screenHeight / textRows.
 	// QBasic uses different font heights per mode (e.g. 14px for SCREEN 9,
 	// 8px for SCREEN 13). We scale the 8×16 font to fit.
@@ -182,6 +193,17 @@ func (tb *TextBuffer) renderCellToFB(row, col int, ch, fg, bg byte) {
 	DrawCharToFramebuffer(s.Framebuffer, s.Width, s.Height, px, py, charH, ch, fg, bg)
 }
 
+// textColors limits the colors of a text cell to the colors of the mode, so that
+// the default color 7 is visible in modes with 2 or 4 colors.
+func (s *Screen) textColors(fg, bg byte) (byte, byte) {
+	last := byte(s.Colors - 1)
+	visible := min(fg, last)
+	if bg > last || bg == visible && bg != fg {
+		bg = 0
+	}
+	return visible, bg
+}
+
 // PutString writes a string of characters to the buffer.
 func (tb *TextBuffer) PutString(s string) {
 	tb.mu.Lock()
@@ -191,14 +213,52 @@ func (tb *TextBuffer) PutString(s string) {
 	}
 }
 
-// scrollUpLocked shifts all rows up by one and clears the bottom row.
+// nextRowLocked moves the cursor to the start of the next row. In the last row of
+// the scroll region the region scrolls instead.
+func (tb *TextBuffer) nextRowLocked() {
+	tb.CursorC = 0
+	if tb.CursorR == tb.bottom {
+		tb.scrollUpLocked()
+	} else if tb.CursorR < tb.Rows-1 {
+		tb.CursorR++
+	}
+}
+
+// scrollUpLocked shifts the rows of the scroll region up by one and clears the
+// last one, in the cells and in the framebuffer.
 func (tb *TextBuffer) scrollUpLocked() {
-	for r := 1; r < tb.Rows; r++ {
+	for r := tb.top + 1; r <= tb.bottom; r++ {
 		copy(tb.Cells[r-1], tb.Cells[r])
 	}
-	// Clear the bottom row.
-	bottom := tb.Cells[tb.Rows-1]
+	bottom := tb.Cells[tb.bottom]
 	for c := range bottom {
 		bottom[c] = TextCell{Char: ' ', Fg: tb.CurFg, Bg: tb.CurBg}
+	}
+	tb.scrollFB()
+}
+
+// scrollFB moves the pixels of the scroll region up by one text row. Like
+// renderCellToFB, it does nothing without a graphics mode in the window.
+func (tb *TextBuffer) scrollFB() {
+	if gfxTextMode.Load() || !gfxActive.Load() {
+		return
+	}
+	gfxMu.Lock()
+	defer gfxMu.Unlock()
+	s := CurrentScreen
+	if s == nil || s.Framebuffer == nil {
+		return
+	}
+	_, bg := s.textColors(tb.CurFg, tb.CurBg)
+	charH := max(s.Height/tb.Rows, 1)
+	end := min((tb.bottom+1)*charH, s.Height)
+	for y := tb.top * charH; y < end; y++ {
+		if y+charH < end {
+			copy(s.Framebuffer[y], s.Framebuffer[y+charH])
+			continue
+		}
+		for x := range s.Framebuffer[y] {
+			s.Framebuffer[y][x] = bg
+		}
 	}
 }

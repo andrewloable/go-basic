@@ -221,6 +221,16 @@ func evalConst(expr ast.Expression) (int64, bool) {
 			return l & r, true
 		case "OR":
 			return l | r, true
+		case "XOR":
+			return l ^ r, true
+		case "\\", "MOD":
+			if r == 0 {
+				return 0, false
+			}
+			if e.Operator == "\\" {
+				return l / r, true
+			}
+			return l % r, true
 		case "=":
 			return basicBool(l == r), true
 		case "<>":

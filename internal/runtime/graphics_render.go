@@ -3,10 +3,13 @@ package runtime
 import (
 	"fmt"
 	"image/color"
+	"math"
 	"os"
 	goruntime "runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
@@ -305,6 +308,9 @@ type gfxStartRequest struct {
 	ready               chan struct{}
 }
 
+// runGame is ebiten.RunGame, except in tests.
+var runGame = ebiten.RunGame
+
 // startGraphicsWindow launches the Ebitengine window on the main OS thread.
 // Called once and blocks for the entire program lifetime.
 func startGraphicsWindow(req gfxStartRequest) {
@@ -319,8 +325,11 @@ func startGraphicsWindow(req gfxStartRequest) {
 	gfxActive.Store(true)
 	close(req.ready)
 
-	if err := ebiten.RunGame(game); err != nil {
-		// Termination is normal when gfxExiting is set.
+	// The normal end, ebiten.Termination, is no error here.
+	if err := runGame(game); err != nil {
+		RestoreTerminal()
+		fmt.Fprintln(os.Stderr, "graphics window:", err)
+		os.Exit(1)
 	}
 }
 
@@ -445,12 +454,44 @@ func SetPaletteEntry(index int, r, g, b uint8) {
 // This is the standard QBasic PALETTE statement: PALETTE index, egaColor.
 // EGA colors encode 2-bit RGB values in the format: xxRGBrgb
 // where R,G,B are high bits and r,g,b are low bits.
+// In the VGA modes 11 to 13 the color is red + 256*green + 65536*blue, each from
+// 0 to 63; another value is error 5.
 func PaletteRemap(index, egaColor int) {
-	if egaColor < 0 || egaColor > 63 {
+	if egaColor < 0 {
+		return
+	}
+	if CurrentScreen.Mode >= 11 {
+		r, g, b := egaColor&0xFF, egaColor>>8&0xFF, egaColor>>16
+		if max(r, g, b) > 63 {
+			Raise(5)
+		}
+		SetPaletteEntry(index, uint8(r*255/63), uint8(g*255/63), uint8(b*255/63))
+		return
+	}
+	if egaColor > 63 {
 		return
 	}
 	r, g, b := egaToRGB(egaColor)
 	SetPaletteEntry(index, r, g, b)
+}
+
+// PaletteUsing implements PALETTE USING: arr has a color for each attribute of
+// the mode, and -1 leaves an attribute unchanged. A too small array is error 5.
+func PaletteUsing[T SpriteElement](arr []T) {
+	n := CurrentScreen.Colors
+	if len(arr) < n {
+		Raise(5)
+	}
+	for i, v := range arr[:n] {
+		PaletteRemap(i, int(math.RoundToEven(float64(v))))
+	}
+}
+
+// PaletteReset restores the default palette (PALETTE without arguments).
+func PaletteReset() {
+	gfxMu.Lock()
+	defer gfxMu.Unlock()
+	CurrentScreen.Palette = defaultPalette(CurrentScreen.Colors)
 }
 
 // egaToRGB converts a 6-bit EGA color number (0-63) to 8-bit RGB.
@@ -487,27 +528,32 @@ func IsGraphicsWindowOpen() bool {
 // GraphicsReadLine reads a full line from the Ebitengine key buffer (blocking).
 // Used by INPUT/LINE INPUT when the graphics window is open and stdin is unavailable.
 // Supports basic line editing: printable chars, backspace, enter.
-func GraphicsReadLine() string {
+func GraphicsReadLine() string { return graphicsReadLine(true) }
+
+// graphicsReadLine is GraphicsReadLine; newline tells if Enter moves the cursor.
+func graphicsReadLine(newline bool) string {
 	var buf []byte
 	for {
 		select {
 		case k := <-gfxKeyBuf:
 			if k == "\r" || k == "\n" {
-				fmt.Println() // echo newline
+				if newline {
+					writeScreen("\n") // echo newline
+				}
 				return string(buf)
 			}
 			if k == "\x08" || k == "\x7f" {
 				// Backspace
 				if len(buf) > 0 {
-					buf = buf[:len(buf)-1]
-					if tb := TextBuf.Load(); tb != nil && IsTextWriterActive() {
-						// Text writer active: move cursor back, overwrite with space, move back.
-						tb.PutChar('\b')
-						tb.PutChar(' ')
-						tb.PutChar('\b')
-					} else {
-						fmt.Print("\x08 \x08") // erase character on terminal
+					_, size := utf8.DecodeLastRune(buf)
+					buf = buf[:len(buf)-size]
+					// The text buffer has a cell for each byte, a terminal for each
+					// character.
+					cells := 1
+					if IsTextWriterActive() {
+						cells = size
 					}
+					writeScreen(strings.Repeat("\b \b", cells))
 				}
 				continue
 			}
@@ -517,7 +563,7 @@ func GraphicsReadLine() string {
 			}
 			// Printable character
 			buf = append(buf, k...)
-			fmt.Print(k) // echo (goes to text buffer via pipe when text writer is active)
+			writeScreen(k) // echo
 		}
 	}
 }

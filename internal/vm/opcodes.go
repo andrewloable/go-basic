@@ -427,6 +427,11 @@ const (
 	// restores.
 	OpEnter
 
+	// OpRefArg makes a parameter of the next OpCall another name of the variable or
+	// the array element in the operand.  See references.go.
+	// Stack effect: [index..., parameter, kind] → []
+	OpRefArg
+
 	// OpParamChanged pushes -1 if the procedure that just returned has changed the
 	// parameter named by the operand, else 0.  Stack effect: [] → [-1 or 0]
 	OpParamChanged
@@ -544,6 +549,7 @@ var opNames = map[Opcode]string{
 	OpBindArray:       "BIND_ARRAY",
 	OpStoreParam:      "STORE_PARAM",
 	OpEnter:           "ENTER",
+	OpRefArg:          "REF_ARG",
 	OpParamChanged:    "PARAM_CHANGED",
 	OpLoadParam:       "LOAD_PARAM",
 

@@ -48,14 +48,19 @@
 //	B — prefix: move without drawing (blank move)
 //	N — prefix: draw but return pen to starting position
 //	C n — set drawing colour index
-//	S n — set scale factor
-//	A n — set rotation (0-3 = 0°/90°/180°/270°)
+//	S n — set scale factor (n/4: 4 = normal)
+//	A n — set rotation (0-3 = 0°/90°/180°/270° counter-clockwise)
+//	TA n — set rotation in degrees (-360 to 360)
+//	P paint,border — flood-fill at the pen
 
 package runtime
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
+	"math/bits"
+	"reflect"
 	"strconv"
 	"strings"
 	"unicode"
@@ -90,9 +95,9 @@ type Screen struct {
 	// Text scrolling viewport (0,0 = full screen)
 	TextTop, TextBottom int
 	// Draw GML state
-	DrawColor byte // current draw color (set by Draw "Cn")
-	DrawScale int  // draw scale (default 1)
-	DrawAngle int  // draw angle 0-3 (0=0°,1=90°,2=180°,3=270°)
+	DrawColor byte // current draw color (set by Draw "Cn" and by COLOR)
+	DrawScale int  // draw scale in quarters of a pixel (default 4)
+	DrawAngle int  // draw angle in degrees, counter-clockwise
 	FgColor   byte // foreground color set by COLOR statement (default 15 for screen modes)
 	BgColor   byte // background color set by COLOR statement (default 0)
 }
@@ -121,7 +126,7 @@ func defaultPalette(nColors int) []Color {
 	}
 	switch nColors {
 	case 2:
-		return cga16[:2]
+		return []Color{cga16[0], cga16[15]}
 	case 4:
 		// CGA mode 1 default palette (cyan/magenta/white on black)
 		return []Color{
@@ -156,7 +161,7 @@ func allocFramebuffer(w, h int) [][]byte {
 
 // CurrentScreen holds the active screen mode. Default is text mode 0 (no framebuffer).
 // Only the BASIC goroutine changes it; see gfxMu for the other goroutines.
-var CurrentScreen = &Screen{Mode: 0, Width: 80, Height: 25, Colors: 16, DrawScale: 1}
+var CurrentScreen = &Screen{Mode: 0, Width: 80, Height: 25, Colors: 16, DrawScale: 4}
 
 // ScreenMode activates the given BASIC SCREEN mode.
 //
@@ -188,14 +193,19 @@ func ScreenMode(mode int) {
 		}
 		return
 	}
-	Out.ResetColumn(0)
+	syncText() // the text before belongs to the old screen
+	Out.setScreen(spec.w / 8)
+	if mode == 0 {
+		Out.setScreen(screenWidth)
+	}
 	s := &Screen{
 		Mode:      mode,
 		Width:     spec.w,
 		Height:    spec.h,
 		Colors:    spec.c,
 		Palette:   defaultPalette(spec.c),
-		DrawScale: 1,
+		DrawColor: byte(spec.c - 1),
+		DrawScale: 4,
 		FgColor:   byte(spec.c - 1), // default foreground: highest palette index (e.g. 15 for 16-color)
 		BgColor:   0,
 	}
@@ -269,6 +279,15 @@ func clearFramebuffer() {
 	}
 }
 
+// clearRows fills the pixel rows y1 to y2-1 with color index 0. It locks gfxMu.
+func clearRows(y1, y2 int) {
+	gfxMu.Lock()
+	defer gfxMu.Unlock()
+	for y := y1; y < y2; y++ {
+		clear(CurrentScreen.Framebuffer[y])
+	}
+}
+
 // clearViewport fills the graphics viewport, or the whole screen when there is
 // none, with color index 0. It locks gfxMu.
 func clearViewport() {
@@ -296,15 +315,13 @@ func (s *Screen) centreLastPoint() {
 	s.lastExact = false
 }
 
-// clampByte converts a float64 to a byte, clamping to [0, 255].
-func clampByte(v float64) byte {
+// colorIndex converts the color argument of a drawing statement to a palette
+// index: it is rounded, and taken modulo the number of colors of the mode.
+func colorIndex(v float64) byte {
 	if v < 0 {
 		return 0
 	}
-	if v > 255 {
-		return 255
-	}
-	return byte(v)
+	return byte(int64(math.RoundToEven(v)) % int64(CurrentScreen.Colors))
 }
 
 // pset is an internal helper that sets a pixel with bounds and viewport checking.
@@ -341,6 +358,13 @@ func pset(x, y int, color byte) {
 // of a pixel. This made it extremely fast on the integer-only hardware of the
 // 1980s and it is still the standard algorithm for rasterising lines.
 func bresenhamLine(x0, y0, x1, y1 int, color byte) {
+	styledLine(x0, y0, x1, y1, color, 0xFFFF)
+}
+
+// styledLine is bresenhamLine with a pattern: the highest bit of style belongs
+// to the first pixel, and a 0 bit leaves the pixel as it is. It returns the
+// pattern for the pixel after the line.
+func styledLine(x0, y0, x1, y1 int, color byte, style uint16) uint16 {
 	dx := x1 - x0
 	if dx < 0 {
 		dx = -dx
@@ -359,9 +383,12 @@ func bresenhamLine(x0, y0, x1, y1 int, color byte) {
 	}
 	err := dx - dy
 	for {
-		pset(x0, y0, color)
+		if style&0x8000 != 0 {
+			pset(x0, y0, color)
+		}
+		style = bits.RotateLeft16(style, 1)
 		if x0 == x1 && y0 == y1 {
-			break
+			return style
 		}
 		e2 := 2 * err
 		if e2 > -dy {
@@ -380,7 +407,7 @@ func Pset(x, y, color float64) {
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
 	ix, iy := toScreen(x, y)
-	pset(ix, iy, clampByte(color))
+	pset(ix, iy, colorIndex(color))
 	setLastPoint(x, y)
 }
 
@@ -433,6 +460,7 @@ func SetGraphicsColor(fg, bg int) {
 	s := CurrentScreen
 	if fg >= 0 && fg < s.Colors {
 		s.FgColor = byte(fg)
+		s.DrawColor = byte(fg)
 	}
 	if bg >= 0 && bg < s.Colors {
 		s.BgColor = byte(bg)
@@ -452,25 +480,31 @@ func GetBackgroundColor() float64 {
 
 // DrawLine draws a line or box. boxMode is "", "B", or "BF".
 // Named DrawLine to avoid conflict with Go's bufio.Scanner line reading.
-func DrawLine(x1, y1, x2, y2, color float64, boxMode string) {
+// style is the optional 16-bit pattern of a line or box, see styledLine. The
+// pattern goes on from one side of a box to the next. BF ignores it.
+func DrawLine(x1, y1, x2, y2, color float64, boxMode string, style ...int) {
+	pattern := uint16(0xFFFF)
+	if len(style) > 0 {
+		pattern = uint16(style[0])
+	}
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
 	ix1, iy1 := toScreen(x1, y1)
 	ix2, iy2 := toScreen(x2, y2)
-	c := clampByte(color)
+	c := colorIndex(color)
 	setLastPoint(x2, y2)
 
 	switch boxMode {
 	case "":
 		// Bresenham line
-		bresenhamLine(ix1, iy1, ix2, iy2, c)
+		styledLine(ix1, iy1, ix2, iy2, c, pattern)
 
 	case "B":
 		// Rectangle outline: draw 4 sides
-		bresenhamLine(ix1, iy1, ix2, iy1, c) // top
-		bresenhamLine(ix2, iy1, ix2, iy2, c) // right
-		bresenhamLine(ix2, iy2, ix1, iy2, c) // bottom
-		bresenhamLine(ix1, iy2, ix1, iy1, c) // left
+		pattern = styledLine(ix1, iy1, ix2, iy1, c, pattern) // top
+		pattern = styledLine(ix2, iy1, ix2, iy2, c, pattern) // right
+		pattern = styledLine(ix2, iy2, ix1, iy2, c, pattern) // bottom
+		styledLine(ix1, iy2, ix1, iy1, c, pattern)           // left
 
 	case "BF":
 		// Filled rectangle
@@ -495,7 +529,8 @@ func DrawLine(x1, y1, x2, y2, color float64, boxMode string) {
 }
 
 // Circle draws an ellipse or arc.
-// aspect: 1.0 = circle, <1 = wide ellipse, >1 = tall ellipse. The generated code
+// aspect: 1.0 = circle, <1 = wide ellipse, >1 = tall ellipse. The radius is the
+// longer one: the x radius up to an aspect of 1, the y radius above. The generated code
 // passes 1 when the program gives no aspect. BASIC computes that default from the
 // screen mode, because DOS pixels were not square; they are square here.
 // start/end are in radians, counter-clockwise; 0,0 means full circle. A negative
@@ -505,7 +540,7 @@ func Circle(x, y, radius, color, start, end, aspect float64) {
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
 	cx, cy := toScreen(x, y)
-	c := clampByte(color)
+	c := colorIndex(color)
 	setLastPoint(x, y)
 	if s := CurrentScreen; s.WindowActive {
 		// The radius is measured along the x axis.
@@ -515,6 +550,9 @@ func Circle(x, y, radius, color, start, end, aspect float64) {
 
 	rx := radius
 	ry := radius * aspect
+	if aspect > 1 {
+		rx, ry = radius/aspect, radius
+	}
 
 	if start == 0 && end == 0 {
 		// Full ellipse using midpoint algorithm
@@ -610,15 +648,18 @@ func plotCirclePoints(cx, cy, x, y int, color byte) {
 func Paint(x, y, fillColor, borderColor float64) {
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
-	s := CurrentScreen
-	fb := s.Framebuffer
-	if fb == nil {
+	if CurrentScreen.Framebuffer == nil {
 		return
 	}
 	startX, startY := toScreen(x, y)
 	setLastPoint(x, y)
-	fc := clampByte(fillColor)
-	bc := clampByte(borderColor)
+	floodFill(startX, startY, colorIndex(fillColor), colorIndex(borderColor))
+}
+
+// floodFill is Paint for a framebuffer position. The caller holds gfxMu.
+func floodFill(startX, startY int, fc, bc byte) {
+	s := CurrentScreen
+	fb := s.Framebuffer
 
 	// Bounds check start position
 	if startY < 0 || startY >= len(fb) || startX < 0 || startX >= len(fb[startY]) {
@@ -666,15 +707,12 @@ func Paint(x, y, fillColor, borderColor float64) {
 	}
 }
 
-// rotateDirection applies the current DrawAngle rotation to a direction vector.
-// angle: 0=0°, 1=90°, 2=180°, 3=270°
+// rotateDirection turns a vector counter-clockwise by an angle in degrees. The y
+// axis of the screen points down.
 func rotateDirection(dx, dy, angle int) (int, int) {
-	for i := 0; i < angle; i++ {
-		// Rotate 90° clockwise: (dx,dy) -> (dy, -dx) but in screen coords (y increases down)
-		// 90° CCW in screen space (matching BASIC DRAW spec): (dx,dy) -> (-dy, dx)
-		dx, dy = -dy, dx
-	}
-	return dx, dy
+	sin, cos := math.Sincos(float64(angle) * math.Pi / 180)
+	x, y := float64(dx), float64(dy)
+	return int(math.Round(x*cos + y*sin)), int(math.Round(y*cos - x*sin))
 }
 
 // Draw executes a GML (Graphics Macro Language) command string.
@@ -689,12 +727,12 @@ func Draw(cmd string) {
 	s.lastExact = false // the pen moves in screen pixels
 
 	i := 0
-	upper := strings.ToUpper(cmd)
+	upper := strings.ToUpper(strings.ReplaceAll(cmd, " ", "")) // blanks have no meaning
 	n := len(upper)
 
 	for i < n {
-		// Skip whitespace
-		if upper[i] == ' ' || upper[i] == ';' || upper[i] == ',' {
+		// Skip separators
+		if upper[i] == ';' || upper[i] == ',' {
 			i++
 			continue
 		}
@@ -726,9 +764,13 @@ func Draw(cmd string) {
 		i++
 
 		// Parse optional number argument.
-		// For 'M', consume digits/sign/comma to capture "x,y".
+		// For 'M' and 'P', consume digits/sign/comma to capture "x,y".
 		numStr := ""
-		if ch == 'M' {
+		turn := ch == 'T' && i < n && upper[i] == 'A'
+		if turn {
+			i++ // TA
+		}
+		if ch == 'M' || ch == 'P' {
 			// Consume optional leading sign + digits, then comma, then digits
 			for i < n && (upper[i] == '-' || upper[i] == '+' || (upper[i] >= '0' && upper[i] <= '9') || upper[i] == ',') {
 				numStr += string(upper[i])
@@ -746,8 +788,8 @@ func Draw(cmd string) {
 			// Set color
 			if numStr != "" {
 				v, err := strconv.Atoi(numStr)
-				if err == nil && v >= 0 && v <= 255 {
-					s.DrawColor = byte(v)
+				if err == nil && v >= 0 {
+					s.DrawColor = colorIndex(float64(v))
 				}
 			}
 
@@ -765,8 +807,26 @@ func Draw(cmd string) {
 			if numStr != "" {
 				v, err := strconv.Atoi(numStr)
 				if err == nil {
-					s.DrawAngle = v & 3 // clamp to 0-3
+					s.DrawAngle = (v & 3) * 90
 				}
+			}
+
+		case 'T':
+			// Set angle in degrees
+			if v, err := strconv.Atoi(numStr); turn && err == nil {
+				if v < -360 || v > 360 {
+					Raise(5)
+				}
+				s.DrawAngle = v
+			}
+
+		case 'P':
+			// Paint: "Ppaint,border"
+			paint, border, _ := strings.Cut(numStr, ",")
+			fc, errF := strconv.Atoi(paint)
+			bc, errB := strconv.Atoi(border)
+			if errF == nil && errB == nil {
+				floodFill(s.CursorX, s.CursorY, colorIndex(float64(fc)), colorIndex(float64(bc)))
 			}
 
 		case 'M':
@@ -786,8 +846,9 @@ func Draw(cmd string) {
 					oldX, oldY := s.CursorX, s.CursorY
 					var newX, newY int
 					if relative {
-						newX = s.CursorX + xv*s.DrawScale
-						newY = s.CursorY + yv*s.DrawScale
+						dx, dy := rotateDirection(xv*s.DrawScale/4, yv*s.DrawScale/4, s.DrawAngle)
+						newX = s.CursorX + dx
+						newY = s.CursorY + dy
 					} else {
 						newX = xv
 						newY = yv
@@ -818,7 +879,7 @@ func Draw(cmd string) {
 					steps = v
 				}
 			}
-			steps *= s.DrawScale
+			steps = steps * s.DrawScale / 4
 
 			// Base direction vectors (before angle rotation)
 			// U=up, D=down, L=left, R=right
@@ -847,10 +908,10 @@ func Draw(cmd string) {
 			}
 
 			// Apply angle rotation
-			dx, dy = rotateDirection(dx, dy, s.DrawAngle)
+			dx, dy = rotateDirection(dx*steps, dy*steps, s.DrawAngle)
 
-			newX := s.CursorX + dx*steps
-			newY := s.CursorY + dy*steps
+			newX := s.CursorX + dx
+			newY := s.CursorY + dy
 
 			oldX, oldY := s.CursorX, s.CursorY
 			if !noDraw {
@@ -895,14 +956,16 @@ func setViewPort(x1, y1, x2, y2, fillColor, borderColor float64, relative bool) 
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
 	s := CurrentScreen
-	ViewReset() // the corners are screen coordinates, and the border is not clipped
-
 	// The corners are pixels, not logical coordinates of WINDOW.
 	ix1, ix2 := roundCoord(math.Min(x1, x2)), roundCoord(math.Max(x1, x2))
 	iy1, iy2 := roundCoord(math.Min(y1, y2)), roundCoord(math.Max(y1, y2))
+	if s.Framebuffer != nil && (ix1 < 0 || iy1 < 0 || ix2 >= s.Width || iy2 >= s.Height) {
+		Raise(5)
+	}
+	ViewReset() // the border is not clipped
 
 	if fillColor >= 0 {
-		fc := clampByte(fillColor)
+		fc := colorIndex(fillColor)
 		for row := iy1; row <= iy2; row++ {
 			for col := ix1; col <= ix2; col++ {
 				pset(col, row, fc)
@@ -911,7 +974,7 @@ func setViewPort(x1, y1, x2, y2, fillColor, borderColor float64, relative bool) 
 	}
 
 	if borderColor >= 0 {
-		bc := clampByte(borderColor)
+		bc := colorIndex(borderColor)
 		bresenhamLine(ix1-1, iy1-1, ix2+1, iy1-1, bc) // top
 		bresenhamLine(ix2+1, iy1-1, ix2+1, iy2+1, bc) // right
 		bresenhamLine(ix2+1, iy2+1, ix1-1, iy2+1, bc) // bottom
@@ -1072,13 +1135,19 @@ func maxTextRow() int {
 	return 25
 }
 
-// ViewPrint sets the text scrolling viewport (top/bottom row numbers).
+// ViewPrint sets the text scrolling viewport (top/bottom row numbers). In the
+// window it also moves the cursor to the first row of it.
 func ViewPrint(top, bottom float64) {
 	if int(top) < 1 || int(bottom) < int(top) || int(bottom) > maxTextRow() {
 		Raise(5)
 	}
 	CurrentScreen.TextTop = int(top)
 	CurrentScreen.TextBottom = int(bottom)
+	if IsTextWriterActive() {
+		syncText()
+		writeScreen(fmt.Sprintf("\033[%d;%dr", int(top), int(bottom)))
+		Out.ResetColumn(0)
+	}
 }
 
 // screenPlaneInfo returns the bits-per-pixel-per-plane and number of planes
@@ -1117,7 +1186,7 @@ func screenPlaneInfo() (bppPerPlane int, planes int) {
 //	          for each row: plane0 bytes, plane1 bytes, ..., planeN bytes
 //	          each plane's row data is padded to byte boundary
 //
-// The slice is automatically grown if needed. An array of another element type
+// A too small array is error 5. An array of another element type
 // holds the same bytes.
 func GraphicsGet[T SpriteElement](fx1, fy1, fx2, fy2 float64, arr *[]T) {
 	if arr == nil {
@@ -1136,7 +1205,7 @@ func GraphicsGet[T SpriteElement](fx1, fy1, fx2, fy2 float64, arr *[]T) {
 		raw = append(raw, 0)
 	}
 	if len(*arr) < needed {
-		*arr = make([]T, needed)
+		Raise(5)
 	}
 	_, _ = binary.Decode(raw, binary.LittleEndian, (*arr)[:needed])
 }
@@ -1350,4 +1419,95 @@ func graphicsPut(fx, fy float64, arr []int32, action string) {
 			}
 		}
 	}
+}
+
+// spriteElements returns the elements of an array with two or more dimensions
+// in the order of BASIC: the first subscript changes fastest.
+func spriteElements[T SpriteElement](arr reflect.Value) []*T {
+	n := arr.Len()
+	var elems []*T
+	if arr.Type().Elem().Kind() != reflect.Slice {
+		for i := range n {
+			elems = append(elems, arr.Index(i).Addr().Interface().(*T))
+		}
+		return elems
+	}
+	rows := make([][]*T, n)
+	for i := range rows {
+		rows[i] = spriteElements[T](arr.Index(i))
+	}
+	for k := 0; n > 0 && k < len(rows[0]); k++ {
+		for _, row := range rows {
+			elems = append(elems, row[k])
+		}
+	}
+	return elems
+}
+
+// spritePart returns the elements of arr, a slice of slices, from the element
+// with the given Go index on, or all without an index.
+func spritePart[T SpriteElement](arr any, index []int) []*T {
+	v := reflect.ValueOf(arr)
+	elems := spriteElements[T](v)
+	offset, stride := 0, 1
+	for _, i := range index {
+		if v.Kind() != reflect.Slice || i < 0 || i >= v.Len() {
+			Raise(9)
+		}
+		offset += i * stride
+		stride *= v.Len()
+		v = v.Index(i)
+	}
+	return elems[offset:]
+}
+
+// GraphicsGetMulti is GraphicsGet for an array with two or more dimensions. The
+// sprite starts at the element with the given Go index, or at the first one.
+func GraphicsGetMulti[T SpriteElement](x1, y1, x2, y2 float64, arr any, index ...int) {
+	part := spritePart[T](arr, index)
+	data := make([]T, len(part))
+	for i, p := range part {
+		data[i] = *p
+	}
+	GraphicsGet(x1, y1, x2, y2, &data)
+	for i, p := range part {
+		*p = data[i]
+	}
+}
+
+// GraphicsPutMulti is GraphicsPut for such an array.
+func GraphicsPutMulti[T SpriteElement](x, y float64, arr any, action string, index ...int) {
+	GraphicsPut(x, y, SpriteValues[T](arr, index...), action)
+}
+
+// SpriteValues returns the values of such an array, from the element with the
+// given Go index on, in the order of BASIC.
+func SpriteValues[T SpriteElement](arr any, index ...int) []T {
+	part := spritePart[T](arr, index)
+	data := make([]T, len(part))
+	for i, p := range part {
+		data[i] = *p
+	}
+	return data
+}
+
+// SpriteFromOne returns arr, a slice of slices, without the elements that have a
+// subscript 0: with OPTION BASE 1 they do not exist. The others are shared.
+func SpriteFromOne(arr any) any {
+	var from func(v reflect.Value) reflect.Value
+	from = func(v reflect.Value) reflect.Value {
+		if v.Len() == 0 {
+			return v
+		}
+		v = v.Slice(1, v.Len())
+		if v.Type().Elem().Kind() != reflect.Slice {
+			return v
+		}
+		rows := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+		for i := range v.Len() {
+			rows.Index(i).Set(from(v.Index(i)))
+		}
+		return rows
+	}
+	return from(reflect.ValueOf(arr)).Interface()
 }

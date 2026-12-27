@@ -107,7 +107,12 @@ func (c *Compiler) compileDimDecl(d ast.DimDecl, keepStatic bool, line int) {
 	name := d.Name + d.TypeSuffix
 	idx := c.getVarIndex(name)
 	c.declareType(idx, d.ElementType)
+	c.declareFixed(idx, d)
 	if len(d.Dimensions) == 0 {
+		c.fixedLength(idx, line) // its CONST may be one of this procedure
+		if c.proc != nil {
+			delete(c.constMap, strings.ToUpper(name)) // hidden by the variable
+		}
 		return
 	}
 	if rec := c.recVars[idx]; rec != "" {
@@ -122,8 +127,10 @@ func (c *Compiler) compileDimDecl(d ast.DimDecl, keepStatic bool, line int) {
 
 func (c *Compiler) compileDimArray(d ast.DimDecl, idx int32, keepStatic bool, line int) {
 	hasLower := c.optionBase != 0
+	dynamic := !keepStatic || d.IsDynamic
 	for _, dim := range d.Dimensions {
 		hasLower = hasLower || dim.Lower != nil
+		dynamic = dynamic || !c.isConstExpr(dim.Lower, false) || !c.isConstExpr(dim.Upper, false)
 	}
 	for _, dim := range d.Dimensions {
 		if dim.Lower != nil {
@@ -154,7 +161,11 @@ func (c *Compiler) compileDimArray(d ast.DimDecl, idx int32, keepStatic bool, li
 	if hasLower {
 		operand |= dimLower
 	}
+	if dynamic {
+		operand |= dimDynamic
+	}
 	c.emit(op, operand, line)
+	c.emitFixArray(idx, line)
 }
 
 // ---------------------------------------------------------------------------
@@ -264,7 +275,15 @@ func (c *Compiler) compileSwap(s *ast.SwapStatement) {
 	ref1, ok1 := c.compileRefArg(s.Var1, line)
 	ref2, ok2 := c.compileRefArg(s.Var2, line)
 	if !ok1 || !ok2 {
+		if c.recordOf(s.Var1) != c.recordOf(s.Var2) {
+			c.addError("type mismatch: SWAP requires two variables of the same type at line %d", line)
+			return
+		}
 		c.addError("SWAP requires two variables at line %d", line)
+		return
+	}
+	if c.valueType(ref1.target) != c.valueType(ref2.target) {
+		c.addError("type mismatch: SWAP requires two variables of the same type at line %d", line)
 		return
 	}
 	// The stack holds [val1, val2]: store them in reverse order.

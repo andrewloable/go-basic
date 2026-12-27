@@ -151,7 +151,7 @@ func (g *CodeGenerator) constType(s *ast.ConstStatement) string {
 func isBuiltinIdent(name string) bool {
 	switch name {
 	case "RND", "TIMER", "INKEY$", "DATE$", "TIME$", "ERR", "ERL", "ERADR",
-		"COMMAND$", "FREEFILE":
+		"COMMAND$", "FREEFILE", "CSRLIN":
 		return true
 	}
 	return false
@@ -162,7 +162,7 @@ func isBuiltinIdent(name string) bool {
 // variable with the value 0.
 func isUnsupportedIdent(name string) bool {
 	switch name {
-	case "CSRLIN", "MTIMER", "INSTAT", "ENDMEM", "ERDEV", "ERDEV$":
+	case "MTIMER", "INSTAT", "ENDMEM", "ERDEV", "ERDEV$":
 		return true
 	}
 	return false
@@ -260,8 +260,12 @@ func (g *CodeGenerator) enterScope(params []ast.Parameter, body []ast.Statement)
 			}
 		}
 	}
-	if !g.inSubOrFunc {
-		g.addDimNames(body, g.procLocal)
+	dimmed := make(map[string]bool)
+	g.addDimNames(body, dimmed)
+	for name := range dimmed {
+		if !g.inSubOrFunc || g.constNames[name] { // a DIM hides a constant
+			g.procLocal[name] = true
+		}
 	}
 	for name := range g.packageVarSet {
 		if !g.hidden(name) {
@@ -269,11 +273,11 @@ func (g *CodeGenerator) enterScope(params []ast.Parameter, body []ast.Statement)
 			g.hoistedSet[name] = true
 		}
 	}
-	for _, p := range params {
+	for i, p := range params {
 		name, goT := mangleName(p.Name), g.goTypeForParamType(p.Type, p.Name)
 		if p.IsArray {
 			name = g.arrayName(p.Name)
-			goT = strings.Repeat("[]", g.paramDims(p, body)) + goT
+			goT = strings.Repeat("[]", g.paramDims(&params[i])) + goT
 		}
 		g.declared[name] = true
 		g.hoistedSet[name] = true
@@ -294,9 +298,17 @@ func (g *CodeGenerator) addDimNames(body []ast.Statement, names map[string]bool)
 	})
 }
 
-// paramDims returns the number of dimensions of an array parameter, which is
-// known only from its use in the body.
-func (g *CodeGenerator) paramDims(p ast.Parameter, body []ast.Statement) int {
+// paramDims returns the number of dimensions of an array parameter.
+func (g *CodeGenerator) paramDims(p *ast.Parameter) int {
+	if a := g.arrayParams[p]; a != nil {
+		return max(a.dims, 1)
+	}
+	return 1
+}
+
+// bodyDims returns the number of dimensions of an array parameter that its use
+// in the body shows, or 0.
+func bodyDims(p ast.Parameter, body []ast.Statement) int {
 	dims := 0
 	walkNodes(body, func(n any) bool {
 		if a, ok := n.(*ast.ArrayAccess); ok && dims == 0 && mangleName(a.Name+a.TypeSuffix) == mangleName(p.Name) {
@@ -313,7 +325,7 @@ func (g *CodeGenerator) paramDims(p ast.Parameter, body []ast.Statement) int {
 			return true
 		})
 	}
-	return max(dims, 1)
+	return dims
 }
 
 // isStatic reports whether the variable with the mangled name keeps its value
@@ -381,7 +393,7 @@ func (g *CodeGenerator) autoArrayCode(static bool) string {
 		if g.isStatic(a.name) != static {
 			continue
 		}
-		if a.dims == 1 {
+		if a.dims == 1 && (g.optionBase() == 0 || g.boundsOf(a.name).lowerVar == "") {
 			g.writeLinef("%s = make([]%s, 11)", a.name, a.elem)
 			continue
 		}
@@ -542,6 +554,8 @@ func (g *CodeGenerator) collectUsage(program *ast.Program) {
 			markBare(n.ArrayVar)
 		case *ast.GraphicsPutStatement:
 			markBare(n.ArrayVar)
+		case *ast.PaletteStatement:
+			markBare(n.Array)
 		case *ast.SubDeclaration:
 			params(n.Params)
 		case *ast.FunctionDeclaration:

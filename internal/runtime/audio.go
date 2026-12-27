@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -29,28 +30,40 @@ func Sound(freq, duration float64) {
 	sleepFn(time.Duration(durationSec * float64(time.Second)))
 }
 
+// Beep implements BEEP: 800 Hz for a quarter of a second. Without a window the
+// bell of the terminal does it. In headless mode it only takes its time.
+func Beep() {
+	if GraphicsHeadless || IsGraphicsWindowOpen() {
+		Sound(800, 0.25*18.2)
+		return
+	}
+	fmt.Print("\a")
+}
+
 // halfStepsAboveC maps each natural note to the number of half-steps above C.
 var halfStepsAboveC = map[byte]int{
 	'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11,
 }
 
+// mmlFreq returns the frequency of note number n of the PLAY command N. Note 1 is
+// the C of octave 0, and note 34, the A of octave 2, has 440 Hz.
+func mmlFreq(n int) float64 { return 440.0 * math.Pow(2, float64(n-34)/12.0) }
+
 // mmlNoteFreq computes the frequency for note (A-G) with sharps/flats at octave.
 func mmlNoteFreq(note byte, sharps int, octave int) float64 {
-	// Half-step offset from middle C (octave 4, C=0).
-	semitone := halfStepsAboveC[note] + sharps + (octave-4)*12
-	// A4 = 440 Hz; semitones relative to A4.
-	a4Semitone := halfStepsAboveC['A'] // 9 semitones above C4
-	relToA4 := float64(semitone - a4Semitone)
-	return 440.0 * math.Pow(2, relToA4/12.0)
+	return mmlFreq(octave*12 + halfStepsAboveC[note] + sharps + 1)
 }
 
 // mmlState holds the current state of the MML interpreter.
 type mmlState struct {
-	octave      int     // current octave (0-6, default 4)
+	octave      int     // current octave (0-6, default 4); octave 3 starts with middle C
 	length      int     // default note length (1-64, default 4 = quarter)
 	tempo       int     // quarter notes per minute (32-255, default 120)
 	musicStyle  float64 // note duration fraction (MN=7/8, ML=1, MS=3/4)
 }
+
+// playState is kept from one PLAY statement to the next.
+var playState = newMMLState()
 
 // newMMLState returns a default MML state.
 func newMMLState() mmlState {
@@ -58,25 +71,34 @@ func newMMLState() mmlState {
 }
 
 // noteDurationSec computes the full time of a note or rest in seconds from
-// length (1,2,4,8,16,32,64) and whether it is dotted. The music style is not
+// length (1,2,4,8,16,32,64) and the number of dots after it. Each dot makes the
+// note longer by a half: 3/2, 9/4, ... The music style is not
 // included: it only shortens the audible part of a note.
-func (s mmlState) noteDurationSec(length int, dotted bool) float64 {
+func (s mmlState) noteDurationSec(length int, dots int) float64 {
 	// One beat = 60/tempo seconds. length=4 means quarter note = 1 beat.
 	beatSec := 60.0 / float64(s.tempo)
 	dur := beatSec * 4.0 / float64(length)
-	if dotted {
-		dur *= 1.5
+	return dur * math.Pow(1.5, float64(dots))
+}
+
+// playNote plays a note, or a rest if freq is 0, that takes full seconds. MN and
+// MS shorten the tone; the rest of the note's time is silent.
+func (s mmlState) playNote(freq, full float64) {
+	if freq > 0 {
+		SoundBackend(freq, full*s.musicStyle)
 	}
-	return dur
+	sleepFn(time.Duration(full * float64(time.Second)))
 }
 
 // Play interprets a BASIC MML (Music Macro Language) command string and
-// generates tones via Sound(). Commands are case-insensitive.
+// generates tones via Sound(). Commands are case-insensitive. Octave, length,
+// tempo and style stay as they are for the next PLAY statement.
 //
 // Supported commands:
 //
 //	A-G           Play note (optional: # or + for sharp, - for flat,
-//	              digit(s) for note length, dot for dotted note)
+//	              digit(s) for note length, dots for a dotted note)
+//	N n           Play note n (1-84, from C of octave 0 up); N0 is a rest
 //	O n           Set octave (0-6)
 //	>             Increase octave by 1
 //	<             Decrease octave by 1
@@ -89,7 +111,7 @@ func (s mmlState) noteDurationSec(length int, dotted bool) float64 {
 //	MF            Music foreground (ignored — always synchronous)
 //	MB            Music background (ignored — always synchronous)
 func Play(cmd string) {
-	s := newMMLState()
+	s := &playState
 	upper := strings.ToUpper(cmd)
 	i := 0
 	n := len(upper)
@@ -108,6 +130,13 @@ func Play(cmd string) {
 		}
 		i = j
 		return v, true
+	}
+
+	readDots := func() (dots int) {
+		for ; i < n && upper[i] == '.'; i++ {
+			dots++
+		}
+		return dots
 	}
 
 	for i < n {
@@ -171,12 +200,17 @@ func Play(cmd string) {
 			if v, ok := readInt(); ok && v >= 1 {
 				length = v
 			}
-			dotted := i < n && upper[i] == '.'
-			if dotted {
-				i++
+			s.playNote(0, s.noteDurationSec(length, readDots()))
+
+		case ch == 'N':
+			i++
+			if v, ok := readInt(); ok && v <= 84 {
+				freq := 0.0 // N0 is a rest
+				if v > 0 {
+					freq = mmlFreq(v)
+				}
+				s.playNote(freq, s.noteDurationSec(s.length, readDots()))
 			}
-			dur := s.noteDurationSec(length, dotted)
-			sleepFn(time.Duration(dur * float64(time.Second)))
 
 		case ch >= 'A' && ch <= 'G':
 			note := ch
@@ -196,15 +230,7 @@ func Play(cmd string) {
 			if v, ok := readInt(); ok && v >= 1 {
 				length = v
 			}
-			dotted := i < n && upper[i] == '.'
-			if dotted {
-				i++
-			}
-			freq := mmlNoteFreq(note, sharps, s.octave)
-			full := s.noteDurationSec(length, dotted)
-			// MN and MS shorten the tone; the rest of the note's time is silent.
-			SoundBackend(freq, full*s.musicStyle)
-			sleepFn(time.Duration(full * float64(time.Second)))
+			s.playNote(mmlNoteFreq(note, sharps, s.octave), s.noteDurationSec(length, readDots()))
 
 		default:
 			i++ // skip unknown character

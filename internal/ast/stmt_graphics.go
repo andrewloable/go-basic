@@ -52,6 +52,7 @@ type LineStmt struct {
 	Y2      Expression
 	Color   Expression
 	BoxMode string // "", "B", "BF"
+	Style   Expression // 16-bit line pattern, or nil
 	IsStep  bool   // STEP before the first point
 	IsStep2 bool   // STEP before the second point: relative to the first one
 }
@@ -367,11 +368,13 @@ func (n *GraphicsPutStatement) statementNode()      {}
 func (n *GraphicsPutStatement) TokenLiteral() string { return "PUT" }
 func (n *GraphicsPutStatement) Pos() Position        { return n.BasePos }
 
-// PaletteStatement represents PALETTE index, color.
+// PaletteStatement represents PALETTE [index, color] and PALETTE USING array.
+// Without arguments all fields are nil: it restores the default palette.
 type PaletteStatement struct {
 	BasePos Position
 	Index   Expression
 	Color   Expression
+	Array   Expression // only for USING: an array, or its element to start at
 }
 
 func (n *PaletteStatement) statementNode()      {}

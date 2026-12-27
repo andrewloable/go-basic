@@ -190,8 +190,8 @@ func TestBeepStatement(t *testing.T) {
 		&ast.BeepStatement{},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, `"\a"`) {
-		t.Errorf("expected bell character for BEEP, got:\n%s", out)
+	if !strings.Contains(out, "rt.Beep()") {
+		t.Errorf("expected rt.Beep() for BEEP, got:\n%s", out)
 	}
 }
 

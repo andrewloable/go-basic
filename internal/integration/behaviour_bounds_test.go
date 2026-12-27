@@ -30,7 +30,7 @@ func TestBehaviourBounds(t *testing.T) {
 		{name: "lower_param_mixed", want: "6 1 8 0 3 1", src: "DIM A(1 TO 2, 3 TO 4) AS INTEGER, B(2, 2) AS INTEGER\nA(2,3) = 6\nB(2,1) = 8\nPRINT F(A(), 2, 3); LBOUND(A)\nPRINT F(B(), 2, 1); LBOUND(B)\nPRINT LBOUND(A,2); F(B(), 2, 1) / 8\nFUNCTION F(M() AS INTEGER, I, J)\nF = M(I, J)\nEND FUNCTION\n"},
 		{name: "lower_param_option_base", want: "1 1 3 -2", src: "OPTION BASE 1\nDIM A(3), B(-2 TO 2)\nA(1) = 1\nCALL S(A(), 1)\nPRINT LBOUND(B)\nSUB S(M(), I)\nPRINT M(I); LBOUND(M); UBOUND(M)\nEND SUB\n"},
 		{name: "lower_read_input", want: "3 4", src: "DIM A(-2 TO -1)\nREAD A(-2), A(-1)\nPRINT A(-2); A(-1)\nDATA 3, 4\n"},
-		{name: "lower_sprite", want: "3", src: "SCREEN 9\nPSET (1,1), 3\nDIM A%(10 TO 200)\nGET (0,0)-(3,3), A%(20)\nPUT (20,20), A%(20), PSET\nPRINT POINT(21,21)\n"},
+		{name: "lower_sprite", vmSkip: vmNoGraphics, want: "3", src: "SCREEN 9\nPSET (1,1), 3\nDIM A%(10 TO 200)\nGET (0,0)-(3,3), A%(20)\nPUT (20,20), A%(20), PSET\nPRINT POINT(21,21)\n"},
 	})
 }
 

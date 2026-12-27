@@ -36,7 +36,7 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 		v := vm.pop()
 		result, err := runtime.Sqr(v.asFloat())
 		if err != nil {
-			return vm.runtimeError("%s", err)
+			return vm.fault(err)
 		}
 		vm.push(FloatVal(result))
 
@@ -56,7 +56,7 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 		v := vm.pop()
 		result, err := runtime.Log(v.asFloat())
 		if err != nil {
-			return vm.runtimeError("%s", err)
+			return vm.fault(err)
 		}
 		vm.push(FloatVal(result))
 
@@ -64,7 +64,7 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 		v := vm.pop()
 		result, err := runtime.Log2(v.asFloat())
 		if err != nil {
-			return vm.runtimeError("%s", err)
+			return vm.fault(err)
 		}
 		vm.push(FloatVal(result))
 
@@ -72,7 +72,7 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 		v := vm.pop()
 		result, err := runtime.Log10(v.asFloat())
 		if err != nil {
-			return vm.runtimeError("%s", err)
+			return vm.fault(err)
 		}
 		vm.push(FloatVal(result))
 
@@ -96,7 +96,7 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 		v := vm.pop()
 		result, err := runtime.Cint(v.asFloat())
 		if err != nil {
-			return vm.runtimeError("%s", err)
+			return vm.fault(err)
 		}
 		vm.push(IntVal(int64(result)))
 
@@ -104,7 +104,7 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 		v := vm.pop()
 		result, err := runtime.Clng(v.asFloat())
 		if err != nil {
-			return vm.runtimeError("%s", err)
+			return vm.fault(err)
 		}
 		vm.push(IntVal(int64(result)))
 
@@ -145,7 +145,7 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 		s := vm.pop()
 		result, err := runtime.Asc(s.Str)
 		if err != nil {
-			return vm.runtimeError("%s", err)
+			return vm.fault(err)
 		}
 		vm.push(IntVal(int64(result)))
 
@@ -153,7 +153,7 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 		n := vm.pop()
 		result, err := runtime.Chr(int(n.toLong()))
 		if err != nil {
-			return vm.runtimeError("%s", err)
+			return vm.fault(err)
 		}
 		vm.push(StringVal(result))
 
@@ -198,9 +198,11 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 	case BuiltinString:
 		char := vm.pop()
 		n := vm.pop()
-		b := byte(char.toLong())
+		var b byte
 		if char.Type == ValString {
 			b = runtime.FirstByte(char.Str)
+		} else {
+			b = runtime.CharByte(char.asFloat())
 		}
 		vm.push(StringVal(runtime.StringRepeat(int(n.toLong()), b)))
 
@@ -219,11 +221,11 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 	// --- Binary conversion functions ---
 	case BuiltinMki:
 		n := vm.pop()
-		vm.push(StringVal(runtime.Mki(int16(n.asInt()))))
+		vm.push(StringVal(runtime.Mki(runtime.ToInt16(n.asFloat()))))
 
 	case BuiltinMkl:
 		n := vm.pop()
-		vm.push(StringVal(runtime.Mkl(int32(n.asInt()))))
+		vm.push(StringVal(runtime.Mkl(runtime.ToInt32(n.asFloat()))))
 
 	case BuiltinMks:
 		n := vm.pop()
@@ -237,7 +239,7 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 		s := vm.pop()
 		result, err := runtime.Cvi(s.Str)
 		if err != nil {
-			return vm.runtimeError("%s", err)
+			return vm.fault(err)
 		}
 		vm.push(IntVal(int64(result)))
 
@@ -245,7 +247,7 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 		s := vm.pop()
 		result, err := runtime.Cvl(s.Str)
 		if err != nil {
-			return vm.runtimeError("%s", err)
+			return vm.fault(err)
 		}
 		vm.push(IntVal(int64(result)))
 
@@ -253,7 +255,7 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 		s := vm.pop()
 		result, err := runtime.Cvs(s.Str)
 		if err != nil {
-			return vm.runtimeError("%s", err)
+			return vm.fault(err)
 		}
 		vm.push(FloatVal(float64(result)))
 
@@ -261,18 +263,18 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 		s := vm.pop()
 		result, err := runtime.Cvd(s.Str)
 		if err != nil {
-			return vm.runtimeError("%s", err)
+			return vm.fault(err)
 		}
 		vm.push(FloatVal(result))
 
 	// --- I/O helpers ---
 	case BuiltinTab:
 		n := vm.pop()
-		vm.push(StringVal(runtime.Spc(int(n.asInt()))))
+		vm.push(StringVal(runtime.Spc(int(n.toLong()))))
 
 	case BuiltinSpc:
 		n := vm.pop()
-		vm.push(StringVal(runtime.Spc(int(n.asInt()))))
+		vm.push(StringVal(runtime.Spc(int(n.toLong()))))
 
 	// --- System ---
 	case BuiltinTimer:
@@ -293,7 +295,7 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 	case BuiltinEnviron:
 		name := vm.pop()
 		if name.Type != ValString {
-			return vm.runtimeError("ENVIRON$ needs the name of a variable")
+			return vm.basicError(errTypeMismatch)
 		}
 		vm.push(StringVal(runtime.EnvironGet(name.Str)))
 
@@ -313,16 +315,16 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 
 	// --- Files ---
 	case BuiltinEOF:
-		eof, err := vm.files.Eof(int(vm.pop().asInt()))
+		eof, err := vm.files.Eof(int(vm.pop().toLong()))
 		if err != nil {
-			return vm.runtimeError("%s", err)
+			return vm.fault(err)
 		}
 		vm.push(boolVal(eof))
 
 	case BuiltinLof:
-		size, err := vm.files.Lof(int(vm.pop().asInt()))
+		size, err := vm.files.Lof(int(vm.pop().toLong()))
 		if err != nil {
-			return vm.runtimeError("%s", err)
+			return vm.fault(err)
 		}
 		vm.push(IntVal(size))
 
@@ -334,16 +336,19 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 		if id == BuiltinSeek {
 			position = vm.files.FileSeekPos
 		}
-		pos, err := position(int(vm.pop().asInt()))
+		pos, err := position(int(vm.pop().toLong()))
 		if err != nil {
-			return vm.runtimeError("%s", err)
+			return vm.fault(err)
 		}
 		vm.push(IntVal(pos))
 
 	case builtinMidSet, builtinDelay, builtinSleep, builtinErase,
 		builtinBinaryPut, builtinBinaryGet, builtinFileSeek, builtinLBound, builtinUBound,
-		builtinDataNumber, builtinOnIndex:
+		builtinDataNumber, builtinOnIndex, builtinMidLen:
 		return vm.execStatementBuiltin(id)
+
+	case builtinInputChars, builtinPos, builtinCsrlin, builtinUsing, builtinFix, builtinFixArray:
+		return vm.execTextBuiltin(id)
 
 	default:
 		return vm.runtimeError("unknown built-in function ID %d", id)

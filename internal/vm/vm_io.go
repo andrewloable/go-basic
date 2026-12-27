@@ -16,9 +16,9 @@ const (
 func printItem(p *runtime.Printer, kind byte, v Value) {
 	switch kind {
 	case printTab:
-		p.Tab(int(v.asInt()))
+		p.Tab(int(v.toLong()))
 	case printSpc:
-		p.Spc(int(v.asInt()))
+		p.Spc(int(v.toLong()))
 	default:
 		p.Item(v.printable())
 	}

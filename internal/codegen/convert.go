@@ -152,6 +152,20 @@ func (g *CodeGenerator) bitOperand(e ast.Expression, s string) string {
 	return "int(" + g.wholeNumber(e, s) + ")"
 }
 
+// intExpr returns the BASIC expression e as a Go int, rounded.
+func (g *CodeGenerator) intExpr(e ast.Expression) string {
+	return g.bitOperand(e, g.emitExpr(e))
+}
+
+// notNegative is intExpr for an argument whose value -1 would mean "left out" in
+// the runtime: a negative number is error 5.
+func (g *CodeGenerator) notNegative(e ast.Expression) string {
+	if n, ok := intLiteral(e); ok && n >= 0 {
+		return g.intExpr(e)
+	}
+	return "rt.NotNegative(" + g.intExpr(e) + ")"
+}
+
 // wholeNumber returns the numeric expression e, whose Go code is s, for use in
 // int(). A fraction is rounded; an integer stays as it is.
 func (g *CodeGenerator) wholeNumber(e ast.Expression, s string) string {

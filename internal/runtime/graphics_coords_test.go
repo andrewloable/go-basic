@@ -99,7 +99,7 @@ func TestGetPutInViewport(t *testing.T) {
 	ScreenMode(9)
 	ViewPort(10, 10, 50, 50, -1, -1)
 	Pset(1, 1, 5)
-	var sprite []int32
+	sprite := make([]int32, 100)
 	GraphicsGet(0, 0, 3, 3, &sprite)
 	GraphicsPut(20, 20, sprite, "PSET")
 	wantPixel(t, 31, 31, 5)
@@ -159,7 +159,7 @@ func TestPutPreset(t *testing.T) {
 	}{{9, 0, 15}, {9, 5, 10}, {1, 1, 2}, {13, 0, 255}} {
 		ScreenMode(tc.mode)
 		Pset(0, 0, float64(tc.color))
-		var sprite []int32
+		sprite := make([]int32, 100)
 		GraphicsGet(0, 0, 0, 0, &sprite)
 		GraphicsPut(10, 10, sprite, "PRESET")
 		wantPixel(t, 10, 10, tc.want)
@@ -246,7 +246,7 @@ func TestWindowGetPut(t *testing.T) {
 	ScreenMode(9)
 	Pset(0, 349, 5)
 	SetWindow(0, 0, 639, 349, false)
-	var sprite []int32
+	sprite := make([]int32, 100)
 	GraphicsGet(0, 0, 3, 3, &sprite)
 	if sprite[0] != 4|4<<16 {
 		t.Errorf("sprite header = %#x, want 4x4 pixels", sprite[0])

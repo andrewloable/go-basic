@@ -89,8 +89,16 @@ func (g *CodeGenerator) isConstBound(e ast.Expression) bool {
 func (g *CodeGenerator) collectBounds(body []ast.Statement, procs bool, want func(name string) bool, mixed map[string]bool) map[string]*arrayBounds {
 	result := make(map[string]*arrayBounds)
 	varying, dims := make(map[string]bool), make(map[string]int)
-	var names []string // in source order
+	var names []string  // in source order
+	var passed []string // to a parameter that can get other bounds
 	walkNodes(body, func(n any) bool {
+		if g.passBounds {
+			g.arrayArgs(n, func(name string, p *ast.Parameter) {
+				if g.isArrayRef(p) && want(g.arrayName(name)) {
+					passed = append(passed, name)
+				}
+			})
+		}
 		var decls []ast.DimDecl
 		redim := false
 		switch s := n.(type) {
@@ -133,6 +141,17 @@ func (g *CodeGenerator) collectBounds(body []ast.Statement, procs bool, want fun
 		}
 		return procs || !isProcedure(n)
 	})
+	for _, basic := range passed {
+		name := g.arrayName(basic)
+		if result[name] == nil { // no DIM
+			result[name], dims[name] = &arrayBounds{}, 1
+			if u := g.arrays[mangleName(basic)]; u != nil {
+				dims[name] = max(u.dims, 1)
+			}
+			names = append(names, name)
+		}
+		varying[name] = true
+	}
 	for _, name := range names {
 		b := result[name]
 		if varying[name] || mixed[name] && b.hasLower() {
@@ -164,7 +183,8 @@ func (g *CodeGenerator) collectSharedBounds() {
 			for _, r := range d.Dimensions {
 				if r.Lower != nil {
 					l, constant := intLiteral(r.Lower)
-					g.passBounds = g.passBounds || !constant || l != 0
+					// With OPTION BASE 1, 0 TO n also differs from the other arrays.
+					g.passBounds = g.passBounds || !constant || l != 0 || g.optionBase() != 0
 				}
 			}
 		}
@@ -180,9 +200,10 @@ func (g *CodeGenerator) collectSharedBounds() {
 // collectLocalBounds finds the bounds of the other arrays of a Go function.
 func (g *CodeGenerator) collectLocalBounds(params []ast.Parameter, body []ast.Statement) {
 	fromCaller := make(map[string]bool)
-	for _, p := range params {
+	for i, p := range params {
 		if name := g.arrayName(p.Name); p.IsArray {
-			fromCaller[name] = true
+			a := g.arrayParams[&params[i]]
+			fromCaller[name] = a != nil && a.dynamic
 			if g.passBounds {
 				lowerVar := name + "_lower"
 				g.declared[lowerVar], g.hoistedSet[lowerVar] = true, true
@@ -191,12 +212,14 @@ func (g *CodeGenerator) collectLocalBounds(params []ast.Parameter, body []ast.St
 		}
 	}
 	g.localBounds = g.collectBounds(body, false, func(name string) bool {
-		return fromCaller[name] || !g.packageVarSet[name] || g.hidden(name)
+		_, param := fromCaller[name]
+		return param || !g.packageVarSet[name] || g.hidden(name)
 	}, nil)
-	for name := range fromCaller {
+	for name, dynamic := range fromCaller {
 		if g.localBounds[name] == nil {
 			g.localBounds[name] = &arrayBounds{}
 		}
+		g.localBounds[name].dynamic = dynamic
 		if g.passBounds {
 			g.localBounds[name].lowerVar = name + "_lower"
 		}
@@ -330,6 +353,14 @@ func wholeArray(e ast.Expression) string {
 		}
 	}
 	return ""
+}
+
+// checkArrayArg reports an array argument whose elements have another type than
+// those of the parameter p. BASIC passes an array only by reference.
+func (g *CodeGenerator) checkArrayArg(arg ast.Expression, name string, p ast.Parameter) {
+	if g.arrayElemType(name) != g.goTypeForParamType(p.Type, p.Name) {
+		g.fail(arg.Pos().Line, "type mismatch: the array %s has another type than the parameter %s", name, p.Name)
+	}
 }
 
 // arrayDimsOf returns the number of dimensions of the array with the Go name.

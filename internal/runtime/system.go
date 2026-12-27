@@ -34,11 +34,11 @@ import (
 	"time"
 )
 
-// timerPollGap is the longest time between two calls of Timer that counts as
+// timerPollGap is the longest time between two calls of polledTime that counts as
 // polling.
 const timerPollGap = 50 * time.Microsecond
 
-// lastTimerCall is the time of the last call of Timer, in nanoseconds after
+// lastTimerCall is the time of the last call of polledTime, in nanoseconds after
 // programStart. That clock is monotonic: setting the system clock does not
 // disturb it.
 var (
@@ -46,21 +46,26 @@ var (
 	lastTimerCall atomic.Int64
 )
 
-// Timer returns the number of seconds elapsed since midnight as a float64.
-// BASIC: TIMER — on DOS this read the BIOS tick counter (18.2 ticks/second)
-// and divided by 18.2. Here we use Go's time package for exact sub-second
-// resolution. Programs that poll TIMER for timing loops or random seeds work
-// correctly with this implementation.
-//
-// A call that follows the previous one within timerPollGap comes from a loop
-// that waits for the clock; it pauses first, so that the loop does not use a
-// whole processor core.
-func Timer() float64 {
+// polledTime returns the current time for TIMER, TIME$ and DATE$. A call that
+// follows the previous one within timerPollGap comes from a loop that waits for
+// the clock; it pauses first, so that the loop does not use a whole processor
+// core.
+func polledTime() time.Time {
 	if time.Since(programStart)-time.Duration(lastTimerCall.Load()) < timerPollGap {
 		LoopYield()
 	}
 	now := time.Now()
 	lastTimerCall.Store(int64(now.Sub(programStart)))
+	return now
+}
+
+// Timer returns the number of seconds elapsed since midnight as a float64.
+// BASIC: TIMER — on DOS this read the BIOS tick counter (18.2 ticks/second)
+// and divided by 18.2. Here we use Go's time package for exact sub-second
+// resolution. Programs that poll TIMER for timing loops or random seeds work
+// correctly with this implementation.
+func Timer() float64 {
+	now := polledTime()
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	return now.Sub(midnight).Seconds()
 }
@@ -102,20 +107,20 @@ func SleepKey() {
 }
 
 // LoopYield pauses for 1 ms, to keep a loop that only waits from using a whole
-// processor core. Inkey and Timer call it when a program polls them, and the
-// generator puts it into an empty DO/LOOP. Loops that compute must not call it.
+// processor core. Inkey and polledTime call it when a program polls them, and the
+// generator puts it into an empty DO or WHILE loop. Loops that compute must not call it.
 func LoopYield() {
 	time.Sleep(time.Millisecond)
 }
 
 // DateStr returns the current date as "MM-DD-YYYY" (BASIC's DATE$).
 func DateStr() string {
-	return time.Now().Format("01-02-2006")
+	return polledTime().Format("01-02-2006")
 }
 
 // TimeStr returns the current time as "HH:MM:SS" (BASIC's TIME$).
 func TimeStr() string {
-	return time.Now().Format("15:04:05")
+	return polledTime().Format("15:04:05")
 }
 
 // CommandStr returns the command-line arguments as a single string (BASIC's COMMAND$).
@@ -154,6 +159,7 @@ func Shell(command string) error {
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	defer syncText() // its output comes before the next PRINT
 	return cmd.Run()
 }
 

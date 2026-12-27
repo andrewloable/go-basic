@@ -190,11 +190,11 @@ func TestVMIntegerConversionAndBounds(t *testing.T) {
 
 func TestVMIntegerErrors(t *testing.T) {
 	for _, tc := range []struct{ name, src, want string }{
-		{"store", "A% = 40000", "overflow"},
-		{"and", "PRINT 1E10 AND 1", "overflow"},
-		{"idiv", "PRINT 1 \\ 0.4", "division by zero"},
-		{"below_lower", "DIM A(2 TO 4)\nPRINT A(1)", "bounds 2 to 4"},
-		{"dimension", "DIM A(2)\nPRINT UBOUND(A, 2)", "subscript out of range"},
+		{"store", "A% = 40000", "Error 6: Overflow in line 1"},
+		{"and", "PRINT 1E10 AND 1", "Error 6: Overflow in line 1"},
+		{"idiv", "PRINT 1 \\ 0.4", "Error 11: Division by zero in line 1"},
+		{"below_lower", "DIM A(2 TO 4)\nPRINT A(1)", "Error 9: Subscript out of range in line 2"},
+		{"dimension", "DIM A(2)\nPRINT UBOUND(A, 2)", "Error 9: Subscript out of range in line 2"},
 	} {
 		err := NewVM(mustParse(t, tc.src)).Run()
 		if err == nil || !strings.Contains(err.Error(), tc.want) {

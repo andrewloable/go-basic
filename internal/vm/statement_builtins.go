@@ -1,6 +1,8 @@
 package vm
 
 import (
+	"strings"
+
 	"github.com/loabletech/go-basic/internal/ast"
 	"github.com/loabletech/go-basic/internal/runtime"
 )
@@ -20,6 +22,7 @@ const (
 	builtinUBound                            // as builtinLBound
 	builtinDataNumber                        // DATA item for a numeric variable -> the same, checked
 	builtinOnIndex                           // n of ON n GOTO -> the same, checked
+	builtinMidLen                            // length of MID$ -> the same, rounded and checked
 )
 
 // compileMidOrDelay compiles a MidAssignStatement or a DelayStatement.
@@ -52,6 +55,9 @@ func (c *Compiler) compileMidOrDelay(stmt ast.Statement) {
 		c.compileExpression(s.Target)
 		c.compileExpression(s.Start)
 		c.compileOptional(s.Length, -1, line)
+		if s.Length != nil {
+			c.emit(OpBuiltin, int32(builtinMidLen), line)
+		}
 		c.compileExpression(s.Value)
 		c.emit(OpBuiltin, int32(builtinMidSet), line)
 
@@ -66,11 +72,20 @@ func (c *Compiler) compileMidOrDelay(stmt ast.Statement) {
 	}
 }
 
-// compileErase removes the dimensions of arrays.
+// compileErase resets static arrays and frees dynamic ones; see arrayValue.erase.
 func (c *Compiler) compileErase(s *ast.EraseStatement) {
 	for _, name := range s.Names {
-		c.emit(OpPushArray, c.getVarIndex(name), s.Pos().Line)
-		c.emit(OpBuiltin, int32(builtinErase), s.Pos().Line)
+		arrays := []int32{c.getVarIndex(name)}
+		if rec := c.recVars[arrays[0]]; rec != "" { // one array for each field
+			arrays = nil
+			for _, f := range c.flatFields(rec) {
+				arrays = append(arrays, c.fieldIndex(strings.ToUpper(name), strings.ToUpper(f.Name)))
+			}
+		}
+		for _, idx := range arrays {
+			c.emit(OpPushArray, idx, s.Pos().Line)
+			c.emit(OpBuiltin, int32(builtinErase), s.Pos().Line)
+		}
 	}
 }
 
@@ -83,7 +98,7 @@ func (c *Compiler) compileOptional(expr ast.Expression, def int64, line int) {
 	c.compileExpression(expr)
 }
 
-func (vm *VM) execStatementBuiltin(id BuiltinID) (err error) {
+func (vm *VM) execStatementBuiltin(id BuiltinID) error {
 	switch id {
 	case builtinDelay:
 		runtime.Delay(vm.pop().asFloat())
@@ -93,7 +108,7 @@ func (vm *VM) execStatementBuiltin(id BuiltinID) (err error) {
 		vm.arrayArgs = vm.arrayArgs[:last]
 		d := vm.pop().toLong() - 1
 		if d < 0 || d >= int64(len(arr.dims)) {
-			return vm.runtimeError("subscript out of range")
+			return vm.basicError(errSubscript)
 		}
 		bound := arr.lower[d]
 		if id == builtinUBound {
@@ -104,24 +119,24 @@ func (vm *VM) execStatementBuiltin(id BuiltinID) (err error) {
 		runtime.Sleep(vm.pop().asFloat())
 	case builtinErase:
 		last := len(vm.arrayArgs) - 1
-		*vm.arrayArgs[last] = arrayValue{}
+		vm.arrayArgs[last].erase()
 		vm.arrayArgs = vm.arrayArgs[:last]
 	case builtinBinaryPut:
 		data, num := vm.pop(), vm.pop()
-		if err := vm.files.BinaryPutCur(int(num.asInt()), data.Str); err != nil {
-			return vm.runtimeError("%s", err)
+		if err := vm.files.BinaryPutCur(int(num.toLong()), data.Str); err != nil {
+			return vm.fault(err)
 		}
 	case builtinBinaryGet:
 		size, num := vm.pop(), vm.pop()
-		data, err := vm.files.BinaryGetCur(int(num.asInt()), int(size.asInt()))
+		data, err := vm.files.BinaryGetCur(int(num.toLong()), int(size.toLong()))
 		if err != nil {
-			return vm.runtimeError("%s", err)
+			return vm.fault(err)
 		}
 		vm.push(StringVal(data))
 	case builtinFileSeek:
 		pos, num := vm.pop(), vm.pop()
-		if err := vm.files.FileSeek(int(num.asInt()), pos.asInt()); err != nil {
-			return vm.runtimeError("%s", err)
+		if err := vm.files.FileSeek(int(num.toLong()), pos.toLong()); err != nil {
+			return vm.fault(err)
 		}
 	case builtinDataNumber: // Run reports the panics of these two
 		if v := vm.peek(); v.Type == ValString {
@@ -129,14 +144,11 @@ func (vm *VM) execStatementBuiltin(id BuiltinID) (err error) {
 		}
 	case builtinOnIndex:
 		runtime.OnIndex(int(vm.peek().asInt()))
+	case builtinMidLen:
+		vm.push(IntVal(int64(runtime.NotNegative(int(vm.pop().toLong())))))
 	case builtinMidSet:
 		value, length, start, target := vm.pop(), vm.pop(), vm.pop(), vm.pop()
-		// MidSet reports a bad position with a panic.
-		defer func() {
-			if e, ok := recover().(*runtime.BasicError); ok {
-				err = vm.runtimeError("%s", e)
-			}
-		}()
+		// MidSet reports a bad position with a panic; see Run.
 		vm.push(StringVal(runtime.MidSet(target.Str, int(start.toLong()), int(length.toLong()), value.Str)))
 	}
 	return nil

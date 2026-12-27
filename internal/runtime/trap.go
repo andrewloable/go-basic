@@ -22,19 +22,26 @@ func Div(a, b float64) float64 {
 	return a / b
 }
 
-// NextData returns the next DATA value for READ and advances idx.
-func NextData(pool []interface{}, idx *int) interface{} {
-	if *idx >= len(pool) {
+// NextData returns the DATA value at position idx for READ. The program moves
+// the position when it has stored the value.
+func NextData(pool []interface{}, idx int) interface{} {
+	if idx >= len(pool) {
 		Raise(4)
 	}
-	*idx++
-	return pool[*idx-1]
+	return pool[idx]
 }
 
-// DataNumber converts a text in a DATA statement for READ with a numeric
-// variable. An empty item is 0, and a text that is not a number a Syntax error.
-func DataNumber(s string) float64 {
-	s = strings.TrimSpace(s)
+// DataNumber converts a DATA value for READ with a numeric variable. An empty
+// item is 0, and a text that is not a number a Syntax error.
+func DataNumber(item any) float64 {
+	switch n := item.(type) {
+	case float64:
+		return n
+	case int:
+		return float64(n)
+	}
+	text, _ := item.(string)
+	s := strings.TrimSpace(text)
 	if !isInputNumber(s) {
 		Raise(2)
 	}
@@ -44,6 +51,14 @@ func DataNumber(s string) float64 {
 // OnIndex checks the value of ON n GOTO and ON n GOSUB.
 func OnIndex(n int) int {
 	if n < 0 || n > 255 {
+		Raise(5)
+	}
+	return n
+}
+
+// NotNegative checks an argument for which the runtime uses -1 as "left out".
+func NotNegative(n int) int {
+	if n < 0 {
 		Raise(5)
 	}
 	return n

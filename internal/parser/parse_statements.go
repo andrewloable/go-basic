@@ -126,6 +126,18 @@ func (p *Parser) parsePrintExprList() printExprResult {
 	var r printExprResult
 	for !p.atStatementEnd() {
 		var expr ast.Expression
+		if p.curTokenIs(lexer.TOKEN_USING) {
+			// PRINT "x"; USING f$; A: USING takes the rest of the list.
+			call := &ast.FunctionCall{BasePos: p.curPos(), Name: ast.UsingFunc}
+			format := p.parsePrintUsing()
+			rest := p.parsePrintExprList()
+			call.Args = append([]ast.Expression{format}, rest.Expressions...)
+			r.Expressions = append(r.Expressions, call)
+			if len(rest.Expressions) > 0 && len(rest.Separators) >= len(rest.Expressions) {
+				r.Separators = append(r.Separators, ";") // no line end
+			}
+			break
+		}
 		if p.curTokenIs(lexer.TOKEN_COMMA) || p.curTokenIs(lexer.TOKEN_SEMICOLON) {
 			// PRINT , A and PRINT A,, B: a separator without an item before it.
 			expr = &ast.StringLiteral{BasePos: p.curPos()}
@@ -141,7 +153,7 @@ func (p *Parser) parsePrintExprList() printExprResult {
 		} else if p.curTokenIs(lexer.TOKEN_SEMICOLON) {
 			r.Separators = append(r.Separators, ";")
 			p.nextToken()
-		} else if canStartExpression(p.curToken.Type) {
+		} else if canStartExpression(p.curToken.Type) || p.curTokenIs(lexer.TOKEN_USING) {
 			// Implicit concatenation: adjacent expressions treated as `;`
 			r.Separators = append(r.Separators, ";")
 		} else {
@@ -424,8 +436,6 @@ func (p *Parser) parseStatement() ast.Statement {
 		_ = cols
 		_ = rows
 		return &ast.RemStatement{BasePos: pos, Text: "WIDTH"}
-	case lexer.TOKEN_DELAY:
-		return p.parseDelayStatement()
 	case lexer.TOKEN_VIEW:
 		return p.parseViewStatement()
 	case lexer.TOKEN_WINDOW:

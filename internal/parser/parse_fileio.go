@@ -222,6 +222,7 @@ func (p *Parser) parseInputStatement() ast.Statement {
 	// Regular INPUT: optional prompt string followed by `;` or `,`
 	// e.g.: INPUT "Enter value: ";x  or  INPUT "Enter value: ", x  or  INPUT x
 	prompt, noQuestion := "", false
+	stay := p.parseStayOnLine()
 	if p.curTokenIs(lexer.TOKEN_STRING) {
 		prompt = p.curToken.Literal
 		p.nextToken() // consume the string literal
@@ -231,7 +232,30 @@ func (p *Parser) parseInputStatement() ast.Statement {
 		}
 	}
 	vars := p.parseExpressionList()
-	return &ast.ReadStatement{BasePos: pos, Variables: vars, IsInput: true, Prompt: prompt, NoQuestion: noQuestion}
+	return &ast.ReadStatement{BasePos: pos, Variables: vars, IsInput: true, Prompt: prompt, NoQuestion: noQuestion, StayOnLine: stay}
+}
+
+// parseStayOnLine skips the semicolon directly after INPUT or LINE INPUT and
+// reports whether there is one.
+func (p *Parser) parseStayOnLine() bool {
+	stay := p.curTokenIs(lexer.TOKEN_SEMICOLON)
+	if stay {
+		p.nextToken()
+	}
+	return stay
+}
+
+// parseInputCharsArgs parses the arguments of INPUT$(n[, [#]filenum]).
+func (p *Parser) parseInputCharsArgs() []ast.Expression {
+	args := []ast.Expression{p.parseExpression(PREC_LOWEST)}
+	if p.curTokenIs(lexer.TOKEN_COMMA) {
+		p.nextToken()
+		if p.curTokenIs(lexer.TOKEN_HASH) {
+			p.nextToken()
+		}
+		args = append(args, p.parseExpression(PREC_LOWEST))
+	}
+	return args
 }
 
 func (p *Parser) parseLineStatement() ast.Statement {
@@ -250,6 +274,7 @@ func (p *Parser) parseLineStatement() ast.Statement {
 			vars := p.parseExpressionList()
 			return &ast.FileInputStatement{BasePos: pos, FileNum: fileNum, Variables: vars, IsLineInput: true}
 		}
+		stay := p.parseStayOnLine()
 		// Optional prompt string before `;` separator
 		prompt := ""
 		if p.curTokenIs(lexer.TOKEN_STRING) {
@@ -260,10 +285,10 @@ func (p *Parser) parseLineStatement() ast.Statement {
 			}
 		}
 		vars := p.parseExpressionList()
-		return &ast.ReadStatement{BasePos: pos, Variables: vars, IsInput: true, Prompt: prompt, IsLineInput: true}
+		return &ast.ReadStatement{BasePos: pos, Variables: vars, IsInput: true, Prompt: prompt, IsLineInput: true, StayOnLine: stay}
 	}
 
-	// LINE graphics: LINE [[STEP](x1,y1)]-[STEP](x2,y2) [, color] [, B[F]]
+	// LINE graphics: LINE [[STEP](x1,y1)]-[STEP](x2,y2) [, color] [, [B[F]] [, style]]
 	stmt := &ast.LineStmt{BasePos: pos}
 	// Parse coordinate pairs
 	if p.curTokenIs(lexer.TOKEN_STEP) {
@@ -309,6 +334,7 @@ func (p *Parser) parseLineStatement() ast.Statement {
 			stmt.BoxMode = mode
 			p.nextToken()
 		}
+		stmt.Style = p.parseOptionalGraphicsArg()
 	}
 
 	return stmt

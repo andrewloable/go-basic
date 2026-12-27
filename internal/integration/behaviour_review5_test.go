@@ -38,7 +38,7 @@ func TestBehaviourReview5(t *testing.T) {
 	runBehaviour(t, review5Cases)
 	runBehaviour(t, []behaviourCase{
 		// The column after INPUT, PRINT USING, CLS and LOCATE without a row.
-		{name: "review5_column", exact: true, stdin: "x\n", src: `PRINT 1, 2;
+		{name: "review5_column", vmSkip: vmNoScreen, exact: true, stdin: "x\n", src: `PRINT 1, 2;
 INPUT A$
 PRINT 3, A$
 PRINT USING "###"; 5;
@@ -48,7 +48,7 @@ PRINT , "q";
 LOCATE , 5
 PRINT TAB(8); "r"
 `, want: " 1             2 ?  3            x\n  5      z\x1b[2J\x1b[H              q\x1b[5G   r\n"},
-		{name: "review5_mid_errors", src: `ON ERROR GOTO h
+		{name: "review5_mid_errors", vmSkip: vmNoOnError, src: `ON ERROR GOTO h
 A$ = "abc"
 MID$(A$, 4) = "x"
 MID$(A$, 0) = "x"

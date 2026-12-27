@@ -47,7 +47,7 @@ func (g *CodeGenerator) emitErrIf(cond string) {
 func (g *CodeGenerator) emitOpen(s *ast.OpenStatement) {
 	g.needFileManager = true
 	filename := g.emitExpr(s.Filename)
-	fileNum := g.emitExpr(s.FileNum)
+	fileNum := g.intExpr(s.FileNum)
 	mode := strings.ToUpper(s.Mode)
 	modeConst := "rt.FileModeInput"
 	switch mode {
@@ -62,11 +62,11 @@ func (g *CodeGenerator) emitOpen(s *ast.OpenStatement) {
 	case "BINARY":
 		modeConst = "rt.FileModeBinary"
 	}
-	recLen := "0"
+	recLen := "int(0)"
 	if s.RecLen != nil {
-		recLen = g.emitExpr(s.RecLen)
+		recLen = g.intExpr(s.RecLen)
 	}
-	g.emitChecked(fmt.Sprintf("fm.FileOpen(int(%s), string(%s), %s, int(%s))", fileNum, filename, modeConst, recLen))
+	g.emitChecked(fmt.Sprintf("fm.FileOpen(%s, string(%s), %s, %s)", fileNum, filename, modeConst, recLen))
 }
 
 func (g *CodeGenerator) emitClose(s *ast.CloseStatement) {
@@ -75,8 +75,8 @@ func (g *CodeGenerator) emitClose(s *ast.CloseStatement) {
 		g.emitChecked("fm.FileCloseAll()")
 	} else {
 		for _, f := range s.FileNums {
-			num := g.emitExpr(f)
-			g.emitChecked(fmt.Sprintf("fm.FileCloseIfOpen(int(%s))", num))
+			num := g.intExpr(f)
+			g.emitChecked(fmt.Sprintf("fm.FileCloseIfOpen(%s)", num))
 		}
 	}
 }
@@ -87,18 +87,18 @@ func (g *CodeGenerator) emitClose(s *ast.CloseStatement) {
 
 func (g *CodeGenerator) emitFilePrint(s *ast.FilePrintStatement) {
 	g.needFileManager = true
-	fileNum := g.emitExpr(s.FileNum)
+	fileNum := g.intExpr(s.FileNum)
 
 	// PUT$ filenum, data$ — binary file put
 	if s.IsBinaryPut && len(s.Expressions) > 0 {
 		data := g.emitExpr(s.Expressions[0])
-		g.emitChecked(fmt.Sprintf("fm.BinaryPutCur(int(%s), string(%s))", fileNum, data))
+		g.emitChecked(fmt.Sprintf("fm.BinaryPutCur(%s, string(%s))", fileNum, data))
 		return
 	}
 
 	g.writeLine("{")
 	g.indent++
-	g.writeLinef("out_, err_ := fm.Printer(int(%s))", fileNum)
+	g.writeLinef("out_, err_ := fm.Printer(%s)", fileNum)
 	g.emitErrCheck()
 	g.emitPrintItems("out_", s.Format, s.Expressions, s.Separators, s.HasTrailingSep)
 	g.emitChecked("out_.Flush()")
@@ -108,17 +108,17 @@ func (g *CodeGenerator) emitFilePrint(s *ast.FilePrintStatement) {
 
 func (g *CodeGenerator) emitFileInput(s *ast.FileInputStatement) {
 	g.needFileManager = true
-	fileNum := g.emitExpr(s.FileNum)
+	fileNum := g.intExpr(s.FileNum)
 
 	// GET$ filenum, length, var$ — binary file get
 	if s.IsBinaryGet && len(s.Variables) >= 2 {
-		length := g.emitExpr(s.Variables[0])
+		length := g.intExpr(s.Variables[0])
 		varName := g.emitExpr(s.Variables[1])
 		g.writeLine("{")
 		g.indent++
-		g.writeLinef("val_, err_ := fm.BinaryGetCur(int(%s), int(%s))", fileNum, length)
+		g.writeLinef("val_, err_ := fm.BinaryGetCur(%s, %s)", fileNum, length)
 		g.emitErrCheck()
-		g.writeLinef("%s = val_", varName)
+		g.writeLinef("%s = %s", varName, g.fixValue(s.Variables[1], "val_"))
 		g.indent--
 		g.writeLine("}")
 		return
@@ -129,14 +129,14 @@ func (g *CodeGenerator) emitFileInput(s *ast.FileInputStatement) {
 		if s.IsLineInput {
 			g.writeLine("{")
 			g.indent++
-			g.writeLinef("val_, err_ := fm.FileLineInput(int(%s))", fileNum)
+			g.writeLinef("val_, err_ := fm.FileLineInput(%s)", fileNum)
 			g.emitErrCheck()
 			// Determine if the variable is a string type
 			if g.isStringExpr(v) {
-				g.writeLinef("%s = val_", varName)
+				g.writeLinef("%s = %s", varName, g.fixValue(v, "val_"))
 			} else {
 				g.imports["strconv"] = true
-				g.writeLinef("{ n_, err2_ := strconv.ParseFloat(val_, 64); _ = err2_; %s = %s(n_) }", varName, g.goTypeForExpr(v))
+				g.writeLinef("{ n_, err2_ := strconv.ParseFloat(val_, 64); _ = err2_; %s = %s }", varName, g.convertTo(g.goTypeForExpr(v), "n_", nil))
 			}
 			g.indent--
 			g.writeLine("}")
@@ -147,12 +147,12 @@ func (g *CodeGenerator) emitFileInput(s *ast.FileInputStatement) {
 			if g.isStringExpr(v) {
 				method = "FileInput"
 			}
-			g.writeLinef("val_, err_ := fm.%s(int(%s))", method, fileNum)
+			g.writeLinef("val_, err_ := fm.%s(%s)", method, fileNum)
 			g.emitErrCheck()
 			if g.isStringExpr(v) {
-				g.writeLinef("%s = val_", varName)
+				g.writeLinef("%s = %s", varName, g.fixValue(v, "val_"))
 			} else {
-				g.writeLinef("%s = %s(rt.Val(val_))", varName, g.goTypeForExpr(v)) // Val knows 1D+20
+				g.writeLinef("%s = %s", varName, g.convertTo(g.goTypeForExpr(v), "rt.Val(val_)", nil)) // Val knows 1D+20
 			}
 			g.indent--
 			g.writeLine("}")
@@ -162,7 +162,7 @@ func (g *CodeGenerator) emitFileInput(s *ast.FileInputStatement) {
 
 func (g *CodeGenerator) emitFileWrite(s *ast.FileWriteStatement) {
 	g.needFileManager = true
-	fileNum := g.emitExpr(s.FileNum)
+	fileNum := g.intExpr(s.FileNum)
 
 	parts := make([]string, 0, len(s.Expressions))
 	for _, expr := range s.Expressions {
@@ -170,25 +170,25 @@ func (g *CodeGenerator) emitFileWrite(s *ast.FileWriteStatement) {
 	}
 
 	if len(parts) == 0 {
-		g.emitChecked(fmt.Sprintf("fm.FileWrite(int(%s))", fileNum))
+		g.emitChecked(fmt.Sprintf("fm.FileWrite(%s)", fileNum))
 	} else {
-		g.emitChecked(fmt.Sprintf("fm.FileWrite(int(%s), %s)", fileNum, strings.Join(parts, ", ")))
+		g.emitChecked(fmt.Sprintf("fm.FileWrite(%s, %s)", fileNum, strings.Join(parts, ", ")))
 	}
 }
 
 func (g *CodeGenerator) emitField(s *ast.FieldStatement) {
 	g.needFileManager = true
-	fileNum := g.emitExpr(s.FileNum)
+	fileNum := g.intExpr(s.FileNum)
 
 	defs := make([]string, 0, len(s.Fields))
 	for _, f := range s.Fields {
-		length := g.emitExpr(f.Length)
+		length := g.intExpr(f.Length)
 		ref := g.emitRef(f.BasePos.Line, targetOr(f.Target, f.VarName))
 		// Strip the $ suffix from the variable name for the field name
 		fieldName := strings.TrimSuffix(f.VarName, "$")
-		defs = append(defs, fmt.Sprintf("{Name: %q, Length: int(%s), Var: %s}", fieldName, length, ref))
+		defs = append(defs, fmt.Sprintf("{Name: %q, Length: %s, Var: %s}", fieldName, length, ref))
 	}
-	g.emitChecked(fmt.Sprintf("fm.Field(int(%s), []rt.FieldDef{%s})", fileNum, strings.Join(defs, ", ")))
+	g.emitChecked(fmt.Sprintf("fm.Field(%s, []rt.FieldDef{%s})", fileNum, strings.Join(defs, ", ")))
 }
 
 func (g *CodeGenerator) emitLset(s *ast.LsetStatement) {
@@ -210,7 +210,7 @@ func (g *CodeGenerator) emitJustify(fn string, line int, target, value ast.Expre
 		return
 	}
 	if _, length := g.declaredType(target); length != nil {
-		g.writeLinef("*(%s) = rt.%sStr(rt.Space(int(%s)), string(%s))", ref, fn, g.emitExpr(length), val)
+		g.writeLinef("*(%s) = rt.%sStr(rt.Space(%s), string(%s))", ref, fn, g.intExpr(length), val)
 		return
 	}
 	g.writeLinef("fm.%sVar(%s, string(%s))", fn, ref, val)
@@ -221,12 +221,12 @@ func (g *CodeGenerator) emitRecNum(rec ast.Expression) string {
 	if rec == nil {
 		return "0"
 	}
-	return fmt.Sprintf("rt.RecNum(int(%s))", g.emitExpr(rec))
+	return fmt.Sprintf("rt.RecNum(%s)", g.intExpr(rec))
 }
 
 func (g *CodeGenerator) emitPut(s *ast.PutStatement) {
 	g.needFileManager = true
-	args := fmt.Sprintf("int(%s), %s", g.emitExpr(s.FileNum), g.emitRecNum(s.RecordOrPos))
+	args := fmt.Sprintf("%s, %s", g.intExpr(s.FileNum), g.emitRecNum(s.RecordOrPos))
 	if s.Variable != nil {
 		g.emitTransfer("PutVar", args, s.BasePos.Line, s.Variable)
 		return
@@ -238,7 +238,7 @@ func (g *CodeGenerator) emitPut(s *ast.PutStatement) {
 // variables of the file itself.
 func (g *CodeGenerator) emitGet(s *ast.GetStatement) {
 	g.needFileManager = true
-	args := fmt.Sprintf("int(%s), %s", g.emitExpr(s.FileNum), g.emitRecNum(s.RecordOrPos))
+	args := fmt.Sprintf("%s, %s", g.intExpr(s.FileNum), g.emitRecNum(s.RecordOrPos))
 	if s.Variable != nil {
 		g.emitTransfer("GetVar", args, s.BasePos.Line, s.Variable)
 		return
@@ -248,7 +248,7 @@ func (g *CodeGenerator) emitGet(s *ast.GetStatement) {
 
 func (g *CodeGenerator) emitSeek(s *ast.SeekStatement) {
 	g.needFileManager = true
-	fileNum := g.emitExpr(s.FileNum)
-	pos := g.emitExpr(s.Position)
-	g.emitChecked(fmt.Sprintf("fm.FileSeek(int(%s), int64(%s))", fileNum, pos))
+	fileNum := g.intExpr(s.FileNum)
+	pos := g.intExpr(s.Position)
+	g.emitChecked(fmt.Sprintf("fm.FileSeek(%s, int64(%s))", fileNum, pos))
 }

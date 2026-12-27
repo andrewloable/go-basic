@@ -13,7 +13,7 @@ func TestBehaviourArrays(t *testing.T) {
 		{name: "dim_3d", want: "5", src: "DIM C(2,2,2)\nC(1,2,1) = 5\nPRINT C(1,2,1)\n"},
 		{name: "dim_as_integer", want: "6", src: "DIM A(3) AS INTEGER\nA(1) = 5\nX = A(1) + 1\nPRINT X\n"},
 		{name: "dim_as_string", want: "a", src: "DIM S(2) AS STRING\nS(1) = \"a\"\nPRINT S(1)\n"},
-		{name: "dim_as_type", vmSkip: vmNoRecordArrays, want: "4", src: "TYPE PT\nX AS INTEGER\nEND TYPE\nDIM P(2) AS PT\nP(2).X = 4\nP(1) = P(2)\nPRINT P(1).X\n"},
+		{name: "dim_as_type", want: "4", src: "TYPE PT\nX AS INTEGER\nEND TYPE\nDIM P(2) AS PT\nP(2).X = 4\nP(1) = P(2)\nPRINT P(1).X\n"},
 		{name: "dim_2d_in_sub", want: "8", src: "CALL S\nSUB S\nDIM G(2,3)\nG(2,3) = 8\nPRINT G(2,3)\nEND SUB\n"},
 		{name: "dim_2d_param", want: "9 2", src: "DIM G(2,2) AS INTEGER\nCALL S(G())\nPRINT G(1,2); G(2,2)\nSUB S(M() AS INTEGER)\nM(1,2) = 9\nX = 2.4\nM(2,2) = X\nEND SUB\n"},
 		{name: "dim_shared_as_integer_2d", want: "3 2", src: "DIM SHARED G(2,2) AS INTEGER\nX = 2.5\nG(1,1) = X\nCALL S\nSUB S\nG(2,2) = 2\nPRINT G(1,1) + 1; G(2,2)\nEND SUB\n"},

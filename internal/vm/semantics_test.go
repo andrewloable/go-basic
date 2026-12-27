@@ -192,10 +192,10 @@ END SUB
 func TestSemanticErrors(t *testing.T) {
 	tests := []struct{ name, src, want string }{
 		{"vm_restore_unknown", "RESTORE nope\n", `undefined label "nope" in RESTORE`},
-		{"vm_restore_at_end", "DATA 1\nRESTORE L\nREAD A\nL:\n", "out of DATA"},
+		{"vm_restore_at_end", "DATA 1\nRESTORE L\nREAD A\nL:\n", "Error 4: Out of DATA in line 3"},
 		{"vm_goto_other_procedure", "GOTO L\nSUB S\nL:\nEND SUB\n", `undefined label "L"`},
-		{"vm_type_mismatch", "A$ = 5\n", "line 1: type mismatch"},
-		{"vm_overflow", "A% = 40000\n", "line 1: overflow"},
+		{"vm_type_mismatch", "A$ = 5\n", "Error 13: Type mismatch in line 1"},
+		{"vm_overflow", "A% = 40000\n", "Error 6: Overflow in line 1"},
 		{"vm_record_expected", "TYPE PT\nX AS INTEGER\nEND TYPE\nCALL S(5)\nSUB S (Q AS PT)\nEND SUB\n", "expects a PT record"},
 	}
 	for _, tt := range tests {

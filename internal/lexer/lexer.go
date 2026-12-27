@@ -72,6 +72,9 @@ type Lexer struct {
 	inData       bool // true between DATA and the end of its statement
 }
 
+// ctrlZ is the DOS end-of-file mark: what follows it is not part of the program.
+const ctrlZ = 26
+
 // New creates a new Lexer for the given input source code.
 //
 // The constructor primes the cursor by calling readChar() once. After New()
@@ -80,7 +83,7 @@ type Lexer struct {
 // "start of input" check inside the main loop.
 func New(input string) *Lexer {
 	l := &Lexer{
-		input:        input,
+		input:        strings.TrimRight(input, string(rune(ctrlZ))+"\x00"),
 		line:         1,
 		col:          0,
 		atLineStart:  true,
@@ -121,6 +124,10 @@ func (l *Lexer) readChar() {
 	l.col++
 }
 
+// atEOF reports whether the cursor is after the last character. A NUL byte in the
+// program is not the end.
+func (l *Lexer) atEOF() bool { return l.pos >= len(l.input) }
+
 // peekChar returns the next character without advancing the cursor.
 //
 // This is the one-character lookahead that lets the lexer resolve ambiguities
@@ -154,7 +161,7 @@ func (l *Lexer) peekChar() byte {
 // Tab characters (\t) ARE skipped because they are purely visual indentation;
 // BASIC does not use tabs for semantic purposes (unlike Python).
 func (l *Lexer) skipWhitespace() {
-	for l.ch == ' ' || l.ch == '\t' {
+	for l.ch == ' ' || l.ch == '\t' || l.ch == 0 && !l.atEOF() {
 		l.readChar()
 	}
 }
@@ -168,7 +175,7 @@ func (l *Lexer) skipWhitespace() {
 // Dispatch strategy – ordered by decreasing specificity:
 //
 //  1. Whitespace is discarded first (spaces and tabs are not tokens in BASIC).
-//  2. The NUL byte (ch == 0) signals end-of-input → TOKEN_EOF.
+//  2. The end of the input, or a Ctrl-Z → TOKEN_EOF.
 //  3. Newline characters (\r, \n) → TOKEN_EOL; BASIC is line-oriented so
 //     line endings are semantically significant (they terminate statements).
 //  4. Context-sensitive cases are tested before general ones:
@@ -186,7 +193,7 @@ func (l *Lexer) NextToken() Token {
 	tok := Token{Line: l.line, Column: l.col}
 
 	if l.inData {
-		if l.ch == 0 || l.ch == '\r' || l.ch == '\n' || l.ch == ':' {
+		if l.atEOF() || l.ch == '\r' || l.ch == '\n' || l.ch == ':' {
 			l.inData = false
 		} else if text, ok := l.readDataText(); ok {
 			tok.Type = TOKEN_STRING
@@ -196,7 +203,7 @@ func (l *Lexer) NextToken() Token {
 	}
 
 	switch {
-	case l.ch == 0:
+	case l.atEOF() || l.ch == ctrlZ:
 		tok.Type = TOKEN_EOF
 		tok.Literal = ""
 		return tok
@@ -299,7 +306,7 @@ func (l *Lexer) readString() Token {
 
 	var sb strings.Builder
 	for {
-		if l.ch == 0 || l.ch == '\n' || l.ch == '\r' {
+		if l.atEOF() || l.ch == '\n' || l.ch == '\r' {
 			// Unterminated string
 			tok.Type = TOKEN_ILLEGAL
 			tok.Literal = sb.String()
@@ -330,7 +337,7 @@ func (l *Lexer) readSingleQuoteComment() Token {
 	tok := Token{Type: TOKEN_COMMENT, Line: l.line, Column: l.col}
 	l.readChar() // skip '
 	start := l.pos
-	for l.ch != 0 && l.ch != '\n' && l.ch != '\r' {
+	for !l.atEOF() && l.ch != '\n' && l.ch != '\r' {
 		l.readChar()
 	}
 	tok.Literal = l.input[start:l.pos]
@@ -345,7 +352,7 @@ func (l *Lexer) readRemComment(remTok Token) Token {
 		l.readChar()
 	}
 	start := l.pos
-	for l.ch != 0 && l.ch != '\n' && l.ch != '\r' {
+	for !l.atEOF() && l.ch != '\n' && l.ch != '\r' {
 		l.readChar()
 	}
 	tok.Literal = l.input[start:l.pos]

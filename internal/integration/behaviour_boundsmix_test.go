@@ -31,7 +31,7 @@ DIM P(-1 TO 3) AS PT
 P(-1).X = 4.6
 PRINT LBOUND(P); UBOUND(P); P(-1).X
 `},
-		{name: "overflow_in_for_is_trapped", want: "err 6 done", src: `ON ERROR GOTO H
+		{name: "overflow_in_for_is_trapped", vmSkip: vmNoOnError, want: "err 6 done", src: `ON ERROR GOTO H
 X = 40000
 FOR I% = X TO X
 PRINT "no"
@@ -42,7 +42,7 @@ H:
 PRINT "err"; ERR
 RESUME NEXT
 `},
-		{name: "overflow_in_let_is_trapped", want: "err 6 7", src: `ON ERROR GOTO H
+		{name: "overflow_in_let_is_trapped", vmSkip: vmNoOnError, want: "err 6 7", src: `ON ERROR GOTO H
 A% = 7
 X = 40000
 A% = X

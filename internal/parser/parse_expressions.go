@@ -311,7 +311,12 @@ func (p *Parser) parseIdentifierExpression() ast.Expression {
 		expr = p.fieldAccess(&ast.Identifier{BasePos: pos, Name: record}, fields)
 	} else if p.curTokenIs(lexer.TOKEN_LPAREN) {
 		p.nextToken() // skip (
-		args := p.parseExpressionList()
+		var args []ast.Expression
+		if strings.EqualFold(name+typeSuffix, "INPUT$") {
+			args = p.parseInputCharsArgs()
+		} else {
+			args = p.parseExpressionList()
+		}
 		if !p.curTokenIs(lexer.TOKEN_RPAREN) {
 			p.addError("expected ), got %s", lexer.TokenName(p.curToken.Type))
 		} else {
@@ -461,7 +466,7 @@ func isBuiltinFunction(name string) bool {
 		"LBOUND", "UBOUND", "SCREEN", "VARPTR", "VARSEG",
 		"TAB", "SPC", "INKEY$", "COMMAND$", "ENVIRON$",
 		"DATE$", "TIME$", "ENDMEM", "ERDEV", "ERDEV$",
-		"ERR", "ERL", "IOCTL$":
+		"ERR", "ERL", "IOCTL$", "INPUT$":
 		return true
 	}
 	return false

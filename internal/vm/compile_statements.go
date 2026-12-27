@@ -112,7 +112,7 @@ func (c *Compiler) compileStatement(stmt ast.Statement) {
 			c.compileDimDecl(d, false, line)
 		}
 	case *ast.ConstStatement:
-		v, err := c.evalConstExpr(s.Value)
+		v, err := c.evalConstExpr(s.Name, s.Value)
 		if err != nil {
 			c.addError("CONST %s at line %d: %s", s.Name, line, err)
 			return
@@ -156,6 +156,7 @@ func (c *Compiler) compileStatement(stmt ast.Statement) {
 		c.compileScope(s)
 	case *ast.OptionBaseStatement:
 		c.optionBase = s.Value
+		c.chunk.OptionBase = s.Value
 	case *ast.RandomizeStatement:
 		if s.Seed != nil {
 			c.compileExpression(s.Seed)
@@ -178,7 +179,7 @@ func (c *Compiler) compileStatement(stmt ast.Statement) {
 	case *ast.FileInputStatement:
 		c.compileFileInput(s)
 	case *ast.ClsStatement, *ast.ColorStatement, *ast.LocateStatement, *ast.ScreenStatement,
-		*ast.BeepStatement, *ast.SoundStatement, *ast.PlayStatement:
+		*ast.BeepStatement, *ast.SoundStatement, *ast.PlayStatement, *ast.PaletteStatement:
 		// No effect in the VM.
 		c.emit(OpNop, 0, line)
 	default:

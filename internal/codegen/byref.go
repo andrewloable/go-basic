@@ -170,6 +170,21 @@ type refCopy struct {
 	index          int    // of the argument
 	arg            string // the variable in Go
 	argType, param string // Go types
+	fix            string // length of a STRING * n argument: no copy is needed
+	array          bool   // with fix: a whole array
+}
+
+// addCopy adds c to copies and returns the Go argument for it. A variable that is
+// passed twice has only one copy, as it is one variable for the procedure.
+func addCopy(copies []refCopy, c refCopy, arg ast.Expression) ([]refCopy, string) {
+	if rootVar(arg) != nil {
+		for _, old := range copies {
+			if old.fix == "" && old.arg == c.arg && old.param == c.param {
+				return copies, "&" + old.name()
+			}
+		}
+	}
+	return append(copies, c), "&" + c.name()
 }
 
 // name returns the Go name of the copy.
@@ -178,7 +193,8 @@ func (c refCopy) name() string { return fmt.Sprintf("p%d_", c.index) }
 // wrapCall returns the Go call of a SUB or FUNCTION. With copies it becomes a
 // closure that writes each copy back after the call. A copy that the procedure
 // did not change is not written back: the conversion can lose digits, and the
-// variable can have been changed in another way, such as SHARED.
+// variable can have been changed in another way, such as SHARED. A STRING * n
+// variable gets its length again.
 func (g *CodeGenerator) wrapCall(name string, args []string, copies []refCopy) string {
 	call := fmt.Sprintf("%s(%s)", mangleName(name), strings.Join(args, ", "))
 	if len(copies) == 0 {
@@ -187,6 +203,15 @@ func (g *CodeGenerator) wrapCall(name string, args []string, copies []refCopy) s
 	var before, after strings.Builder
 	for _, c := range copies {
 		p, i := c.name(), c.index
+		if c.array {
+			fmt.Fprintf(&after, "; rt.FixVar(&%s, %s)", c.arg, c.fix)
+			continue
+		}
+		if c.fix != "" {
+			fmt.Fprintf(&before, "r%d_ := &%s; ", i, c.arg)
+			fmt.Fprintf(&after, "; rt.FixVar(r%d_, %s)", i, c.fix)
+			continue
+		}
 		fmt.Fprintf(&before, "r%d_ := &%s; %s := %s; o%d_ := %s; ", i, c.arg, p, convertNumber(c.param, c.argType, fmt.Sprintf("*r%d_", i)), i, p)
 		fmt.Fprintf(&after, "; if %s != o%d_ { *r%d_ = %s }", p, i, i, convertNumber(c.argType, c.param, p))
 	}

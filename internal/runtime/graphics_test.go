@@ -244,7 +244,7 @@ func TestDrawGML(t *testing.T) {
 	CurrentScreen.CursorX = 50
 	CurrentScreen.CursorY = 50
 	CurrentScreen.DrawColor = 1
-	CurrentScreen.DrawScale = 1
+	CurrentScreen.DrawScale = 4
 	CurrentScreen.DrawAngle = 0
 
 	Draw("U10")
@@ -325,7 +325,9 @@ func TestViewPortWithFillAndBorder(t *testing.T) {
 func TestViewPortFillOutOfBounds(t *testing.T) {
 	// Viewport that partially extends outside framebuffer.
 	ScreenMode(13)
-	ViewPort(-5, -5, 5, 5, 3, -1) // negative coords → out-of-bounds rows/cols
+	if code := raised(t, func() { ViewPort(-5, -5, 5, 5, 3, -1) }); code != 5 {
+		t.Errorf("error %d, want 5", code)
+	}
 }
 
 func TestViewPortNilFramebuffer(t *testing.T) {
@@ -380,7 +382,7 @@ func TestDrawDirectionsAll(t *testing.T) {
 			CurrentScreen.CursorX = 50
 			CurrentScreen.CursorY = 50
 			CurrentScreen.DrawAngle = 0
-			CurrentScreen.DrawScale = 1
+			CurrentScreen.DrawScale = 4
 			CurrentScreen.DrawColor = 1
 			Draw(tc.cmd)
 			if CurrentScreen.CursorX != tc.expectX || CurrentScreen.CursorY != tc.expectY {
@@ -396,18 +398,18 @@ func TestDrawColorAndScale(t *testing.T) {
 	CurrentScreen.CursorX = 50
 	CurrentScreen.CursorY = 50
 	CurrentScreen.DrawAngle = 0
-	CurrentScreen.DrawScale = 1
+	CurrentScreen.DrawScale = 4
 	// C command sets color, S command sets scale.
-	Draw("C3 S2 U5")
+	Draw("C3 S8 U5")
 	if CurrentScreen.DrawColor != 3 {
 		t.Errorf("Draw C3: DrawColor = %d, want 3", CurrentScreen.DrawColor)
 	}
-	if CurrentScreen.DrawScale != 2 {
-		t.Errorf("Draw S2: DrawScale = %d, want 2", CurrentScreen.DrawScale)
+	if CurrentScreen.DrawScale != 8 {
+		t.Errorf("Draw S8: DrawScale = %d, want 8", CurrentScreen.DrawScale)
 	}
-	// U5 with scale 2 = 10 pixels up.
+	// U5 with scale 8/4 = 10 pixels up.
 	if CurrentScreen.CursorY != 40 {
-		t.Errorf("Draw S2 U5: CursorY = %d, want 40", CurrentScreen.CursorY)
+		t.Errorf("Draw S8 U5: CursorY = %d, want 40", CurrentScreen.CursorY)
 	}
 }
 
@@ -415,11 +417,11 @@ func TestDrawAngle(t *testing.T) {
 	ScreenMode(13)
 	CurrentScreen.CursorX = 50
 	CurrentScreen.CursorY = 50
-	CurrentScreen.DrawScale = 1
-	// A1 = 90° rotation, so U becomes R.
+	CurrentScreen.DrawScale = 4
+	// A1 = 90° rotation, counter-clockwise, so U becomes L.
 	Draw("A1 U10")
-	if CurrentScreen.CursorX != 60 {
-		t.Errorf("Draw A1 U10: CursorX = %d, want 60", CurrentScreen.CursorX)
+	if CurrentScreen.CursorX != 40 {
+		t.Errorf("Draw A1 U10: CursorX = %d, want 40", CurrentScreen.CursorX)
 	}
 }
 
@@ -428,7 +430,7 @@ func TestDrawMoveAbsolute(t *testing.T) {
 	CurrentScreen.CursorX = 10
 	CurrentScreen.CursorY = 10
 	CurrentScreen.DrawAngle = 0
-	CurrentScreen.DrawScale = 1
+	CurrentScreen.DrawScale = 4
 	CurrentScreen.DrawColor = 1
 	Draw("M30,40")
 	if CurrentScreen.CursorX != 30 || CurrentScreen.CursorY != 40 {
@@ -442,7 +444,7 @@ func TestDrawMoveRelative(t *testing.T) {
 	CurrentScreen.CursorX = 50
 	CurrentScreen.CursorY = 50
 	CurrentScreen.DrawAngle = 0
-	CurrentScreen.DrawScale = 1
+	CurrentScreen.DrawScale = 4
 	CurrentScreen.DrawColor = 1
 	Draw("M+10,-5")
 	if CurrentScreen.CursorX != 60 || CurrentScreen.CursorY != 45 {
@@ -457,7 +459,7 @@ func TestDrawBPrefix(t *testing.T) {
 	CurrentScreen.CursorX = 50
 	CurrentScreen.CursorY = 50
 	CurrentScreen.DrawAngle = 0
-	CurrentScreen.DrawScale = 1
+	CurrentScreen.DrawScale = 4
 	CurrentScreen.DrawColor = 1
 	origFB := CurrentScreen.Framebuffer[50][50]
 	Draw("BU10")
@@ -474,7 +476,7 @@ func TestDrawNPrefix(t *testing.T) {
 	CurrentScreen.CursorX = 50
 	CurrentScreen.CursorY = 50
 	CurrentScreen.DrawAngle = 0
-	CurrentScreen.DrawScale = 1
+	CurrentScreen.DrawScale = 4
 	CurrentScreen.DrawColor = 1
 	Draw("NU10")
 	// Cursor should return to original position.
@@ -507,7 +509,7 @@ func TestDrawWhitespaceAndSemicolon(t *testing.T) {
 	CurrentScreen.CursorX = 50
 	CurrentScreen.CursorY = 50
 	CurrentScreen.DrawAngle = 0
-	CurrentScreen.DrawScale = 1
+	CurrentScreen.DrawScale = 4
 	CurrentScreen.DrawColor = 1
 	// Whitespace and semicolons should be skipped.
 	Draw(" ; U5 ; D5")
@@ -522,16 +524,16 @@ func TestDrawWhitespaceAndSemicolon(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestRotateDirectionAllAngles(t *testing.T) {
-	// U direction (0,-1) rotated 0,1,2,3 times.
+	// U direction (0,-1) rotated counter-clockwise.
 	cases := []struct {
 		angle int
 		wantX int
 		wantY int
 	}{
 		{0, 0, -1},  // no rotation: up
-		{1, 1, 0},   // 90° CCW in screen: right
-		{2, 0, 1},   // 180°: down
-		{3, -1, 0},  // 270°: left
+		{90, -1, 0}, // left
+		{180, 0, 1}, // down
+		{270, 1, 0}, // right
 	}
 	for _, tc := range cases {
 		gotX, gotY := rotateDirection(0, -1, tc.angle)
@@ -582,10 +584,12 @@ func TestViewPrintStub(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// clampByte — table-driven
+// colorIndex — table-driven
 // ---------------------------------------------------------------------------
 
-func TestClampByte(t *testing.T) {
+func TestColorIndex(t *testing.T) {
+	ScreenMode(13)
+	defer ScreenMode(0)
 	tests := []struct {
 		name string
 		v    float64
@@ -595,14 +599,14 @@ func TestClampByte(t *testing.T) {
 		{"zero", 0.0, 0},
 		{"normal", 127.0, 127},
 		{"boundary 255", 255.0, 255},
-		{"over 255", 300.0, 255},
-		{"fractional", 127.7, 127}, // byte truncates fractional part
+		{"over 255", 300.0, 44},
+		{"fractional", 127.7, 128},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := clampByte(tt.v)
+			got := colorIndex(tt.v)
 			if got != tt.want {
-				t.Errorf("clampByte(%v) = %d, want %d", tt.v, got, tt.want)
+				t.Errorf("colorIndex(%v) = %d, want %d", tt.v, got, tt.want)
 			}
 		})
 	}
@@ -622,11 +626,11 @@ func TestPsetColorClamping(t *testing.T) {
 		t.Errorf("Pset(10,10,-5): fb[10][10] = %d, want 0", got)
 	}
 
-	// Color > 255 should clamp to 255
+	// Color > 255 is taken modulo 256
 	Pset(10, 10, 300)
 	got = CurrentScreen.Framebuffer[10][10]
-	if got != 255 {
-		t.Errorf("Pset(10,10,300): fb[10][10] = %d, want 255", got)
+	if got != 44 {
+		t.Errorf("Pset(10,10,300): fb[10][10] = %d, want 44", got)
 	}
 }
 
@@ -740,7 +744,7 @@ func TestDrawMoveNegative(t *testing.T) {
 	CurrentScreen.CursorX = 50
 	CurrentScreen.CursorY = 50
 	CurrentScreen.DrawAngle = 0
-	CurrentScreen.DrawScale = 1
+	CurrentScreen.DrawScale = 4
 	CurrentScreen.DrawColor = 1
 
 	Draw("M0,0") // absolute move to origin

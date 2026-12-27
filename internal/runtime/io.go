@@ -40,7 +40,8 @@
 //   "$$"    — floating dollar sign (replaces leading space)
 //   "**"    — asterisk fill for leading spaces
 //   "**$"   — asterisk fill with floating dollar sign
-//   "^^^^"  — scientific notation (appended after digit spec)
+//   "^^^^"  — scientific notation (appended after digit spec); "^^^^^" has room
+//             for three digits of the exponent
 //   "!"     — first character of string only
 //   "&"     — full string
 //   "\ \"   — fixed-width string field (width = chars between backslashes + 2)
@@ -181,8 +182,7 @@ func PrintUsing(format string, values []interface{}) string {
 	}
 
 	if len(fields) == 0 {
-		// No format fields found; just return the format as-is.
-		return format
+		Raise(5) // no field for the values
 	}
 
 	// Now apply values to fields cyclically.
@@ -216,8 +216,11 @@ func PrintUsing(format string, values []interface{}) string {
 		seg := segments[fldSegIdx]
 		v := values[valIdx]
 
-		if seg.isStr {
-			sv := valueToString(v)
+		sv, isStr := v.(string)
+		if isStr != seg.isStr {
+			Raise(13)
+		}
+		if isStr {
 			result.WriteString(FormatString(seg.text, sv))
 		} else {
 			nv := valueToFloat(v)
@@ -294,6 +297,10 @@ func parseNumericField(format string, pos *int) string {
 	if i+3 < len(format) && format[i] == '^' && format[i+1] == '^' && format[i+2] == '^' && format[i+3] == '^' {
 		field.WriteString("^^^^")
 		i += 4
+		if i < len(format) && format[i] == '^' {
+			field.WriteByte('^')
+			i++
+		}
 		hasHash = true // allow scientific notation fields
 	}
 
@@ -387,10 +394,14 @@ func FormatNumber(format string, value float64) string {
 	}
 
 	// Scientific notation.
-	scientific := false
+	scientific, expDigits := false, 2
 	if i+3 < len(format) && format[i] == '^' && format[i+1] == '^' && format[i+2] == '^' && format[i+3] == '^' {
 		scientific = true
 		i += 4
+		if i < len(format) && format[i] == '^' {
+			expDigits = 3
+			i++
+		}
 	}
 
 	// Trailing sign.
@@ -422,7 +433,7 @@ func FormatNumber(format string, value float64) string {
 	}
 
 	if scientific {
-		return formatScientific(absVal, negative, totalIntDigits, decDigits, hasDecimal,
+		return formatScientific(absVal, negative, totalIntDigits, decDigits, expDigits, hasDecimal,
 			leadingPlus, trailingPlus, trailingMinus, floatingDollar, asteriskDollar)
 	}
 
@@ -608,7 +619,7 @@ func FormatNumber(format string, value float64) string {
 
 // formatScientific formats a number in scientific notation for PRINT USING with ^^^^.
 // Without a sign character in the format, the first digit position is for the sign.
-func formatScientific(absVal float64, negative bool, intDigits, decDigits int,
+func formatScientific(absVal float64, negative bool, intDigits, decDigits, expDigits int,
 	hasDecimal, leadingPlus, trailingPlus, trailingMinus, floatingDollar, asteriskDollar bool) string {
 
 	width := intDigits
@@ -661,7 +672,7 @@ func formatScientific(absVal float64, negative bool, intDigits, decDigits int,
 	if floatingDollar || asteriskDollar {
 		result.WriteByte('$')
 	}
-	fmt.Fprintf(&result, "%sE%+03d", text, exp)
+	fmt.Fprintf(&result, "%sE%+0*d", text, expDigits+1, exp)
 
 	switch {
 	case (trailingPlus || trailingMinus) && negative:
@@ -749,16 +760,20 @@ func Locate(row, col int) {
 	if row != -1 && (row < 1 || row > maxTextRow()) || col != -1 && (col < 1 || col > 80) {
 		Raise(5)
 	}
+	syncText()
 	switch {
 	case row >= 0 && col >= 0:
-		fmt.Print(AnsiLocate(row, col))
+		writeScreen(AnsiLocate(row, col))
 	case col >= 0:
-		fmt.Printf("\033[%dG", col)
+		writeScreen(fmt.Sprintf("\033[%dG", col))
 	case row >= 0:
-		fmt.Printf("\033[%dd", row)
+		writeScreen(fmt.Sprintf("\033[%dd", row))
 	}
 	if col >= 0 {
 		Out.ResetColumn(col - 1)
+	}
+	if row >= 0 {
+		Out.row = max(row-1, 0)
 	}
 }
 
@@ -777,11 +792,11 @@ func AnsiCls() string {
 //
 // In text mode (SCREEN 0), CLS sends ANSI clear. In graphics modes,
 // CLS clears the appropriate portion of the framebuffer and/or text buffer
-// directly (without going through the pipe, which would trigger a redundant
-// ClearScreen via the text writer's \033[2J handler).
+// directly.
 //
 // Except for CLS 2, the last graphics point moves to the centre of the viewport.
 func Cls(mode int) {
+	syncText()
 	s := CurrentScreen
 	if s.Framebuffer != nil {
 		if mode < 0 && !s.ViewportActive {
@@ -793,9 +808,9 @@ func Cls(mode int) {
 			clearViewport()
 			s.centreLastPoint()
 			if tb := TextBuf.Load(); tb != nil {
-				tb.SetCursor(0, 0)
+				tb.SetCursor(max(s.TextTop, 1)-1, 0)
 			}
-			Out.ResetColumn(0)
+			Out.setScreen(Out.width)
 		case 0:
 			// Clear entire framebuffer.
 			ClearScreen()
@@ -804,13 +819,13 @@ func Cls(mode int) {
 			if tb := TextBuf.Load(); tb != nil {
 				tb.Clear()
 			}
-			Out.ResetColumn(0)
+			Out.setScreen(Out.width)
 		case 1:
 			// Clear graphics only.
 			clearViewport()
 			s.centreLastPoint()
 		case 2:
-			// Clear the text viewport region of the framebuffer.
+			// Clear the text viewport region.
 			// VIEW PRINT top TO bottom defines text rows (1-based).
 			top := s.TextTop
 			bottom := s.TextBottom
@@ -827,19 +842,20 @@ func Cls(mode int) {
 			if py2 > s.Height {
 				py2 = s.Height
 			}
-			gfxMu.Lock()
-			defer gfxMu.Unlock()
-			for y := py1; y < py2; y++ {
-				for x := 0; x < s.Width; x++ {
-					s.Framebuffer[y][x] = 0
-				}
+			clearRows(py1, py2)
+			if tb := TextBuf.Load(); tb != nil {
+				tb.clearRegion()
+			}
+			if IsTextWriterActive() {
+				writeScreen(AnsiLocate(top, 1))
+				Out.ResetColumn(0)
 			}
 		}
 		return
 	}
 	// Text mode (no framebuffer): send ANSI clear.
-	fmt.Print(AnsiCls())
-	Out.ResetColumn(0)
+	writeScreen(AnsiCls())
+	Out.setScreen(Out.width)
 }
 
 // AnsiColor returns the ANSI SGR escape sequence for the given BASIC color codes.
@@ -865,19 +881,24 @@ func AnsiColor(fg, bg int) string {
 // argument was left out: that color does not change. It also sets the default
 // colors of the graphics statements.
 func SetColor(fg, bg int) {
+	syncText()
 	switch {
 	case fg >= 0 && bg >= 0:
-		fmt.Print(AnsiColor(fg, bg))
+		writeScreen(AnsiColor(fg, bg))
 	case fg >= 0:
-		fmt.Printf("\033[%dm", basicToAnsiFg(fg))
+		writeScreen(fmt.Sprintf("\033[%dm", basicToAnsiFg(fg)))
 	case bg >= 0:
-		fmt.Printf("\033[%dm", basicToAnsiBg(bg))
+		writeScreen(fmt.Sprintf("\033[%dm", basicToAnsiBg(bg)))
 	}
 	SetGraphicsColor(fg, bg)
 }
 
 // basicToAnsiFg converts a BASIC color code (0-15) to an ANSI foreground SGR code.
+// The codes 16 to 31 are the same colors, blinking; they do not blink here.
 func basicToAnsiFg(c int) int {
+	if c >= 16 && c <= 31 {
+		c -= 16
+	}
 	// BASIC color -> ANSI foreground code mapping.
 	// BASIC colors 0-7 map to ANSI 30-37 (but reordered to match BASIC's scheme).
 	// BASIC colors 8-15 map to ANSI 90-97 (bright variants).
@@ -957,18 +978,6 @@ func basicToAnsiBg(c int) int {
 		return 107 // bright white
 	default:
 		return 40 // default to black
-	}
-}
-
-// valueToString converts an interface{} value to a string for PRINT USING.
-func valueToString(v interface{}) string {
-	switch val := v.(type) {
-	case string:
-		return val
-	case []byte:
-		return string(val)
-	default:
-		return fmt.Sprintf("%v", v)
 	}
 }
 

@@ -158,11 +158,13 @@ func TestPrintUsing(t *testing.T) {
 		_ = got
 	})
 
-	t.Run("no fields returns format", func(t *testing.T) {
-		got := PrintUsing("Hello World", []interface{}{42.0})
-		if got != "Hello World" {
-			t.Errorf("PrintUsing with no fields = %q, want %q", got, "Hello World")
-		}
+	t.Run("no fields is error 5", func(t *testing.T) {
+		defer func() {
+			if e, ok := recover().(*BasicError); !ok || e.Code != 5 {
+				t.Errorf("PrintUsing with no fields: %v, want error 5", e)
+			}
+		}()
+		PrintUsing("Hello World", []interface{}{42.0})
 	})
 
 	t.Run("multiple values cycling", func(t *testing.T) {
@@ -251,7 +253,7 @@ func TestAddThousandsSep(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// valueToFloat / valueToString (unexported helpers)
+// valueToFloat (unexported helper)
 // ---------------------------------------------------------------------------
 
 func TestValueToFloat(t *testing.T) {
@@ -274,26 +276,6 @@ func TestValueToFloat(t *testing.T) {
 			got := valueToFloat(tt.v)
 			if got != tt.want {
 				t.Errorf("valueToFloat(%v) = %g, want %g", tt.v, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestValueToString(t *testing.T) {
-	tests := []struct {
-		name string
-		v    interface{}
-		want string
-	}{
-		{"string", "hello", "hello"},
-		{"bytes", []byte("world"), "world"},
-		{"int fallback", 42, "42"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := valueToString(tt.v)
-			if got != tt.want {
-				t.Errorf("valueToString(%v) = %q, want %q", tt.v, got, tt.want)
 			}
 		})
 	}
@@ -480,8 +462,8 @@ func TestPrintUsingLiteralText(t *testing.T) {
 }
 
 func TestPrintUsingUnderscoreEscape(t *testing.T) {
-	result := PrintUsing("_#", []interface{}{float64(5)})
-	if !strings.Contains(result, "#") {
+	result := PrintUsing("_###", []interface{}{float64(5)})
+	if result != "# 5" {
 		t.Errorf("expected literal '#' in output, got %q", result)
 	}
 }
@@ -518,11 +500,6 @@ func TestPrintUsingTrailingSign(t *testing.T) {
 
 func TestPrintUsingAsteriskDollar(t *testing.T) {
 	result := PrintUsing("**$###", []interface{}{float64(99)})
-	_ = result
-}
-
-func TestPrintUsingNoHashNoPattern(t *testing.T) {
-	result := PrintUsing("abc", []interface{}{float64(5)})
 	_ = result
 }
 

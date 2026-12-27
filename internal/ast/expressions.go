@@ -121,6 +121,11 @@ func (n *UnaryExpr) expressionNode()      {}
 func (n *UnaryExpr) TokenLiteral() string  { return n.Operator }
 func (n *UnaryExpr) Pos() Position         { return n.BasePos }
 
+// UsingFunc is the name of the FunctionCall for a USING after other PRINT items:
+// PRINT "x"; USING f$; A. Its arguments are the format and the values, and its
+// value is the text. No name in a BASIC program has a blank.
+const UsingFunc = "PRINT USING"
+
 // FunctionCall represents a function invocation (e.g. ABS(x), MID$(s,1,3)).
 //
 // In BASIC, built-in functions (ABS, SIN, LEFT$, …) are syntactically

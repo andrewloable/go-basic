@@ -128,8 +128,7 @@ func (p *Parser) parseInlineStatements() []ast.Statement {
 //
 // After the body is parsed, NEXT [counter] is consumed. The optional counter
 // name after NEXT (e.g. "NEXT i") is a BASIC readability convention; the
-// parser validates only its syntactic presence, not whether it matches the
-// FOR variable (that would be semantic analysis).
+// parser checks that it is the counter of the innermost open FOR.
 func (p *Parser) parseForStatement() ast.Statement {
 	pos := p.curPos()
 	errs := len(p.errors)
@@ -169,6 +168,8 @@ func (p *Parser) parseForStatement() ast.Statement {
 	p.expectStatementEnd(errs)
 
 	p.openBlock(lexer.TOKEN_NEXT)
+	p.forCounters = append(p.forCounters, counter)
+	defer func(n int) { p.forCounters = p.forCounters[:n] }(len(p.forCounters) - 1)
 	body := p.parseBlockUntil(lexer.TOKEN_NEXT)
 	p.openBlocks = p.openBlocks[:len(p.openBlocks)-1]
 
@@ -178,6 +179,7 @@ func (p *Parser) parseForStatement() ast.Statement {
 	} else if p.curTokenIs(lexer.TOKEN_NEXT) {
 		p.nextToken() // skip NEXT
 		if p.curTokenIs(lexer.TOKEN_IDENTIFIER) {
+			p.checkNextName(0)
 			p.nextToken() // skip optional counter name
 			for p.curTokenIs(lexer.TOKEN_COMMA) {
 				p.nextToken() // skip comma
@@ -185,8 +187,9 @@ func (p *Parser) parseForStatement() ast.Statement {
 					p.addError("expected identifier after , in NEXT")
 					break
 				}
-				p.nextToken() // skip counter name of an outer loop
 				p.pendingNext++
+				p.checkNextName(p.pendingNext)
+				p.nextToken() // skip counter name of an outer loop
 			}
 		}
 	} else {
@@ -195,6 +198,19 @@ func (p *Parser) parseForStatement() ast.Statement {
 
 	return &ast.ForStatement{
 		BasePos: pos, Counter: counter, Start: start, End: end, Step: step, Body: body,
+	}
+}
+
+// checkNextName reports the current name of a NEXT list if it is not the counter
+// of its FOR, which has depth other loops inside. rejectPendingNext reports a
+// name without any loop.
+func (p *Parser) checkNextName(depth int) {
+	i := len(p.forCounters) - 1 - depth
+	if i < 0 {
+		return
+	}
+	if c := p.forCounters[i]; !strings.EqualFold(p.curToken.Literal, c.Name+c.TypeSuffix) {
+		p.addError("NEXT without FOR: the open loop has the counter %s", c.Name+c.TypeSuffix)
 	}
 }
 

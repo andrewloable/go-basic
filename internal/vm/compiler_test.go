@@ -289,7 +289,7 @@ PRINT Half
 
 func TestEvalConstExprDivByZero(t *testing.T) {
 	_, err := runSource(t, "CONST Bad = 5 / 0\nPRINT Bad\n")
-	if err == nil || !strings.Contains(err.Error(), "division by zero") {
+	if err == nil || !strings.Contains(err.Error(), "Error 11: Division by zero") {
 		t.Errorf("error %v, want a division by zero", err)
 	}
 }

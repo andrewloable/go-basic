@@ -67,6 +67,7 @@ type VM struct {
 	callStack []CallFrame
 	lastFrame CallFrame
 	arrayArgs []*arrayValue
+	refArgs   map[string]varRef // of the next OpCall
 	dataPool  []Value          // DATA values
 	dataPtr   int              // current READ position
 	running   bool
@@ -97,7 +98,7 @@ func NewVM(chunk *Chunk) *VM {
 // SetOutput redirects all PRINT output to the given builder instead of stdout.
 // This is useful for testing.
 func (vm *VM) SetOutput(b *strings.Builder) {
-	vm.out = runtime.NewPrinter(b, "\n")
+	vm.out = runtime.NewScreenPrinter(b)
 }
 
 // SetInput makes INPUT and LINE INPUT read from r instead of stdin.
@@ -192,6 +193,32 @@ func (vm *VM) runtimeError(format string, args ...interface{}) error {
 	return fmt.Errorf("runtime error at line %d: %s", line, msg)
 }
 
+// Numbers of the BASIC errors that the VM itself raises.
+const (
+	errReturnWithoutGosub = 3
+	errOutOfData          = 4
+	errOutOfMemory        = 7
+	errSubscript          = 9
+	errDivisionByZero     = 11
+	errTypeMismatch       = 13
+	errInputPastEnd       = 62
+)
+
+// basicError returns the BASIC error with the number code. Its text is that of a
+// compiled program, followed by the source line.
+func (vm *VM) basicError(code int) error {
+	line := 0
+	if idx := vm.ip - 1; idx >= 0 && idx < len(vm.chunk.Lines) { // see runtimeError
+		line = vm.chunk.Lines[idx]
+	}
+	return &runtime.BasicError{Code: code, Message: runtime.ErrorMessage(code), Line: line}
+}
+
+// fault returns the BASIC error for an error of the runtime library.
+func (vm *VM) fault(err error) error {
+	return vm.basicError(runtime.ErrorCode(err))
+}
+
 // ---------------------------------------------------------------------------
 // Output helper
 // ---------------------------------------------------------------------------
@@ -229,10 +256,14 @@ func (vm *VM) printStr(s string) {
 func (vm *VM) Run() (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = vm.runtimeError("%v", r)
+			if e, ok := r.(*runtime.BasicError); ok {
+				err = vm.fault(e)
+			} else {
+				err = vm.runtimeError("%v", r)
+			}
 		}
 		if closeErr := vm.files.FileCloseAll(); err == nil && closeErr != nil {
-			err = vm.runtimeError("%s", closeErr)
+			err = vm.fault(closeErr)
 		}
 		runtime.RestoreTerminal() // INKEY$ may have changed it
 	}()
@@ -504,21 +535,14 @@ func (vm *VM) Run() (err error) {
 
 		case OpClear:
 			// CLEAR — reset all global variables to their zero values.
-			for k := range vm.globals {
-				v := vm.globals[k]
-				switch v.Type {
-				case ValString:
-					vm.globals[k] = StringVal("")
-				default:
-					vm.globals[k] = FloatVal(0)
-				}
-			}
+			clear(vm.globals) // see zeroValue
 			for _, arr := range vm.arrays {
-				for i, v := range arr.data {
-					if v.Type == ValString {
-						arr.data[i] = StringVal("")
-					} else {
-						arr.data[i] = Value{}
+				arr.erase()
+			}
+			for idx := range vm.chunk.FixedLens {
+				if arr := vm.arrays[vm.chunk.Constants[idx].Str]; arr != nil {
+					for i := range arr.data {
+						arr.data[i] = vm.chunk.zeroValue(idx)
 					}
 				}
 			}
@@ -535,6 +559,11 @@ func (vm *VM) Run() (err error) {
 
 		case OpPushArray:
 			vm.pushArrayArg(vm.arrays, inst)
+
+		case OpRefArg:
+			if err := vm.execRefArg(inst); err != nil {
+				return err
+			}
 
 		case OpParamChanged:
 			vm.execParamChanged(inst)

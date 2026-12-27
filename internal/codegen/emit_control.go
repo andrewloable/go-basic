@@ -240,6 +240,7 @@ func (g *CodeGenerator) emitWhile(s *ast.WhileStatement) {
 	g.writeLine("{")
 	g.indent++
 	g.emitLoopStart(s.Condition, g.toBoolExprFromNode(s.Condition))
+	g.emitYield(s.Condition, s.Body)
 	g.pushLoop("WHILE")
 	for _, stmt := range s.Body {
 		g.emitStatement(stmt)
@@ -255,10 +256,35 @@ func (g *CodeGenerator) emitWhile(s *ast.WhileStatement) {
 // DO / LOOP
 // ---------------------------------------------------------------------------
 
+// emitYield emits a short pause for a loop that only waits, so that it does not
+// use a whole core: the body is empty and the condition, which can be nil, calls
+// no function of the program.
+func (g *CodeGenerator) emitYield(cond ast.Expression, body []ast.Statement) {
+	waits := onlyComments(body)
+	walkNodes(cond, func(n any) bool {
+		switch n := n.(type) {
+		case *ast.FnCallExpression:
+			waits = false
+		case *ast.FunctionCall:
+			waits = waits && !g.isFuncName(n.Name)
+		case *ast.ArrayAccess:
+			waits = waits && !g.isFuncName(n.Name+n.TypeSuffix)
+		case *ast.Identifier:
+			waits = waits && !g.isFuncName(n.Name+n.TypeSuffix)
+		}
+		return waits
+	})
+	if waits {
+		g.writeLine("rt.LoopYield()")
+	}
+}
+
 // onlyComments reports whether body has no statement that does something.
 func onlyComments(body []ast.Statement) bool {
 	for _, stmt := range body {
-		if _, ok := stmt.(*ast.RemStatement); !ok {
+		switch stmt.(type) {
+		case *ast.RemStatement, *ast.LabelStatement, *ast.LineNumberStatement:
+		default:
 			return false
 		}
 	}
@@ -282,9 +308,7 @@ func (g *CodeGenerator) emitDoLoopFor(s *ast.DoLoopStatement) {
 		// Infinite loop: DO ... LOOP
 		g.writeLine("for {")
 		g.indent++
-		if onlyComments(s.Body) {
-			g.writeLine("rt.LoopYield()") // do not use a whole core
-		}
+		g.emitYield(nil, s.Body)
 		for _, stmt := range s.Body {
 			g.emitStatement(stmt)
 		}
@@ -300,6 +324,7 @@ func (g *CodeGenerator) emitDoLoopFor(s *ast.DoLoopStatement) {
 			boolCond = "!(" + boolCond + ")"
 		}
 		g.emitLoopStart(s.Condition, boolCond)
+		g.emitYield(s.Condition, s.Body)
 		for _, stmt := range s.Body {
 			g.emitStatement(stmt)
 		}
@@ -309,6 +334,7 @@ func (g *CodeGenerator) emitDoLoopFor(s *ast.DoLoopStatement) {
 		// Test at bottom.
 		g.writeLine("for {")
 		g.indent++
+		g.emitYield(s.Condition, s.Body)
 		for _, stmt := range s.Body {
 			g.emitStatement(stmt)
 		}

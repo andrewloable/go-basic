@@ -109,8 +109,8 @@ func TestReadOutOfData(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected 'out of DATA' error")
 	}
-	if !strings.Contains(err.Error(), "out of DATA") {
-		t.Fatalf("expected 'out of DATA' in error, got: %s", err)
+	if !strings.Contains(err.Error(), "Error 4: Out of DATA in line 1") {
+		t.Fatalf("expected 'Out of DATA' in error, got: %s", err)
 	}
 }
 

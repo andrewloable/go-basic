@@ -378,6 +378,10 @@ Parameters are passed **by reference** by default. Use `BYVAL` for pass-by-value
 SUB Demo(BYVAL x AS INTEGER, y AS STRING)
 ```
 
+**Limit of go-basic:** in the generated Go program, a parameter that the procedure only
+reads is passed by value. If the procedure changes the same variable through `SHARED`,
+the parameter keeps the value it had at the time of the call.
+
 ### FUNCTION / END FUNCTION (Turbo BASIC extension)
 
 ```basic
@@ -524,6 +528,7 @@ Format specifiers:
 | `+`       | Force sign (before or after `#`) |
 | `-`       | Trailing minus for negatives |
 | `^^^^`    | Scientific notation (4 carets = exponent field) |
+| `^^^^^`   | The same with three digits of the exponent |
 | `$`       | Dollar sign |
 | `$$`      | Floating dollar sign |
 | `**`      | Fill leading spaces with asterisks |
@@ -744,9 +749,10 @@ PSET STEP (dx, dy) [, color]     ' relative from current position
 ### LINE — Draw line or rectangle
 
 ```basic
-LINE [(x1, y1)] - (x2, y2) [, color] [, B[F]]
+LINE [(x1, y1)] - (x2, y2) [, color] [, [B[F]] [, style]]
 ' B  = draw box outline
 ' BF = draw filled box
+' style = 16-bit pattern, highest bit first, e.g. &HF0F0 (not for BF)
 LINE STEP (dx, dy) ...            ' endpoint relative to current position
 ```
 
@@ -756,6 +762,7 @@ LINE STEP (dx, dy) ...            ' endpoint relative to current position
 CIRCLE (x, y), radius [, color] [, start] [, end] [, aspect]
 ' start/end = arc angles in radians
 ' aspect    = y/x ratio (1 = circle; other values = ellipse)
+'             radius is the x radius, or the y radius if aspect > 1
 ```
 
 ### PAINT — Flood fill
@@ -821,8 +828,11 @@ WINDOW SCREEN [(x1, y1)-(x2, y2)]  ' y increases downward
 ### PALETTE
 
 ```basic
-PALETTE [attrib, color]        ' remap single palette entry
-PALETTE USING array%()         ' set entire palette from array
+PALETTE                        ' restore the default palette
+PALETTE attrib, color          ' remap single palette entry
+' color: 0-63, or red + 256 * green + 65536 * blue (each 0-63) in SCREEN 11 to 13
+PALETTE USING array%()         ' a color for each attribute of the mode; -1 leaves it unchanged
+PALETTE USING array%(n)        ' the same, from element n
 ```
 
 ### POINT — Read pixel color or position
@@ -876,13 +886,14 @@ PLAY string$
 | `A`–`G`      | Play note |
 | `#` or `+`   | Sharp (follows note letter) |
 | `-`          | Flat (follows note letter) |
-| `On`         | Set octave 0–6 (O4 C = middle C) |
+| `On`         | Set octave 0–6 (default 4). Octave 3 starts with middle C, 523.25 Hz; O2 A = 440 Hz |
 | `<`          | Down one octave |
 | `>`          | Up one octave |
 | `Ln`         | Note length: 1=whole, 2=half, 4=quarter, 8=eighth... |
 | `Pn`         | Pause (rest) of length n |
 | `Tn`         | Tempo in beats per minute (32–255; default 120) |
-| `Nn`         | Play note by number 0–84 |
+| `Nn`         | Play note by number 1–84, from C of octave 0 up; 0 = rest |
+| `.`          | After a note or rest: 3/2 of the length; each further dot again 3/2 |
 | `MS`         | Staccato style |
 | `MN`         | Normal style |
 | `ML`         | Legato style |

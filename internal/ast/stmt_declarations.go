@@ -72,6 +72,7 @@ type DimRange struct {
 type RedimStatement struct {
 	BasePos      Position
 	Declarations []DimDecl
+	IsShared     bool // true when REDIM SHARED
 }
 
 func (n *RedimStatement) statementNode()      {}

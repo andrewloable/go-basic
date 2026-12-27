@@ -79,8 +79,8 @@ func TestClsClearsViewportOnly(t *testing.T) {
 	wantPixel(t, 300, 300, 0)
 
 	ScreenMode(9)
-	ViewPort(-10, 340, 700, 400, -1, -1) // larger than the screen
-	Cls(-1)                              // must not panic
+	ViewPort(0, 0, 639, 349, -1, -1) // the whole screen
+	Cls(-1)                          // must not panic
 }
 
 func TestLastPointAfterScreen(t *testing.T) {

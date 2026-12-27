@@ -395,6 +395,7 @@ func (r *Resolver) resolveStatement(stmt ast.Statement) {
 		r.resolveExpressionIfNotNil(s.X2)
 		r.resolveExpressionIfNotNil(s.Y2)
 		r.resolveExpressionIfNotNil(s.Color)
+		r.resolveExpressionIfNotNil(s.Style)
 	case *ast.CircleStmt:
 		r.resolveExpressionIfNotNil(s.X)
 		r.resolveExpressionIfNotNil(s.Y)

@@ -2,6 +2,7 @@ package vm
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/loabletech/go-basic/internal/ast"
@@ -18,6 +19,9 @@ import (
 //   caller: push scalar arguments L-to-R (OpPushArray for whole arrays), OpCall
 //   callee: bind the parameters R-to-L, OpEnter, body, push the result, OpRet
 //   caller: copy changed by-reference parameters back, use the result
+//
+// A by-reference argument with the type of the parameter needs no copy: OpRefArg
+// makes the parameter another name of the variable, see references.go.
 // ---------------------------------------------------------------------------
 
 type procKind byte
@@ -77,8 +81,8 @@ func sameProcName(a, b string) bool {
 	return a == b || stripSuffix(a) == b || stripSuffix(b) == a
 }
 
-// isResult reports whether the variable key is the result variable of p. In
-// FUNCTION F, F! is the result but F$ is another variable.
+// isResult reports whether the variable key is the result variable of p. In a
+// numeric FUNCTION F, F% and F! are the result but F$ is another variable.
 func (c *Compiler) isResult(p *procInfo, key string) bool {
 	if p.kind == procSub || p.scope[key] != scopeDefault || !sameProcName(key, p.name) {
 		return false
@@ -86,8 +90,7 @@ func (c *Compiler) isResult(p *procInfo, key string) bool {
 	if key == p.name || stripSuffix(p.name) == key {
 		return true
 	}
-	t := c.typeOf(c.localIndexIn(p, p.name))
-	return key[len(key)-1] == t || t == 0 && strings.HasSuffix(key, "!")
+	return strings.HasSuffix(key, "$") == (c.typeOf(c.localIndexIn(p, p.name)) == '$')
 }
 
 // lookupProc finds a procedure by its full name, then without the type suffix,
@@ -137,6 +140,15 @@ func (c *Compiler) collectDecls(stmts []ast.Statement) {
 					c.shared[key] = true
 				}
 				c.declareType(c.globalIndex(key), d.ElementType)
+				c.declareFixed(c.globalIndex(key), d)
+			}
+		case *ast.RedimStatement:
+			for _, d := range s.Declarations {
+				if key := strings.ToUpper(d.Name + d.TypeSuffix); s.IsShared {
+					c.shared[key] = true
+					c.declareType(c.globalIndex(key), d.ElementType)
+					c.declareFixed(c.globalIndex(key), d)
+				}
 			}
 		case *ast.ScopeStatement:
 			if s.Modifier == "SHARED" || s.IsShared {
@@ -313,6 +325,9 @@ func (c *Compiler) compileScope(s *ast.ScopeStatement) {
 			continue
 		}
 		c.proc.scope[key] = scope
+		if scope != scopeGlobal {
+			delete(c.constMap, key)
+		}
 	}
 	c.declareScopeTypes(s)
 }
@@ -324,6 +339,7 @@ func (c *Compiler) declareScopeTypes(s *ast.ScopeStatement) {
 			c.compileDimDecl(d, true, s.Pos().Line)
 		} else if d.ElementType != "" {
 			c.declareType(c.getVarIndex(d.Name+d.TypeSuffix), d.ElementType)
+			c.declareFixed(c.getVarIndex(d.Name+d.TypeSuffix), d)
 		}
 	}
 }
@@ -342,6 +358,7 @@ func (c *Compiler) declareShared(s *ast.ScopeStatement) {
 	for _, d := range s.Decls {
 		if d.ElementType != "" {
 			c.declareType(c.globalIndex(strings.ToUpper(d.Name+d.TypeSuffix)), d.ElementType)
+			c.declareFixed(c.globalIndex(strings.ToUpper(d.Name+d.TypeSuffix)), d)
 		}
 	}
 }
@@ -365,12 +382,13 @@ func (c *Compiler) compileProc(m map[string]*procInfo, decl *procInfo, body []as
 	skipJump := c.emitJump(OpJmp, line)
 	p.addr = c.currentAddr()
 
-	outer, outerLoops := c.proc, c.loopStack
-	c.proc, c.loopStack = p, nil
+	outer, outerLoops, outerConsts := c.proc, c.loopStack, c.constMap
+	c.proc, c.loopStack, c.constMap = p, nil, maps.Clone(c.constMap)
 
 	for _, param := range p.params {
 		key := strings.ToUpper(param.Name)
 		p.scope[key] = scopeLocal
+		delete(c.constMap, key) // hidden by the parameter
 		c.declareType(c.localIndex(key), param.Type)
 	}
 	if p.kind != procSub {
@@ -416,7 +434,7 @@ func (c *Compiler) compileProc(m map[string]*procInfo, decl *procInfo, body []as
 		c.emitProcReturn(line)
 	}
 
-	c.proc, c.loopStack = outer, outerLoops
+	c.proc, c.loopStack, c.constMap = outer, outerLoops, outerConsts
 	c.patchJump(skipJump)
 }
 
@@ -464,10 +482,13 @@ func (c *Compiler) compileCall(p *procInfo, name string, args []ast.Expression, 
 	}
 
 	var backs []copyBack
+	var fixed []int32 // arrays of STRING * n
 	for i, arg := range args {
 		param := p.params[i]
 		fields, isRecord := c.recordFields(param)
 		if param.IsArray {
+			c.checkArrayArg(arg, p, param, isRecord, line)
+			fixed = append(fixed, c.boundsArray(arg))
 			c.compileArrayArg(arg, param, fields, p.name, line)
 			continue
 		}
@@ -478,6 +499,7 @@ func (c *Compiler) compileCall(p *procInfo, name string, args []ast.Expression, 
 		if p.byRef(param) {
 			if back, ok := c.compileRefArg(arg, line); ok {
 				back.param = c.localIndexIn(p, strings.ToUpper(param.Name))
+				c.declareType(back.param, param.Type)
 				backs = append(backs, back)
 				continue
 			}
@@ -485,12 +507,16 @@ func (c *Compiler) compileCall(p *procInfo, name string, args []ast.Expression, 
 		c.compileExpression(arg)
 	}
 
+	backs = c.emitRefArgs(backs, line)
 	if p.addr >= 0 {
 		c.emit(OpCall, int32(p.addr), line)
 	} else {
 		c.subPatches = append(c.subPatches, subPatch{instrIndex: c.emitJump(OpCall, line), proc: p})
 	}
 
+	for _, idx := range fixed {
+		c.emitFixArray(idx, line) // the procedure has a normal string array
+	}
 	for _, b := range backs {
 		// An unchanged parameter is not written back: the callee may have changed
 		// the same variable by another way (SHARED, or passed twice).

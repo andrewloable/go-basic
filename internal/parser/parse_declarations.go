@@ -54,7 +54,7 @@ func (p *Parser) parseDimStatement(isRedim bool) ast.Statement {
 	}
 
 	if isRedim {
-		return &ast.RedimStatement{BasePos: pos, Declarations: decls}
+		return &ast.RedimStatement{BasePos: pos, Declarations: decls, IsShared: isShared}
 	}
 	return &ast.DimStatement{BasePos: pos, Declarations: decls, IsShared: isShared}
 }

@@ -28,7 +28,7 @@ func (vm *VM) execLoadArray(arrays map[string]*arrayValue, inst Instruction) err
 		arr = vm.implicitArray(arrays, inst.Operand)
 	}
 	if arr == nil || arr.dims == nil {
-		return vm.runtimeError("array %q not dimensioned", name)
+		return vm.basicError(errSubscript)
 	}
 	idx, err := vm.computeArrayIndex(arr)
 	if err != nil {
@@ -45,7 +45,7 @@ func (vm *VM) execStoreArray(arrays map[string]*arrayValue, inst Instruction) er
 		arr = vm.implicitArray(arrays, inst.Operand)
 	}
 	if arr == nil || arr.dims == nil {
-		return vm.runtimeError("array %q not dimensioned", name)
+		return vm.basicError(errSubscript)
 	}
 	val := vm.pop()
 	idx, err := vm.computeArrayIndex(arr)
@@ -66,8 +66,9 @@ func (vm *VM) implicitArray(arrays map[string]*arrayValue, nameIdx int32) *array
 	arr := &arrayValue{lower: make([]int, n)}
 	size := 1
 	for i := 0; i < n; i++ {
-		arr.dims = append(arr.dims, 11)
-		size *= 11
+		arr.lower[i] = vm.chunk.OptionBase
+		arr.dims = append(arr.dims, 11-arr.lower[i])
+		size *= arr.dims[i]
 	}
 	arr.data = make([]Value, size)
 	for i := range arr.data {
@@ -90,7 +91,9 @@ func (vm *VM) execCall(inst Instruction) error {
 		LocalBase:  vm.sp,
 		locals:     make(map[string]Value),
 		arrays:     make(map[string]*arrayValue),
+		refs:       vm.refArgs,
 	})
+	vm.refArgs = nil
 	vm.ip = int(inst.Operand)
 	return nil
 }
@@ -130,6 +133,7 @@ func (vm *VM) execGosub(inst Instruction) error {
 	if n := len(vm.callStack); n > 0 {
 		frame.locals = vm.callStack[n-1].locals
 		frame.arrays = vm.callStack[n-1].arrays
+		frame.refs = vm.callStack[n-1].refs
 	}
 	vm.callStack = append(vm.callStack, frame)
 	vm.ip = int(inst.Operand)
@@ -138,7 +142,7 @@ func (vm *VM) execGosub(inst Instruction) error {
 
 func (vm *VM) execReturn() error {
 	if len(vm.callStack) == 0 || !vm.callStack[len(vm.callStack)-1].isGosub {
-		return vm.runtimeError("RETURN without GOSUB")
+		return vm.basicError(errReturnWithoutGosub)
 	}
 	frame := vm.callStack[len(vm.callStack)-1]
 	vm.callStack = vm.callStack[:len(vm.callStack)-1]
@@ -152,20 +156,12 @@ func (vm *VM) execReturn() error {
 
 func (vm *VM) execToInt() {
 	v := vm.pop()
-	n, err := runtime.Cint(v.asFloat())
-	if err != nil {
-		panic("overflow") // a runtime error, see Run
-	}
-	vm.push(IntVal(int64(n)))
+	vm.push(IntVal(int64(runtime.ToInt16(v.asFloat()))))
 }
 
 func (vm *VM) execToLong() {
 	v := vm.pop()
-	n, err := runtime.Clng(v.asFloat())
-	if err != nil {
-		panic("overflow")
-	}
-	vm.push(IntVal(int64(n)))
+	vm.push(IntVal(int64(runtime.ToInt32(v.asFloat()))))
 }
 
 func (vm *VM) execToSingle() {
@@ -197,12 +193,15 @@ const dimKeepArray = 1 << 9
 // has its lower bound below it.
 const dimLower = 1 << 10
 
+// dimDynamic is set in the operand of OpDimArray for an array that ERASE frees.
+const dimDynamic = 1 << 11
+
 // maxArraySize limits the number of elements, so that a wrong size is an error and
 // does not use up the memory of the computer.
 const maxArraySize = 1 << 26
 
 func (vm *VM) execDimArray(arrays map[string]*arrayValue, inst Instruction) error {
-	numDims := int(inst.Operand &^ (dimStringArray | dimKeepArray | dimLower))
+	numDims := int(inst.Operand &^ (dimStringArray | dimKeepArray | dimLower | dimDynamic))
 	nameVal := vm.pop()
 	name := nameVal.Str
 
@@ -214,8 +213,11 @@ func (vm *VM) execDimArray(arrays map[string]*arrayValue, inst Instruction) erro
 			lower[i] = int(vm.pop().toLong())
 			size -= lower[i]
 		}
-		if size < 1 || size > maxArraySize/totalSize {
-			return vm.runtimeError("array %q has an invalid size", name)
+		if size < 1 {
+			return vm.basicError(errSubscript)
+		}
+		if size > maxArraySize/totalSize {
+			return vm.basicError(errOutOfMemory)
 		}
 		dims[i] = size
 		totalSize *= size
@@ -232,6 +234,7 @@ func (vm *VM) execDimArray(arrays map[string]*arrayValue, inst Instruction) erro
 		return nil
 	}
 	arr.dims, arr.lower = dims, lower
+	arr.dynamic = inst.Operand&dimDynamic != 0
 	arr.data = make([]Value, totalSize)
 	if inst.Operand&dimStringArray != 0 {
 		for i := range arr.data {
@@ -249,7 +252,7 @@ func (vm *VM) execDimArray(arrays map[string]*arrayValue, inst Instruction) erro
 // else it stores it in the global variable with that name.
 func (vm *VM) execRead(inst Instruction) error {
 	if vm.dataPtr >= len(vm.dataPool) {
-		return vm.runtimeError("out of DATA")
+		return vm.basicError(errOutOfData)
 	}
 	val := vm.dataPool[vm.dataPtr]
 	vm.dataPtr++
@@ -287,8 +290,7 @@ func (vm *VM) computeArrayIndex(arr *arrayValue) (int, error) {
 	for i := numDims - 1; i >= 0; i-- {
 		idx := indices[i] - arr.lower[i]
 		if idx < 0 || idx >= arr.dims[i] {
-			return 0, vm.runtimeError("array index out of bounds: dimension %d, index %d, bounds %d to %d",
-				i, indices[i], arr.lower[i], arr.lower[i]+arr.dims[i]-1)
+			return 0, vm.basicError(errSubscript)
 		}
 		flat += idx * multiplier
 		multiplier *= arr.dims[i]

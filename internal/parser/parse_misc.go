@@ -166,9 +166,17 @@ func (p *Parser) parseWindowStatement() ast.Statement {
 func (p *Parser) parsePaletteStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip PALETTE
-	// PALETTE with no args resets palette (emit as no-op).
+	// PALETTE with no args restores the default palette.
 	if p.atStatementEnd() {
-		return &ast.RemStatement{BasePos: pos, Text: "PALETTE (reset)"}
+		return &ast.PaletteStatement{BasePos: pos}
+	}
+	if p.curTokenIs(lexer.TOKEN_USING) {
+		p.nextToken()
+		if p.atStatementEnd() {
+			p.addError("expected an array after PALETTE USING")
+			return nil
+		}
+		return &ast.PaletteStatement{BasePos: pos, Array: p.parseExpression(PREC_LOWEST)}
 	}
 	// PALETTE index, color
 	index := p.parseExpression(PREC_LOWEST)
@@ -236,6 +244,11 @@ func (p *Parser) parseIdentifierStatement() ast.Statement {
 			args = append(args, p.parseExpression(PREC_LOWEST))
 		}
 		return &ast.FileInputStatement{BasePos: pos, FileNum: fileNum, Variables: args, IsBinaryGet: true}
+	case "DELAY":
+		// As SLEEP, it can be the name of a variable.
+		if !p.peekTokenIs(lexer.TOKEN_EQ) {
+			return p.parseDelayStatement()
+		}
 	case "SLEEP":
 		// A variable may be named SLEEP: it is not a reserved word in Turbo BASIC.
 		if !p.peekTokenIs(lexer.TOKEN_EQ) {
@@ -563,7 +576,8 @@ func (p *Parser) parseClsStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip CLS
 	var mode ast.Expression
-	if p.curTokenIs(lexer.TOKEN_INTEGER) {
+	switch p.curToken.Type {
+	case lexer.TOKEN_INTEGER, lexer.TOKEN_SINGLE, lexer.TOKEN_DOUBLE, lexer.TOKEN_IDENTIFIER, lexer.TOKEN_LPAREN, lexer.TOKEN_MINUS:
 		mode = p.parseExpression(PREC_LOWEST)
 	}
 	return &ast.ClsStatement{BasePos: pos, Mode: mode}

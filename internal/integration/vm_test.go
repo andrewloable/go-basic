@@ -19,12 +19,11 @@ const vmSourceEnv = "GOBASIC_TEST_VM_SOURCE"
 
 // What the VM cannot do, for behaviourCase.vmSkip and the lists of examples.
 const (
-	vmNoOnError      = "ON ERROR, ERROR and RESUME are not supported by the VM: see go-basic-3k2.46 report"
-	vmNoFields       = "FIELD, LSET, RSET, GET and PUT are not supported by the VM: see go-basic-3k2.46 report"
-	vmNoGraphics     = "graphics statements are not supported by the VM: see go-basic-3k2.46 report"
-	vmNoRecordArrays = "arrays of TYPE records are not supported by the VM: see go-basic-3k2.46 report"
-	vmNoSingle       = "the VM calculates SINGLE values as DOUBLE: see go-basic-3k2.46 report"
-	vmNoScreen       = "CLS, LOCATE and COLOR have no effect in the VM: see go-basic-3k2.46 report"
+	vmNoOnError  = "ON ERROR, ERROR and RESUME are not supported by the VM (reports a compile error)"
+	vmNoFields   = "FIELD, LSET, RSET, GET and PUT are not supported by the VM (reports a compile error)"
+	vmNoGraphics = "graphics statements are not supported by the VM (reports a compile error)"
+	vmNoSingle   = "the VM calculates SINGLE values as DOUBLE and prints up to 16 digits"
+	vmNoScreen   = "CLS, LOCATE and COLOR have no effect in the VM: it writes no escape sequences and does not move the cursor"
 )
 
 func TestMain(m *testing.M) {

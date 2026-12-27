@@ -71,7 +71,7 @@ func (g *CodeGenerator) varRef(ref string, length ast.Expression) string {
 	if length == nil {
 		return ref
 	}
-	return fmt.Sprintf("rt.FixedString{Var: %s, Len: int(%s)}", ref, g.emitExpr(length))
+	return fmt.Sprintf("rt.FixedString{Var: %s, Len: %s}", ref, g.intExpr(length))
 }
 
 // recordRefs returns the addresses of all fields of the record rec.
@@ -116,7 +116,7 @@ func (g *CodeGenerator) findDecl(name string) (typ string, length ast.Expression
 		}
 	}
 	body := g.procBody
-	if body == nil || g.sharedVars[name] {
+	if body == nil || g.sharedVars[name] && !g.hidden(name) {
 		body = g.program.Statements
 	}
 	for _, stmt := range body {

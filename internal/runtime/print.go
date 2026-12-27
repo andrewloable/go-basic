@@ -21,15 +21,16 @@ const zoneWidth = 14
 // ---------------------------------------------------------------------------
 
 // FormatNumber7 returns the text of a SINGLE: at most 7 digits, no padding.
-func FormatNumber7(v float64) string { return formatFloat(v, 7, 'E') }
+func FormatNumber7(v float64) string { return formatFloat(v, 7, 32, 'E') }
 
 // FormatNumber16 returns the text of a DOUBLE: at most 16 digits, no padding.
-func FormatNumber16(v float64) string { return formatFloat(v, 16, 'D') }
+func FormatNumber16(v float64) string { return formatFloat(v, 16, 64, 'D') }
 
-// formatFloat rounds v to digits significant digits. It uses the plain form if
+// formatFloat returns the shortest text that gives the value v of bits bits
+// again, rounded if it has more than digits digits. It uses the plain form if
 // that needs at most digits places on each side of the decimal point, and the
 // form d.dddE+dd, with the letter exp, otherwise.
-func formatFloat(v float64, digits int, exp byte) string {
+func formatFloat(v float64, digits, bits int, exp byte) string {
 	if v == 0 {
 		return "0" // also for -0
 	}
@@ -41,7 +42,10 @@ func formatFloat(v float64, digits int, exp byte) string {
 		sign = "-"
 	}
 	// d.ddde±dd
-	mantissa, power, _ := strings.Cut(strconv.FormatFloat(math.Abs(v), 'e', digits-1, 64), "e")
+	mantissa, power, _ := strings.Cut(strconv.FormatFloat(math.Abs(v), 'e', -1, bits), "e")
+	if len(mantissa) > digits+1 { // digits and the point
+		mantissa, power, _ = strings.Cut(strconv.FormatFloat(math.Abs(v), 'e', digits-1, 64), "e")
+	}
 	d := strings.TrimRight(strings.Replace(mantissa, ".", "", 1), "0")
 	e, _ := strconv.Atoi(power)
 
@@ -90,17 +94,31 @@ func NumStr(v any) string {
 
 // Printer writes PRINT items and keeps the column of the output line.
 type Printer struct {
-	w   io.Writer // nil: os.Stdout, which the graphics text writer replaces
+	w   io.Writer // nil: the window or os.Stdout, see writeScreen
 	eol string
 	col int // 0-based
+
+	width int // columns of the screen, 0 for a file: its lines have no limit
+	row   int // of the screen, 0-based
 }
 
+const (
+	screenWidth = 80 // in text mode
+	screenRows  = 25
+)
+
 // Out is the screen.
-var Out = NewPrinter(nil, "\n")
+var Out = NewScreenPrinter(nil)
 
 // NewPrinter returns a Printer that writes to w, or to os.Stdout if w is nil,
 // and ends its lines with eol.
 func NewPrinter(w io.Writer, eol string) *Printer { return &Printer{w: w, eol: eol} }
+
+// NewScreenPrinter returns a Printer with the line width of the text screen. It
+// writes to w, or to os.Stdout if w is nil.
+func NewScreenPrinter(w io.Writer) *Printer {
+	return &Printer{w: w, eol: "\n", width: screenWidth}
+}
 
 // Item prints a string as it is, and a number with a blank after it.
 func (p *Printer) Item(v any) {
@@ -111,20 +129,37 @@ func (p *Printer) Item(v any) {
 	p.write(s)
 }
 
-// Comma moves to the next print zone, always by at least one column.
-func (p *Printer) Comma() { p.Spc(zoneWidth - p.col%zoneWidth) }
+// Comma moves to the next print zone, always by at least one column. On the
+// screen, a zone that does not fit on the line is the first one of the next line.
+func (p *Printer) Comma() {
+	n := zoneWidth - p.col%zoneWidth
+	if p.width > 0 && p.col+n+zoneWidth > p.width {
+		p.Newline()
+		return
+	}
+	p.Spc(n)
+}
 
-// Tab moves to column n (1-based), on the next line if the column is passed.
+// Tab moves to column n (1-based), on the next line if the column is passed. A
+// column after the end of the screen line counts from its start again.
 func (p *Printer) Tab(n int) {
 	n = max(n, 1)
+	if p.width > 0 {
+		n = (n-1)%p.width + 1
+	}
 	if p.col > n-1 {
 		p.Newline()
 	}
 	p.Spc(n - 1 - p.col)
 }
 
-// Spc prints n blanks.
-func (p *Printer) Spc(n int) { p.write(Spc(n)) }
+// Spc prints n blanks, on the screen less than a line.
+func (p *Printer) Spc(n int) {
+	if p.width > 0 {
+		n %= p.width
+	}
+	p.write(Spc(n))
+}
 
 // Newline ends the line.
 func (p *Printer) Newline() { p.write(p.eol) }
@@ -154,17 +189,57 @@ func (p *Printer) Flush() error {
 }
 
 // ResetColumn sets the column (0-based) after something else has moved the
-// cursor: LOCATE, CLS, or the Enter key of INPUT.
+// cursor: LOCATE or CLS.
 func (p *Printer) ResetColumn(col int) { p.col = max(col, 0) }
+
+// Entered follows the cursor after the user has typed line and the Enter key.
+// With stay, as in INPUT ; A, the cursor stays behind the text.
+func (p *Printer) Entered(line string, stay bool) {
+	if stay {
+		p.advance(len(line))
+		return
+	}
+	p.col = 0
+	p.nextRow()
+}
+
+// Pos returns the column of the cursor (1-based): POS(0).
+func (p *Printer) Pos() int { return p.col + 1 }
+
+// Row returns the row of the cursor (1-based): CSRLIN.
+func (p *Printer) Row() int { return p.row + 1 }
+
+// setScreen sets the line width of a new screen and moves the cursor to its start.
+func (p *Printer) setScreen(width int) { p.width, p.col, p.row = width, 0, 0 }
+
+// advance moves the cursor by n characters. The screen continues a long line on
+// the next one.
+func (p *Printer) advance(n int) {
+	p.col += n
+	for p.width > 0 && p.col >= p.width {
+		p.col -= p.width
+		p.nextRow()
+	}
+}
+
+// nextRow moves down; the last row stays the last one, because the screen scrolls.
+func (p *Printer) nextRow() {
+	if p.row != screenRows-1 {
+		p.row++
+	}
+}
 
 func (p *Printer) write(s string) {
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
-		case '\n', '\r':
+		case '\n':
+			p.col = 0
+			p.nextRow()
+		case '\r':
 			p.col = 0
 		case '\a': // the bell does not move the cursor
 		default:
-			p.col++
+			p.advance(1)
 		}
 	}
 	if p.w != nil {
@@ -174,7 +249,7 @@ func (p *Printer) write(s string) {
 	if !utf8.ValidString(s) && isTerminal(os.Stdout) {
 		s = cp437ToUTF8(s)
 	}
-	os.Stdout.WriteString(s)
+	writeScreen(s)
 }
 
 // isTerminal reports whether f is a terminal and not a file or a pipe.

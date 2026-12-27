@@ -138,8 +138,8 @@ func TestDivisionByZero(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected division by zero error")
 	}
-	if !strings.Contains(err.Error(), "division by zero") {
-		t.Fatalf("expected 'division by zero' in error, got: %s", err)
+	if !strings.Contains(err.Error(), "Error 11: Division by zero in line 3") {
+		t.Fatalf("expected 'Division by zero' in error, got: %s", err)
 	}
 }
 

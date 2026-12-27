@@ -14,13 +14,13 @@ func (vm *VM) execLocal(inst Instruction) error {
 	switch inst.Op {
 	case OpLoadLocal:
 		name := vm.chunk.Constants[inst.Operand].Str
-		v, ok := frame.locals[name]
+		v, ok := frame.load(name)
 		if !ok {
 			v = vm.chunk.zeroValue(inst.Operand)
 		}
 		vm.push(v)
 	case OpStoreLocal:
-		frame.locals[vm.chunk.Constants[inst.Operand].Str] = vm.pop()
+		frame.store(vm.chunk.Constants[inst.Operand].Str, vm.pop())
 	case OpLoadArrayLocal:
 		return vm.execLoadArray(frame.arrays, inst)
 	case OpStoreArrayLocal:
@@ -35,6 +35,9 @@ func (vm *VM) execLocal(inst Instruction) error {
 		vm.arrayArgs = vm.arrayArgs[:last]
 	case OpStoreParam:
 		v := vm.pop()
+		if _, isRef := frame.refs[vm.chunk.Constants[inst.Operand].Str]; isRef {
+			break // the variable has the value already
+		}
 		frame.locals[vm.chunk.Constants[inst.Operand].Str] = v
 		frame.params = append(frame.params, paramValue{name: inst.Operand, val: v})
 	case OpEnter:
@@ -43,11 +46,15 @@ func (vm *VM) execLocal(inst Instruction) error {
 	return nil
 }
 
-// pushArrayArg passes an array by reference.  An array without dimensions is
-// created empty, so that the callee can REDIM it.
+// pushArrayArg passes an array by reference.  An array that was not used before
+// gets its implicit bounds; if they are not known it is created empty, so that the
+// callee can REDIM it.
 func (vm *VM) pushArrayArg(arrays map[string]*arrayValue, inst Instruction) {
 	name := vm.chunk.Constants[inst.Operand].Str
 	arr := arrays[name]
+	if arr == nil {
+		arr = vm.implicitArray(arrays, inst.Operand)
+	}
 	if arr == nil {
 		arr = &arrayValue{}
 		arrays[name] = arr

@@ -120,11 +120,7 @@ func (v Value) toLong() int64 {
 	if v.Type != ValFloat {
 		return v.asInt()
 	}
-	n, err := runtime.Clng(v.Float)
-	if err != nil {
-		panic("overflow")
-	}
-	return int64(n)
+	return int64(runtime.ToInt32(v.Float))
 }
 
 // isTruthy returns true if the value is considered "true" in BASIC
@@ -226,6 +222,13 @@ type Chunk struct {
 	// ArrayDims holds the number of indexes of arrays, by the constant index of
 	// the name.  An array that is used without DIM gets the bound 10 for each.
 	ArrayDims map[int32]int
+
+	// FixedLens holds the n of STRING * n variables, by the constant index of the
+	// name.
+	FixedLens map[int32]int
+
+	// OptionBase is the lower bound of an array that is used without DIM.
+	OptionBase int
 }
 
 func (c *Chunk) markString(idx int32) {
@@ -237,6 +240,9 @@ func (c *Chunk) markString(idx int32) {
 
 // zeroValue returns the value of a variable that was never assigned.
 func (c *Chunk) zeroValue(idx int32) Value {
+	if n, ok := c.FixedLens[idx]; ok {
+		return StringVal(runtime.Space(n))
+	}
 	if c.StringVars[idx] || strings.HasSuffix(c.Constants[idx].Str, "$") {
 		return StringVal("")
 	}
@@ -285,6 +291,7 @@ type CallFrame struct {
 	locals  map[string]Value
 	arrays  map[string]*arrayValue
 	params  []paramValue // by-reference parameters as they were passed
+	refs    map[string]varRef // parameters that are another name of a variable
 	isGosub bool
 }
 
@@ -306,4 +313,22 @@ type arrayValue struct {
 	dims  []int   // size of each dimension
 	lower []int   // lower bound of each dimension
 	data  []Value // flat storage, row-major order
+
+	dynamic bool // made by REDIM or with a variable bound: ERASE frees it
+}
+
+// erase does what ERASE and CLEAR do: it frees a dynamic array until the next
+// REDIM, and gives the elements of a static array their initial values.
+func (a *arrayValue) erase() {
+	if a.dynamic {
+		*a = arrayValue{}
+		return
+	}
+	for i, v := range a.data {
+		if v.Type == ValString {
+			a.data[i] = StringVal("")
+		} else {
+			a.data[i] = Value{}
+		}
+	}
 }

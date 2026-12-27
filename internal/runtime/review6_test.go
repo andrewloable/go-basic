@@ -13,7 +13,7 @@ import (
 // POINT and GET read the framebuffer while the text writer draws characters
 // into it. Run with -race.
 func TestReadPixelsWhilePrinting(t *testing.T) {
-	var sprite []int16
+	sprite := make([]int16, 200)
 	for name, read := range map[string]func(){
 		"POINT": func() { Point(4, 4) },
 		"GET":   func() { GraphicsGet(0, 0, 15, 15, &sprite) },
@@ -101,7 +101,8 @@ func TestPlayMixedStyles(t *testing.T) {
 	var got []string
 	SoundBackend = func(freq, sec float64) { got = append(got, fmt.Sprintf("%.0fHz %.4f", freq, sec)) }
 	sleepFn = func(d time.Duration) { got = append(got, fmt.Sprintf("wait %.4f", d.Seconds())) }
-	Play("T120 L4 ML A MS A8 P8. MN >A2")
+	playState = newMMLState()
+	Play("T120 L4 ML O2 A MS A8 P8. MN >A2")
 	want := "440Hz 0.5000, wait 0.5000, 440Hz 0.1875, wait 0.2500, wait 0.3750, 880Hz 0.8750, wait 1.0000"
 	if s := strings.Join(got, ", "); s != want {
 		t.Errorf("got  %s\nwant %s", s, want)

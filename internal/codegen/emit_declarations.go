@@ -45,6 +45,7 @@ func (g *CodeGenerator) emitDim(s *ast.DimStatement) {
 			// Multi-dimensional: emit slice-of-slices with nested init loops.
 			g.emitMultiDimArray(name, d)
 		}
+		g.fixDecl(name, d)
 		if once {
 			g.indent--
 			g.writeLine("}")
@@ -148,6 +149,7 @@ func (g *CodeGenerator) emitRedim(s *ast.RedimStatement) {
 			// Multi-dimensional REDIM: reuse the same slice-of-slices emitter.
 			g.emitMultiDimArray(name, d)
 		}
+		g.fixDecl(name, d)
 	}
 }
 
@@ -181,14 +183,17 @@ func (g *CodeGenerator) emitRead(s *ast.ReadStatement) {
 
 		if goT == "" {
 			// Unknown target — discard (should not happen in practice).
-			g.writeLinef("_ = rt.NextData(dataPool, &dataIdx) // READ into %s", varExpr)
+			g.writeLinef("_ = rt.NextData(dataPool, dataIdx); dataIdx++ // READ into %s", varExpr)
 			continue
 		}
 
+		// The position moves after the store: a READ that fails takes the same
+		// item again after RESUME. The target is evaluated first, because its
+		// index can call a function with a READ.
+		var val string
 		if isStr {
-			g.writeLinef("%s = fmt.Sprint(rt.NextData(dataPool, &dataIdx))", varExpr)
+			val = g.fixValue(v, "fmt.Sprint(rt.NextData(dataPool, dataIdx))")
 		} else {
-			g.imports["fmt"] = true
 			conv := goT // an INTEGER or LONG is rounded and checked, see convertTo
 			switch goT {
 			case "int16":
@@ -196,8 +201,9 @@ func (g *CodeGenerator) emitRead(s *ast.ReadStatement) {
 			case "int32":
 				conv = "rt.ToInt32"
 			}
-			g.writeLinef("{ v_ := rt.NextData(dataPool, &dataIdx); switch tv_ := v_.(type) { case float64: %s = %s(tv_); case int: %s = %s(float64(tv_)); case string: %s = %s(rt.DataNumber(tv_)); default: _ = tv_ } }", varExpr, conv, varExpr, conv, varExpr, conv)
+			val = conv + "(rt.DataNumber(rt.NextData(dataPool, dataIdx)))"
 		}
+		g.writeLinef("{ p_ := &%s; *p_ = %s; dataIdx++ }", varExpr, val)
 	}
 }
 
@@ -221,9 +227,13 @@ func (g *CodeGenerator) emitInputFromStdin(s *ast.ReadStatement) {
 		}
 		g.writeLine("{")
 		g.indent++
-		g.writeLinef("line_, err_ := rt.InputPrompt(%q)", s.Prompt)
+		fn := "InputPrompt"
+		if s.StayOnLine {
+			fn = "InputPromptStay"
+		}
+		g.writeLinef("line_, err_ := rt.%s(%q)", fn, s.Prompt)
 		g.emitErrCheck()
-		g.writeLinef("%s = line_", g.emitExpr(s.Variables[0]))
+		g.writeLinef("%s = %s", g.emitExpr(s.Variables[0]), g.fixValue(s.Variables[0], "line_"))
 		g.indent--
 		g.writeLine("}")
 		return
@@ -247,10 +257,14 @@ func (g *CodeGenerator) emitInputFromStdin(s *ast.ReadStatement) {
 	}
 	g.writeLine("{")
 	g.indent++
-	g.writeLinef("parts_, err_ := rt.InputSplitLine(%s)", strings.Join(args, ", "))
+	fn := "InputSplitLine"
+	if s.StayOnLine {
+		fn = "InputSplitLineStay"
+	}
+	g.writeLinef("parts_, err_ := rt.%s(%s)", fn, strings.Join(args, ", "))
 	g.emitErrCheck()
 	for i, v := range s.Variables {
-		g.emitChecked(fmt.Sprintf("rt.StoreInput(&%s, parts_[%d])", g.emitExpr(v), i))
+		g.emitChecked(fmt.Sprintf("rt.StoreInput(&%s, %s)", g.emitExpr(v), g.fixValue(v, fmt.Sprintf("parts_[%d]", i))))
 	}
 	g.indent--
 	g.writeLine("}")
@@ -292,9 +306,10 @@ func (g *CodeGenerator) emitSubDecl(s *ast.SubDeclaration) {
 	}
 	name := mangleName(s.Name)
 	byRef := g.byRef[strings.ToUpper(s.Name)]
-	params := g.emitParams(s.Params, byRef, s.Body)
+	params := g.emitParams(s.Params, byRef)
 	start := g.funcBuf.Len()
 	g.funcWriteLinef(0, "func %s(%s) {", name, params)
+	g.funcBuf.WriteString(g.arrayRefCode(s.Params))
 	// Save and restore state — including the declared map so SUBs get their own scope.
 	origBuf := g.buf
 	origIndent := g.indent
@@ -367,7 +382,7 @@ func (g *CodeGenerator) emitFuncDecl(s *ast.FunctionDeclaration) {
 	}
 	name := mangleName(s.Name)
 	byRef := g.byRef[strings.ToUpper(s.Name)]
-	params := g.emitParams(s.Params, byRef, s.Body)
+	params := g.emitParams(s.Params, byRef)
 	retType := g.goTypeForReturnType(s.ReturnType, s.Name)
 	retVar := "ret_" + name
 	defer g.setResultVar(s.Name, retVar, retType)()
@@ -375,6 +390,7 @@ func (g *CodeGenerator) emitFuncDecl(s *ast.FunctionDeclaration) {
 	start := g.funcBuf.Len()
 	g.funcWriteLinef(0, "func %s(%s) %s {", name, params, retType)
 	g.funcWriteLinef(1, "var %s %s", retVar, retType)
+	g.funcBuf.WriteString(g.arrayRefCode(s.Params))
 
 	// Save and restore state — including the declared map so FUNCTIONs get their own scope.
 	origBuf := g.buf
@@ -439,7 +455,7 @@ func (g *CodeGenerator) emitDefFn(s *ast.DefFnDeclaration) {
 	} else {
 		name = "fn_" + mangleName(s.Name)
 	}
-	params := g.emitParams(s.Params, nil, s.Body)
+	params := g.emitParams(s.Params, nil)
 	retType := g.goTypeForIdent(s.Name)
 
 	retVar := "ret_" + name
@@ -450,6 +466,7 @@ func (g *CodeGenerator) emitDefFn(s *ast.DefFnDeclaration) {
 		defer g.setResultVar(s.Name, retVar, retType)()
 		g.funcWriteLinef(1, "var %s %s", retVar, retType)
 	}
+	g.funcBuf.WriteString(g.arrayRefCode(s.Params))
 
 	origBuf := g.buf
 	origIndent := g.indent
@@ -503,20 +520,24 @@ func (g *CodeGenerator) emitDefFn(s *ast.DefFnDeclaration) {
 	g.funcWriteLine(0, "")
 	g.wrapStatics(start, name, "("+params+") "+retType, statics)
 }
-func (g *CodeGenerator) emitParams(params []ast.Parameter, byRef map[string]bool, body []ast.Statement) string {
+func (g *CodeGenerator) emitParams(params []ast.Parameter, byRef map[string]bool) string {
 	parts := make([]string, 0, len(params))
-	for _, p := range params {
+	for i, p := range params {
+		ref, ptr := "", ""
+		if g.isArrayRef(&params[i]) {
+			ref, ptr = "_ref", "*" // see arrayref.go
+		}
 		name := mangleName(p.Name)
 		goT := g.goTypeForParamType(p.Type, p.Name)
 		if p.IsArray {
 			name = g.arrayName(p.Name)
-			goT = strings.Repeat("[]", g.paramDims(p, body)) + goT
+			goT = ptr + strings.Repeat("[]", g.paramDims(&params[i])) + goT
 		} else if byRef[name] {
 			goT = "*" + goT
 		}
-		parts = append(parts, fmt.Sprintf("%s %s", name, goT))
+		parts = append(parts, fmt.Sprintf("%s%s %s", name, ref, goT))
 		if p.IsArray && g.passBounds {
-			parts = append(parts, fmt.Sprintf("%s_lower [%d]int", name, g.paramDims(p, body)))
+			parts = append(parts, fmt.Sprintf("%s_lower%s %s[%d]int", name, ref, ptr, g.paramDims(&params[i])))
 		}
 	}
 	return strings.Join(parts, ", ")
