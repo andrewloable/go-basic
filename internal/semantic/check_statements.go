@@ -62,6 +62,9 @@ func (c *checker) statement(s *checkScope, stmt ast.Statement) {
 		}
 	case *ast.RedimStatement:
 		for _, d := range st.Declarations {
+			if len(d.Dimensions) == 0 {
+				c.errorf(d.BasePos, "REDIM needs the bounds of the array %s", d.Name)
+			}
 			c.declaration(s, d, len(d.Dimensions) > 0)
 		}
 	case *ast.ScopeStatement:
@@ -186,6 +189,8 @@ func (c *checker) statement(s *checkScope, stmt ast.Statement) {
 		c.number(s, st.Seed)
 	case *ast.PokeStatement:
 		c.number(s, st.Address, st.Value)
+	case *ast.BeepStatement:
+		c.number(s, st.Count)
 	case *ast.SoundStatement:
 		c.number(s, st.Frequency, st.Duration)
 	case *ast.PlayStatement:

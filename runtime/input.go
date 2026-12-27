@@ -4,13 +4,12 @@ package runtime
 
 import (
 	"bufio"
-	"fmt"
 	"io"
 	"os"
 	"reflect"
+	goruntime "runtime"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 )
 
 // stdin is the only buffered reader of the standard input: a second one would
@@ -29,38 +28,85 @@ func setStdin(r io.Reader) { stdin = bufio.NewReader(r) }
 // readLine reads one line without its line end, from the graphics window if it
 // is open and from the standard input otherwise. The last line may have no line
 // end. After it, the error is io.EOF (BASIC error 62). With stay, the Enter key
-// does not move the cursor of the graphics window.
-func readLine(stay bool) (string, error) {
-	if IsGraphicsWindowOpen() {
-		return graphicsReadLine(!stay), nil
+// does not move the cursor of the screen.
+func readLine(stay bool) (line string, err error) {
+	switch {
+	case IsGraphicsWindowOpen():
+		line = graphicsReadLine(!stay)
+	case openLine():
+		defer keySignals(true)
+		if isTerminal(os.Stdout) {
+			return typedLine(Out, stay)
+		}
+		// PRINT writes to a file: show the keys on the terminal.
+		screen := NewScreenPrinter(echoWriter{})
+		screen.terminal = true
+		if line, err = typedLine(screen, stay); err != nil {
+			return "", err
+		}
+	default:
+		if line, err = stdin.ReadString('\n'); err != nil && line == "" {
+			return "", err
+		}
+		line = strings.TrimRight(line, "\r\n")
 	}
-	ahead, entered := typedAhead()
-	RestoreTerminal() // INKEY$ switches echo and line editing off
-	if entered {
-		return keyLine(ahead), nil
-	}
-	line, err := stdin.ReadString('\n')
-	line = ahead + line
-	if err != nil && line == "" {
-		return "", err
-	}
-	line = strings.TrimRight(line, "\r\n")
-	if isTerminal(os.Stdin) {
-		line = keyLine(line)
-	}
+	Out.Entered(line, stay)
 	return line, nil
 }
 
-// keyLine converts a line from the keyboard to code page 437, as keyChar does.
-func keyLine(line string) string {
-	if !utf8.ValidString(line) {
-		return line // it is not UTF-8
+// echoWriter writes to the terminal of the keyboard.
+type echoWriter struct{}
+
+func (echoWriter) Write(p []byte) (int, error) {
+	if n, err := os.Stdin.Write(p); err == nil {
+		return n, nil
 	}
-	var b strings.Builder
-	for _, r := range line {
-		b.WriteString(keyChar(string(r)))
+	name := "/dev/tty" // stdin was opened only for reading
+	if goruntime.GOOS == "windows" {
+		name = "CONOUT$"
 	}
-	return b.String()
+	f, err := os.OpenFile(name, os.O_WRONLY, 0)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	return f.Write(p)
+}
+
+// typedLine reads a line from the keys of the terminal and shows it on screen.
+func typedLine(screen *Printer, stay bool) (string, error) {
+	var line []byte
+	var widths []int // columns of each character: a Tab has up to 8
+	lowEnd := -1     // the character at the end of the row under the text window
+	for {
+		switch key := keyChar(lineKey()); {
+		case key == "" && terminalGone():
+			return "", io.EOF
+		case key == "\r" || key == "\n":
+			if !stay {
+				screen.write("\n")
+			}
+			return string(line), nil
+		case (key == "\x04" || key == "\x1a" && goruntime.GOOS == "windows") && len(line) == 0: // Ctrl-D or Ctrl-Z
+			return "", io.EOF
+		case key == "\x08":
+			if n := len(line) - 1; n >= 0 {
+				if n == lowEnd && !screen.wrap { // go back to that row
+					screen.row, screen.col = screen.rows-1, screen.width
+					screen.put(AnsiLocate(screen.rows, 1))
+				}
+				screen.erase(widths[n])
+				line, widths = line[:n], widths[:n]
+			}
+		case key != "" && (key[0] >= ' ' || key == "\t"): // no special keys
+			before := screen.col
+			screen.write(key)
+			if screen.wrap && screen.low {
+				lowEnd = len(line)
+			}
+			line, widths = append(line, key...), append(widths, (screen.col-before+screen.width)%screen.width)
+		}
+	}
 }
 
 // InputPrompt prints the prompt and reads a whole line, for LINE INPUT.
@@ -72,13 +118,7 @@ func InputPromptStay(prompt string) (string, error) { return inputLine(prompt, t
 
 func inputLine(prompt string, stay bool) (string, error) {
 	Out.Item(prompt)
-	line, err := readLine(stay)
-	Out.Entered(line, stay && err == nil)
-	if stay && err == nil && !IsGraphicsWindowOpen() && isTerminal(os.Stdin) && isTerminal(os.Stdout) {
-		// The terminal has shown the Enter key: go back up to the end of the text.
-		fmt.Printf("\033[A\033[%dG", Out.Pos())
-	}
-	return line, err
+	return readLine(stay)
 }
 
 // InputSplitLine reads the values of an INPUT statement from one line. vars are
@@ -167,6 +207,7 @@ func isInputNumber(s string) bool {
 		return true
 	}
 	if radix, ok := strings.CutPrefix(s, "&"); ok {
+		radix = strings.TrimRight(radix, "%&")
 		digits, base := strings.TrimPrefix(radix, "O"), 8
 		if hex, ok := strings.CutPrefix(radix, "H"); ok {
 			digits, base = hex, 16

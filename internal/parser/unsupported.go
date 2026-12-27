@@ -20,7 +20,8 @@ import (
 func isUnsupportedFunction(name string) bool {
 	switch name {
 	case "DIR$", "INSTAT", "SCREEN", "VARPTR", "VARPTR$", "VARSEG", "INP",
-		"ENDMEM", "ERDEV", "ERDEV$", "IOCTL$", "FILEATTR", "SETMEM":
+		"ENDMEM", "ERDEV", "ERDEV$", "IOCTL$", "FILEATTR", "SETMEM", "LPOS", "REG", "SADD",
+		"CVMS", "CVMD", "MKMS$", "MKMD$", "CVSMBF", "CVDMBF", "MKSMBF$", "MKDMBF$":
 		return true
 	}
 	return false
@@ -63,6 +64,24 @@ func (s *nameScan) scanOwnNames() map[string]bool {
 	}
 	for i := range s.tokens {
 		prev := s.typeOf(i - 1)
+		switch s.typeOf(i) {
+		case lexer.TOKEN_FUNCTION: // CEIL and CEIL! can be the same name
+			if i+1 < len(s.tokens) {
+				base := strings.TrimRight(strings.ToUpper(s.tokens[i+1].Literal), typeSuffixes)
+				if isExtension(base) || isExtension(base+"$") {
+					own[base] = true
+					for _, suffix := range typeSuffixes {
+						own[base+string(suffix)] = true
+					}
+				}
+			}
+		case lexer.TOKEN_INCR, lexer.TOKEN_DECR, lexer.TOKEN_MTIMER:
+			// The statement starts with the word, and INCR and DECR need a variable.
+			next := s.typeOf(i + 1)
+			if next == lexer.TOKEN_EQ || s.typeOf(i) != lexer.TOKEN_MTIMER && !s.startsStatement(i) {
+				own[strings.TrimRight(strings.ToUpper(s.tokens[i].Literal), typeSuffixes)] = true
+			}
+		}
 		if name := strings.ToUpper(s.tokens[i].Literal); prev == lexer.TOKEN_SUB && (name == "LOCK" || name == "UNLOCK") {
 			own[name] = true // SUB LOCK (F)
 		}
@@ -74,9 +93,12 @@ func (s *nameScan) scanOwnNames() map[string]bool {
 			if prev != lexer.TOKEN_END && prev != lexer.TOKEN_EXIT {
 				s.eachDeclared(i, 1, add)
 			}
-		case lexer.TOKEN_IDENTIFIER, lexer.TOKEN_INCR, lexer.TOKEN_DECR, lexer.TOKEN_MTIMER: // ENDMEM = 5 makes a variable
-			if name := strings.ToUpper(s.tokens[i].Literal); isExtension(name) && s.typeOf(i) == lexer.TOKEN_IDENTIFIER {
+		case lexer.TOKEN_IDENTIFIER: // ENDMEM = 5 makes a variable
+			if name := strings.ToUpper(s.tokens[i].Literal); isExtension(name) {
 				break // CEIL = 5: the function CEIL(X) stays
+			}
+			if strings.EqualFold(s.tokens[i].Literal, "REG") && s.typeOf(i+1) == lexer.TOKEN_LPAREN && s.startsStatement(i) {
+				add(i) // REG(1) = 5: no word of QuickBASIC, and the statement of Turbo BASIC has no parentheses
 			}
 			if s.typeOf(i+1) == lexer.TOKEN_EQ && (s.startsStatement(i) || prev == lexer.TOKEN_LET || prev == lexer.TOKEN_FOR) {
 				add(i)
@@ -117,8 +139,9 @@ func (s *nameScan) eachDeclared(i, depth int, add func(i int)) {
 // SCREEN, "SCREEN 9" is still the statement.
 func (p *Parser) isOwnName(t lexer.Token) bool {
 	switch t.Type {
-	case lexer.TOKEN_INP, lexer.TOKEN_INSTAT, lexer.TOKEN_VARPTR, lexer.TOKEN_VARSEG,
-		lexer.TOKEN_INCR, lexer.TOKEN_DECR, lexer.TOKEN_MTIMER:
+	case lexer.TOKEN_INCR, lexer.TOKEN_DECR, lexer.TOKEN_MTIMER:
+		return p.ownNames[strings.TrimRight(strings.ToUpper(t.Literal), typeSuffixes)]
+	case lexer.TOKEN_INP, lexer.TOKEN_INSTAT, lexer.TOKEN_VARPTR, lexer.TOKEN_VARSEG:
 		return p.ownNames[strings.ToUpper(t.Literal)]
 	case lexer.TOKEN_SCREEN:
 		if !p.ownNames["SCREEN"] {
@@ -133,9 +156,18 @@ func (p *Parser) isOwnName(t lexer.Token) bool {
 // includeComment matches the text of a comment with the $INCLUDE of QBasic.
 var includeComment = regexp.MustCompile(`(?i)^\s*\$INCLUDE\s*:\s*'`)
 
-// checkComment reports '$INCLUDE: 'file' when the current token is this comment.
+// checkComment reports '$INCLUDE: 'file' when the current token is this comment,
+// and executes '$DYNAMIC and '$STATIC.
 // Ignoring it would lose code.
 func (p *Parser) checkComment() {
+	if p.curTokenIs(lexer.TOKEN_COMMENT) && !p.skipping {
+		switch text := strings.ToUpper(strings.TrimSpace(p.curToken.Literal)); {
+		case strings.HasPrefix(text, "$DYNAMIC"):
+			p.dynamic = true
+		case strings.HasPrefix(text, "$STATIC"):
+			p.dynamic = false
+		}
+	}
 	if p.curTokenIs(lexer.TOKEN_COMMENT) && !p.skipping && includeComment.MatchString(p.curToken.Literal) {
 		p.addError("$INCLUDE is not supported")
 	}

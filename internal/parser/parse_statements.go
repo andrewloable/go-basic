@@ -373,7 +373,11 @@ func (p *Parser) parseStatement() ast.Statement {
 	case lexer.TOKEN_BEEP:
 		pos := p.curPos()
 		p.nextToken()
-		return &ast.BeepStatement{BasePos: pos}
+		beep := &ast.BeepStatement{BasePos: pos}
+		if !p.atStatementEnd() {
+			beep.Count = p.parseExpression(PREC_LOWEST)
+		}
+		return beep
 	case lexer.TOKEN_SOUND:
 		return p.parseSoundStatement()
 	case lexer.TOKEN_PLAY:

@@ -29,6 +29,7 @@ func (p *Parser) parseIfStatement() ast.Statement {
 	p.nextToken() // skip IF
 
 	condition := p.parseExpression(PREC_LOWEST)
+	p.skipCommaBeforeThen()
 
 	if p.curTokenIs(lexer.TOKEN_THEN) {
 		p.nextToken() // skip THEN
@@ -51,6 +52,7 @@ func (p *Parser) parseIfStatement() ast.Statement {
 			elseIfPos := p.curPos()
 			p.nextToken() // skip ELSEIF
 			elseIfCond := p.parseExpression(PREC_LOWEST)
+			p.skipCommaBeforeThen()
 			if p.curTokenIs(lexer.TOKEN_THEN) {
 				p.nextToken() // skip THEN
 			}
@@ -85,6 +87,13 @@ func (p *Parser) parseIfStatement() ast.Statement {
 	}
 
 	return stmt
+}
+
+// skipCommaBeforeThen accepts IF A = 1, THEN.
+func (p *Parser) skipCommaBeforeThen() {
+	if p.curTokenIs(lexer.TOKEN_COMMA) && (p.peekTokenIs(lexer.TOKEN_THEN) || p.peekTokenIs(lexer.TOKEN_GOTO)) {
+		p.nextToken()
+	}
 }
 
 // parseInlineStatements reads one branch of a single-line IF: every

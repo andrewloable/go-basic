@@ -130,7 +130,7 @@ func (g *CodeGenerator) collectBounds(params []ast.Parameter, body []ast.Stateme
 		}
 		for _, d := range decls {
 			name := g.declName(d)
-			if len(d.Dimensions) == 0 || !want(name) {
+			if len(d.Dimensions) == 0 || !want(name) || procs && g.hidden(name) {
 				continue
 			}
 			b := g.newBounds()
@@ -159,16 +159,49 @@ func (g *CodeGenerator) collectBounds(params []ast.Parameter, body []ast.Stateme
 	}
 	for _, stmt := range body {
 		outer := consts
+		sc, in := g.saveScope(), g.inSubOrFunc
+		// Inside a procedure, hidden tells which arrays are its own.
+		enter := func(params []ast.Parameter, body []ast.Statement) {
+			if !procs {
+				return
+			}
+			g.inSubOrFunc = true
+			g.procShared, g.procLocal = map[string]bool{}, map[string]bool{}
+			for _, st := range body {
+				if s, ok := st.(*ast.ScopeStatement); ok {
+					for i := range s.Variables {
+						if s.Variables[i] == "" {
+							continue
+						}
+						switch s.Modifier {
+						case "SHARED":
+							g.procShared[g.scopeName(s, i)] = true
+						case "LOCAL", "STATIC":
+							g.procLocal[g.scopeName(s, i)] = true
+						}
+					}
+				}
+			}
+			for _, p := range params {
+				if p.IsArray {
+					g.procLocal[g.arrayName(p.Name)] = true
+				}
+			}
+		}
 		switch s := stmt.(type) {
 		case *ast.SubDeclaration:
+			enter(s.Params, s.Body)
 			consts = g.constsIn(s.Params, s.Body)
 		case *ast.FunctionDeclaration:
+			enter(s.Params, s.Body)
 			consts = g.constsIn(s.Params, s.Body)
 		case *ast.DefFnDeclaration:
 			consts = g.constsIn(s.Params, s.Body)
 		}
 		walkNodes(stmt, visit)
 		consts = outer
+		g.restoreScope(sc)
+		g.inSubOrFunc = in
 	}
 	for _, basic := range passed {
 		name := g.arrayName(basic)
@@ -283,7 +316,10 @@ func (g *CodeGenerator) indexCode(name string, indices []ast.Expression) string 
 
 // dimIndex returns the Go index for the subscript idx of dimension d.
 func (g *CodeGenerator) dimIndex(b *arrayBounds, d int, idx ast.Expression) string {
-	code, lower := g.wholeNumber(idx, g.operand(idx, g.emitExpr(idx))), int64(0)
+	code, lower := g.value(idx), int64(0)
+	if !isIntType(g.goTypeForExpr(idx)) || onlyLiterals(idx) { // Go checks the range of the others
+		code = g.wholeNumber(idx, code)
+	}
 	if b.lowerVar == "" {
 		lower = b.lowerOf(d)
 	}
@@ -300,18 +336,30 @@ func isBoundsFunc(name string) bool {
 	return strings.EqualFold(name, "LBOUND") || strings.EqualFold(name, "UBOUND")
 }
 
+// hasCall reports whether e calls a function: its value can be different each time.
+func (g *CodeGenerator) hasCall(e any) (found bool) {
+	walkNodes(e, func(n any) bool {
+		proc, _ := g.calledProc(n)
+		_, call := n.(*ast.FunctionCall)
+		id, isName := n.(*ast.Identifier)
+		found = found || proc != "" || call || isName && isBuiltinIdent(strings.ToUpper(id.Name+id.TypeSuffix))
+		return !found
+	})
+	return found
+}
+
 // dimUppers returns the Go code of the upper bounds in a DIM or REDIM of the
 // array name, and stores its lower bounds if they are variable. The caller must
 // call done after it has created the array.
 func (g *CodeGenerator) dimUppers(name string, d ast.DimDecl) (uppers []string, done func()) {
 	b, done := g.boundsOf(name), func() {}
-	usesBounds := false
+	usesBounds, calls := false, g.hasCall(d.Dimensions)
 	lowers := make([]string, len(d.Dimensions))
 	for i, r := range d.Dimensions {
-		uppers = append(uppers, g.wholeNumber(r.Upper, g.emitExpr(r.Upper)))
+		uppers = append(uppers, g.wholeNumber(r.Upper, g.value(r.Upper)))
 		lowers[i] = fmt.Sprint(g.optionBase())
 		if r.Lower != nil {
-			lowers[i] = g.bitOperand(r.Lower, g.emitExpr(r.Lower))
+			lowers[i] = g.bitOperand(r.Lower, g.value(r.Lower))
 		}
 		walkNodes(r.Upper, func(n any) bool {
 			fc, ok := n.(*ast.FunctionCall)
@@ -319,14 +367,20 @@ func (g *CodeGenerator) dimUppers(name string, d ast.DimDecl) (uppers []string, 
 			return true
 		})
 	}
-	if usesBounds && g.declared[name] && (len(uppers) > 1 || b.lowerVar != "") {
-		// REDIM A(1 TO UBOUND(A) + 1) needs the old bounds.
+	if (usesBounds && g.declared[name] || calls) && (len(uppers) > 1 || b.lowerVar != "") {
+		// REDIM A(1 TO UBOUND(A) + 1) needs the old bounds, and a call must run once.
+		if !g.declared[name] {
+			g.writeLinef("var %s %s%s", name, strings.Repeat("[]", len(uppers)), g.declElemType(d))
+			g.declared[name] = true
+		}
 		g.writeLine("{")
 		g.indent++
-		g.writeLinef("upper_ := [...]int{int(%s)}", strings.Join(uppers, "), int("))
+		var bounds []string
 		for i := range uppers {
-			uppers[i] = fmt.Sprintf("upper_[%d]", i)
+			bounds = append(bounds, lowers[i], "int("+uppers[i]+")")
+			lowers[i], uppers[i] = fmt.Sprintf("bounds_[%d]", 2*i), fmt.Sprintf("bounds_[%d]", 2*i+1)
 		}
+		g.writeLinef("bounds_ := [...]int{%s}", strings.Join(bounds, ", "))
 		done = func() {
 			g.indent--
 			g.writeLine("}")

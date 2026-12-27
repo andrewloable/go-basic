@@ -88,7 +88,7 @@ Name$    ' STRING
 2.5E-3         ' scientific notation
 "Hello"        ' string
 &H1A           ' hexadecimal; &HFFFF is the integer -1, &HFFFF& is 65535
-&O77           ' octal
+&O77           ' octal; also &77
 &B1010         ' binary (Turbo BASIC extension)
 ```
 
@@ -134,7 +134,7 @@ REDIM array(newSize)
 
 ```basic
 OPTION BASE 0    ' default; arrays start at index 0
-OPTION BASE 1    ' arrays start at index 1
+OPTION BASE 1    ' arrays start at index 1; must come before the first DIM of an array
 ```
 
 ### ERASE — Reset or free arrays
@@ -565,7 +565,7 @@ Format specifiers:
 ```basic
 PRINT USING "###.##"; value
 PRINT USING "$$###,###.##"; amount
-PRINT USING "!\"; name$
+PRINT USING "!"; name$
 ```
 
 ### LPRINT / LPRINT USING
@@ -589,7 +589,7 @@ k$ = INKEY$    ' empty string if no key pressed; otherwise key character
 ### GET$ (Turbo BASIC extension)
 
 ```basic
-GET$ n, var$   ' read n characters from keyboard buffer
+GET$ #1, 5, A$   ' read 5 characters from a file that is open FOR BINARY
 ```
 
 ### INSTAT (Turbo BASIC extension)
@@ -716,8 +716,8 @@ PUT #n [, position], var    ' write variable to byte position
 ```basic
 SEEK #n, position    ' set file position (statement)
 pos    = SEEK(n)     ' get current file position (function)
-eof    = EOF(n)      ' -1 if at end of file, 0 otherwise
-loc    = LOC(n)      ' current record/block position
+atEnd  = EOF(n)      ' -1 if at end of file, 0 otherwise
+block  = LOC(n)      ' current record/block position
 length = LOF(n)      ' total length of file in bytes
 ```
 
@@ -953,8 +953,10 @@ PLAY string$
 | `MF`         | Foreground: wait for all notes to finish |
 | `MB`         | Background: continue program while music plays |
 
+Another command or a number out of range is error 5. `X` and `=` with a variable are also error 5.
+
 ```basic
-PLAY "T120 O4 L4 C D E F G A B C5"   ' C major scale at 120 BPM
+PLAY "T120 O4 L4 C D E F G A B O5 C"   ' C major scale at 120 BPM
 PLAY "MB T180 L8 CDEFEDC"             ' background playback
 ```
 
@@ -1054,7 +1056,7 @@ ON ERROR GOTO 0        ' disable error trapping
 
 ' Inside error handler:
 e     = ERR       ' error code
-line  = ERL       ' line number where error occurred
+errLine = ERL     ' line number where error occurred
 dev   = ERDEV     ' device error code
 dev$  = ERDEV$    ' device name string
 
@@ -1197,7 +1199,7 @@ The following features were **added** by Turbo BASIC beyond standard GW-BASIC / 
 - `ENDMEM` — highest memory address used
 - `MEMSET` — fill memory block
 - `INSTAT` — keyboard status check
-- `GET$` — buffered keyboard read
+- `GET$`, `PUT$` — read and write strings in a `BINARY` file
 
 ### Structured Programming
 - `SUB` / `END SUB` — named procedures with local variables
@@ -1245,19 +1247,24 @@ The following features were **added** by Turbo BASIC beyond standard GW-BASIC / 
 | 24 | Device timeout |
 | 25 | Device fault |
 | 27 | Out of paper |
+| 50 | FIELD overflow |
 | 52 | Bad file number |
 | 53 | File not found |
 | 54 | Bad file mode |
 | 55 | File already open |
+| 57 | Device I/O error |
 | 58 | File already exists |
+| 59 | Bad record length |
 | 61 | Disk full |
 | 62 | Input past end of file |
 | 63 | Bad record number |
 | 64 | Bad filename |
 | 67 | Too many files |
 | 68 | Device unavailable |
+| 70 | Permission denied |
 | 71 | Disk not ready |
 | 72 | Disk media error |
+| 75 | Path/File access error |
 | 76 | Path not found |
 
 ---
@@ -1278,13 +1285,13 @@ These stop `compile` with an error:
 | Events | `ON KEY`, `ON TIMER`, `ON COM`, `ON PEN`, `ON PLAY`, `ON STRIG`, `KEY(n) ON`, `TIMER ON`, `PEN ON` and the other statements that switch a trap on or off |
 | Keyboard and screen | `KEY LIST`, `KEY n, text$`, `INSTAT`, the function `SCREEN(row, col)` |
 | Memory and hardware | `BLOAD`, `BSAVE`, `VARPTR`, `VARSEG`, `VARPTR$`, `INP`, `OUT`, `WAIT`, `IOCTL`, `IOCTL$`, `MEMSET`, `ENDMEM`, `CALL ABSOLUTE`, `CALL INTERRUPT` |
-| Other | `SHIFT`, `ROTATE`, `MTIMER`, `ERDEV`, `ERDEV$`, the statement `ENVIRON`, `ENVIRON$(n)` with a number, `PAINT` with a pattern, the function `PLAY(n)`, `RETURN label`, `FILEATTR`, `SETMEM` |
+| Other | `SHIFT`, `ROTATE`, `MTIMER`, `ERDEV`, `ERDEV$`, the statement `ENVIRON`, `ENVIRON$(n)` with a number, `PAINT` with a pattern, the function `PLAY(n)`, `RETURN label`, `FILEATTR`, `SETMEM`, `LPOS`, `REG`, `SADD`, `CVMS`, `CVMD`, `MKMS$`, `MKMD$`, `CVSMBF`, `CVDMBF`, `MKSMBF$`, `MKDMBF$`, `OPTION BASE` with more than 1, `DO` with `WEND` |
 
 A program can use the name of an unsupported function, such as `DIR$` or `INP`, for an array that is declared with `DIM` or for a `FUNCTION` of its own. Such a name without a suffix always has the default type that is valid at the end of the program.
 
 `EXIT` outside of the block that it names is an error too.
 
-A few invalid programs give an error of the Go compiler instead of a message with the BASIC line: a `DECLARE` without the procedure, `STATIC` or `COMMON` with a type after the first use of the name, and a record that is used before its `DIM`.
+Some rare invalid programs give an error of the Go compiler instead of a message with the BASIC line: a `DECLARE` without the procedure, `STATIC` or `COMMON` with a type after the first use of the name, a record that is used before its `DIM`, a `FUNCTION` that is called with the suffix of another type, an array argument that has no `DIM` or another number of dimensions than the procedure uses, two types for one name in different blocks, and a `TYPE` inside a block.
 
 ### Accepted, but with no or another effect
 
@@ -1292,13 +1299,20 @@ A few invalid programs give an error of the Go compiler instead of a message wit
 |-----------|--------------|
 | `SHELL command` | Runs the command in the shell of the operating system. Its exit code is ignored |
 | `POKE`, `DEF SEG` | Nothing |
-| `PEEK`, `PEN`, `STICK`, `STRIG` | Return 0 |
+| `PEEK`, `PEN`, `STICK`, `STRIG`, `ERADR` | Return 0 |
 | `DATE$ = ...`, `TIME$ = ...` | The clock does not change |
 | `WIDTH`, `KEY ON`, `KEY OFF`, `TRON`, `TROFF` | Nothing |
 | `$COM`, `$SOUND`, `$STACK`, `$SEGMENT`, `$INLINE`, `$EVENT` | Ignored |
-| `LPRINT` | Prints to the screen |
+| `LPRINT` | Prints to the screen. `CHR$(12)` clears it, as in `PRINT` |
+| Ctrl-C in a terminal | Ends the program, but after `INKEY$` or during `INPUT$` it is the key `CHR$(3)` until the next `INPUT` or `SLEEP`. On Linux and macOS, Ctrl-\ always ends the program |
+| `INKEY$` when the input is a file or a pipe | Always empty: it reads only the keyboard. `INPUT` and `INPUT$` read the file |
+| `COLOR`, `CLS`, `LOCATE` when the output is a file or a pipe | Write the codes of a terminal into it |
+| `SLEEP` | A key pressed before it does not end it. The key that ends it stays in the buffer for `INKEY$` and `INPUT` |
+| `CSRLIN` and `POS(0)` after `SHELL` in a terminal | Do not count the output of the command. Use `LOCATE` after it |
+| An error that ends a program with a window | The window shows the message until a key |
+| The third argument of `COLOR` | Is not evaluated |
 | `PLAY "MB..."` | The program waits until the music ends, as with `MF` |
-| `SCREEN 3`, `SCREEN 4` | No graphics |
+| `SCREEN 3`, `SCREEN 4` | No graphics: the drawing statements after it do nothing |
 | `COMMON /block/ A` | The name of the block is ignored |
 | `SCREEN mode, ...`, `PCOPY` | The arguments after the mode are ignored; there are no pages |
 | `OPEN "LPT1:"`, `"PRN"`, `"SCRN:"`, `"CONS:"` | The text goes to the screen |
@@ -1328,6 +1342,7 @@ All other words without a blank are names, as in QuickBASIC: `PRINT5`, `FORI`, `
 - A literal such as `.1` is `DOUBLE` when it is stored in a `DOUBLE`: after `X# = .1`, `PRINT X#` prints `.1`. QBasic prints `.1000000014901161`.
 - The quotient of two `INTEGER` values is `DOUBLE` when it is stored in a `DOUBLE`: after `X# = 1 / 3`, `PRINT X#` prints `.3333333333333333`. In QuickBASIC it has the precision of a `SINGLE`.
 - A number with `!` in the source, such as `.1!`, keeps the precision of a `DOUBLE` until it is stored in a `SINGLE`: `PRINT .1! + 0#` prints `.1`, not `.1000000014901161`.
+- Two quotes inside of a string are one quote: `PRINT "a""b"` prints `a"b`. QuickBASIC prints `ab`.
 - A new `STRING * n` variable holds blanks. In QuickBASIC it holds `CHR$(0)`.
 - An assignment to a `FIELD` variable (`A$ = "x"` instead of `LSET A$ = "x"`) does not detach it from the record buffer: the next `GET` changes it again.
 
@@ -1364,11 +1379,23 @@ A `FOR` loop ends when the next value of its counter would be too large for the 
 - A field of a `TYPE` cannot be an array.
 - Recursion without end stops the program with "Error 7: Out of memory" after about a million calls. `ON ERROR` cannot trap it, and data that was not yet written to an open file is lost.
 
+### Order of evaluation
+
+If an expression has two errors, such as an index out of range and a division by zero, the program can report either of them. A function in the same statement can run before or after an index out of range is found.
+
+The arguments of a `CALL` or of a function are evaluated from left to right, with one exception: the index of an array element that needs a copy, because it is a `STRING * n` or has another numeric type than the parameter, is evaluated before the other arguments.
+
+### DEF FN
+
+Without a type suffix, the letter `F` of `FN` gives the type of the function: `DEFSTR S` does not make `FNS` a string function. Write `FNS$`. GW-BASIC takes the letter after `FN`.
+
 ### Jumps
 
 `GOTO`, `GOSUB`, `ON ERROR GOTO` and `RESUME` cannot jump to a label inside a block (`IF`, `FOR` and so on) from outside the block. This is a compile error.
 
-After an error in the condition of a block `IF`, `RESUME NEXT` continues behind the whole block.
+After an error in the condition of a block `IF` or of a loop, `RESUME NEXT` continues behind the whole block.
+
+A `RESUME` in a subroutine that was not called by an error handler is error 20. After it, `RESUME NEXT` continues behind the `GOSUB`.
 
 ### Graphics window
 
@@ -1383,6 +1410,8 @@ After an error in the condition of a block `IF`, `RESUME NEXT` continues behind 
 On macOS and Linux, `\` in a file name separates folders, as in DOS.
 
 A read-only file can be opened `FOR RANDOM` and `FOR BINARY`. A write to it, and to a file that is open with `ACCESS READ`, is error 75.
+
+A string can have more than 32767 characters, so `LEFT$`, `MID$`, `RIGHT$`, `INSTR`, `SPACE$` and `STRING$` accept larger numbers than QuickBASIC, which gives error 6.
 
 `PUT` of a variable-length string to a `RANDOM` file writes only the bytes of the string. QuickBASIC writes a 2-byte length first.
 

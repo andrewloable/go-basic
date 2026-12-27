@@ -98,6 +98,10 @@ func transpileFile(inputFile string, warnings io.Writer) (string, error) {
 		return "", err
 	}
 
+	if kind := binaryFormat(src); kind != "" {
+		return "", fmt.Errorf("%s: this is %s; save the program as plain text", inputFile, kind)
+	}
+
 	p := parser.New(lexer.New(string(src)))
 	program := p.ParseProgram()
 	if err := joinErrors(inputFile, p.Errors()); err != nil {
@@ -125,6 +129,20 @@ func transpileFile(inputFile string, warnings io.Writer) (string, error) {
 		return "", joinErrors(inputFile, []string{fmt.Sprintf("%d:%d: %s", e.Pos.Line, e.Pos.Column, e.Msg)})
 	}
 	return goSrc, nil
+}
+
+// binaryFormat names the format of a source file that is not plain text, or returns "".
+func binaryFormat(src []byte) string {
+	for _, f := range []struct{ start, kind string }{
+		{"\xFF\xFE", "a UTF-16 file"}, {"\xFE\xFF", "a UTF-16 file"},
+		{"\xFF", "a tokenised GW-BASIC file (use SAVE \"NAME\",A)"}, {"\xFE", "a protected GW-BASIC file"},
+		{"\xFC", "a file in the binary format of QuickBASIC"},
+	} {
+		if strings.HasPrefix(string(src), f.start) {
+			return f.kind
+		}
+	}
+	return ""
 }
 
 // joinErrors makes one error from messages that start with "LINE:COL: ", or
@@ -180,6 +198,9 @@ func checkOutput(inputFile, outputFile string) error {
 	in, err := os.Stat(inputFile)
 	if err != nil {
 		return err
+	}
+	if in.IsDir() {
+		return fmt.Errorf("%s is a directory", inputFile)
 	}
 	if out, err := os.Stat(outputFile); err == nil && os.SameFile(in, out) {
 		return fmt.Errorf("output %s is the source file itself: choose another name with -o", outputFile)

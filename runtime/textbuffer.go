@@ -179,6 +179,8 @@ func (tb *TextBuffer) putCharLocked(ch byte) {
 		} else if tb.CursorR > tb.top {
 			tb.CursorR--
 			tb.CursorC = tb.Cols - 1
+		} else { // the row before has scrolled away
+			tb.CursorC = tb.Cols - 1
 		}
 	case '\a': // the bell does not move the cursor
 	default:

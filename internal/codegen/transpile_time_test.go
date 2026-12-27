@@ -21,10 +21,27 @@ func TestLongProgramTime(t *testing.T) {
 		"array":  "Q(%d) = Q(1) + 1\n",
 		"call":   "X%d = F(X)\n",
 	} {
-		short, long := generateTime(t, line, 10000), generateTime(t, line, 40000)
-		t.Logf("%s: %v, %v", name, short, long)
-		if long > 9*short {
-			t.Errorf("%s: 10,000 lines take %v, but 40,000 lines take %v", name, short, long)
+		for try := 1; ; try++ { // a busy computer can disturb one try
+			short, long := generateTime(t, line, 10000), generateTime(t, line, 40000)
+			t.Logf("%s: %v, %v", name, short, long)
+			if long <= 9*short {
+				break
+			}
+			if try == 3 {
+				t.Errorf("%s: 10,000 lines take %v, but 40,000 lines take %v", name, short, long)
+				break
+			}
+		}
+	}
+}
+
+// The time for a sum must not double with every term.
+func TestLongSumTime(t *testing.T) {
+	for _, term := range []string{" + A(1)", " + 1", " - B% * 2", " * LEN(C$)", " + B", " \\ 2", " AND 3", " / 2"} {
+		start := time.Now()
+		generateFromSource(t, "DEFINT A\nDIM A(30)\nT = A(1)"+strings.Repeat(term, 60)+"\n")
+		if d := time.Since(start); d > 5*time.Second {
+			t.Errorf("60 times %q: %v", term, d)
 		}
 	}
 }

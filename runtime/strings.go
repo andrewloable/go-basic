@@ -141,6 +141,9 @@ func Asc(s string) (int, error) {
 // BASIC: CHR$(n) — used for printing control characters, box-drawing, etc.
 // Returns an error if n is outside [0, 255].
 func Chr(n int) (string, error) {
+	if n > math.MaxInt16 || n < math.MinInt16 {
+		return "", newError(6)
+	}
 	if n < 0 || n > 255 {
 		return "", newError(5)
 	}

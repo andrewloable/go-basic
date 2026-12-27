@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	goruntime "runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -297,9 +298,15 @@ func exitOnBasicError() {
 	if _, isFault := r.(goruntime.Error); err == nil || isFault && os.Getenv("GOBASIC_DEBUG") == "1" {
 		panic(r) // with the Go stack trace
 	}
-	UninstallTextWriter()
 	fmt.Fprintln(os.Stderr, err.Error())
-	WaitSound()
+	if gfxWindowCreated.Load() { // show the message there too
+		if Out.col > 0 {
+			Out.Newline()
+		}
+		Out.Item(err.Error())
+	}
+	EndProgram(true)
+	UninstallTextWriter()
 	os.Exit(1)
 }
 
@@ -545,6 +552,8 @@ func IsGraphicsWindowOpen() bool {
 // Enter moves the cursor.
 func graphicsReadLine(newline bool) string {
 	var buf []byte
+	col, low := Out.col, Out.row == Out.rows-1 && Out.last < Out.row
+	var widths []int // columns of each character: a Tab has up to 8
 	for {
 		select {
 		case k := <-gfxKeyBuf:
@@ -558,8 +567,14 @@ func graphicsReadLine(newline bool) string {
 			if k == "\x08" || k == "\x7f" {
 				// Backspace
 				if len(buf) > 0 {
-					buf = buf[:len(buf)-1] // WindowKey makes each character one byte
-					writeScreen("\b \b")
+					n := len(buf) - 1                                         // WindowKey makes each character one byte
+					if low && col-widths[n] < Out.width && col >= Out.width { // back to the row under the text window
+						writeScreen(AnsiLocate(Out.rows, col-widths[n]+1) + strings.Repeat(" ", Out.width-col+widths[n]) + AnsiLocate(Out.rows, col-widths[n]+1))
+					} else {
+						writeScreen(strings.Repeat("\b \b", widths[n]))
+					}
+					col -= widths[n]
+					buf, widths = buf[:n], widths[:n]
 				}
 				continue
 			}
@@ -568,7 +583,12 @@ func graphicsReadLine(newline bool) string {
 				continue
 			}
 			// Printable character
-			buf = append(buf, k...)
+			width := 1
+			if k == "\t" {
+				width = 8 - col%8
+			}
+			col += width
+			buf, widths = append(buf, k...), append(widths, width)
 			writeScreen(k) // echo
 		}
 	}

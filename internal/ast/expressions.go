@@ -49,6 +49,7 @@ func (n *NumberLiteral) Pos() Position        { return n.BasePos }
 type StringLiteral struct {
 	BasePos Position
 	Value   string
+	Quoted  bool // a DATA item in quotes: not a number
 }
 
 func (n *StringLiteral) expressionNode()      {}

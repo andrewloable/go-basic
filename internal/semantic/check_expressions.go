@@ -38,6 +38,16 @@ func isExtension(name string) bool {
 	return false
 }
 
+// specialFunc reports whether name is a built-in function that builtinArgs does
+// not have, as its arguments are special.
+func specialFunc(name string) bool {
+	switch name {
+	case "LEN", "FRE", "POS", "LBOUND", "UBOUND":
+		return true
+	}
+	return false
+}
+
 // countBuiltin checks the number of arguments of the built-in function name.
 func (c *checker) countBuiltin(fc *ast.FunctionCall, name string) {
 	most := len(builtinArgs[name])
@@ -249,7 +259,7 @@ func (c *checker) arguments(s *checkScope, p *procedure, args []ast.Expression) 
 			param := p.params[i]
 			want := p.scope.scalars[strings.ToUpper(param.Name)]
 			if id, ok := arg.(*ast.Identifier); ok && !strings.EqualFold(id.Name, "RND") { // the procedure can change it
-				c.assigned[strings.ToUpper(id.Name+id.TypeSuffix)] = id.BasePos
+				c.assigned[scoped(s, strings.ToUpper(id.Name+id.TypeSuffix))] = id.BasePos
 			}
 			if t := c.expression(s, arg); conflict(t, want) {
 				c.mismatch(arg.Pos(), "the parameter %s of %s is %s, not %s", param.Name, p.name, want, t)
@@ -285,8 +295,12 @@ func (c *checker) functionCall(s *checkScope, fc *ast.FunctionCall) valueType {
 	if sym := c.table.GlobalScope.Symbols[name]; sym != nil && sym.Params != nil { // only DECLARE
 		c.countArgs(fc.BasePos, fc.Name, len(sym.Params), len(fc.Args))
 	}
+	if base := baseName(name); base != name && (builtinArgs[base] != "" && !isExtension(base) || specialFunc(base)) {
+		c.errorf(fc.BasePos, "%s is a function without a type suffix", base)
+		return valueType{}
+	}
 	c.countBuiltin(fc, name)
-	c.called[name] = true
+	c.called[scoped(s, name)] = true
 	switch name {
 	case "TAB", "SPC":
 		c.errorf(fc.BasePos, "%s can only be an item of PRINT", name)
@@ -295,7 +309,9 @@ func (c *checker) functionCall(s *checkScope, fc *ast.FunctionCall) valueType {
 		if len(fc.Args) > 1 {
 			c.number(s, fc.Args[1:]...)
 			a := c.array(s, wholeArrayName(fc.Args[0]), false)
-			if dim, ok := c.constValue(s, fc.Args[1], 0); ok && a != nil && a.isParam {
+			if dim, ok := c.constValue(s, fc.Args[1], 0); ok && a != nil && a.isParam && (dim < 0.5 || dim > 60) {
+				c.errorf(fc.BasePos, "%s: an array has 1 to 60 dimensions", name)
+			} else if ok && a != nil && a.isParam {
 				c.bounds = append(c.bounds, boundsUse{fc.BasePos, name, a, int(math.RoundToEven(dim))})
 			}
 		}
@@ -399,7 +415,7 @@ func (c *checker) target(s *checkScope, e ast.Expression) valueType {
 			c.errorf(e.BasePos, "a variable is expected, but %s is a function", name)
 			return valueType{}
 		}
-		c.assigned[name] = e.BasePos
+		c.assigned[scoped(s, name)] = e.BasePos
 		if c.isResult(s, name) {
 			return s.resultType
 		}

@@ -109,7 +109,10 @@ func (g *CodeGenerator) collectArrayParams(program *ast.Program) {
 
 	// passing is an array argument: a parameter of the caller, or another array
 	// with these properties.
-	type passing struct{ from, to *arrayParam }
+	type passing struct {
+		from, to *arrayParam
+		name     string // in Go
+	}
 	var passings []passing
 	for _, s := range scopes {
 		walkNodes(s.body, func(n any) bool {
@@ -118,7 +121,7 @@ func (g *CodeGenerator) collectArrayParams(program *ast.Program) {
 				if from == nil {
 					from = g.passedArray(name, s.params, s.body)
 				}
-				passings = append(passings, passing{from, g.arrayParams[p]})
+				passings = append(passings, passing{from, g.arrayParams[p], g.arrayName(name)})
 			})
 			return !isProcedure(n)
 		})
@@ -166,11 +169,36 @@ func (g *CodeGenerator) collectArrayParams(program *ast.Program) {
 	for a := range erased {
 		a.ref = a.ref || a.dynamic
 	}
+	// A procedure can also replace the array under its name in the main program.
+	replaced := make(map[string]bool)
+	redimmedAs := make(map[string]bool)
+	for _, s := range scopes[1:] {
+		walkNodes(s.body, func(n any) bool {
+			switch n := n.(type) {
+			case *ast.RedimStatement:
+				for _, d := range n.Declarations {
+					redimmedAs[g.declName(d)] = true
+				}
+			case *ast.EraseStatement:
+				for _, name := range n.Names {
+					replaced[g.arrayName(name)] = true
+				}
+			}
+			return true
+		})
+	}
+	shared := make(map[*arrayParam]bool) // parameters that can be such an array
 	for changed := true; changed; {
 		changed = false
 		for _, p := range passings {
+			if !shared[p.to] && (shared[p.from] || redimmedAs[p.name] || p.from.dynamic && replaced[p.name]) {
+				shared[p.to], p.to.ref, changed = true, true, true
+			}
 			if p.to.ref && !p.from.ref {
 				p.from.ref, changed = true, true
+			}
+			if p.to.ref && !redimmedAs[p.name] { // replaced under the name of the parameter
+				redimmedAs[p.name], changed = true, true
 			}
 		}
 	}

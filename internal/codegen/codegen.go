@@ -245,7 +245,7 @@ type CodeGenerator struct {
 	procParams []ast.Parameter
 	procBody   []ast.Statement
 	// decls holds the result of declsOf, by the first statement of the body.
-	decls map[*ast.Statement]map[string]ast.DimDecl
+	decls map[*ast.Statement]map[declKey]ast.DimDecl
 	// procStmts is the result of procedures, or nil.
 	procStmts []ast.Statement
 
@@ -293,6 +293,9 @@ type CodeGenerator struct {
 	// procStores holds all variables, parameters and arrays that the statements of
 	// each procedure change, also through a call.
 	procStores map[string]map[string]bool
+	// mainStores holds the variables that the main program, so also the code of
+	// ON ERROR, can change.
+	mainStores map[string]bool
 
 	// gosubs holds the GOSUB closures of the Go function being emitted.
 	gosubs *gosubScope
@@ -955,7 +958,11 @@ func (g *CodeGenerator) emitDataPoolInit(out *bytes.Buffer) {
 			}
 			out.WriteString(code)
 		case *ast.StringLiteral:
-			out.WriteString(strconv.Quote(e.Value))
+			code := strconv.Quote(e.Value)
+			if t := strings.TrimSpace(e.Value); e.Quoted && (t == "" || strings.ContainsRune("0123456789+-.&", rune(t[0]))) {
+				code = "rt.QuotedItem(" + code + ")" // else DataNumber sees that it is no number
+			}
+			out.WriteString(code)
 		default:
 			out.WriteString("nil")
 		}

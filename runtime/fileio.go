@@ -89,6 +89,7 @@ type BasicFile struct {
 	pastEnd  bool // RANDOM and BINARY: the last GET met the end of the file
 	readOnly bool // the file cannot be written
 	noRead   bool // ACCESS WRITE
+	keyboard bool // KYBD:
 }
 
 // FieldDef describes a FIELD variable mapping within a record buffer.
@@ -344,7 +345,8 @@ func (fm *FileManager) openDevice(num int, device string, mode FileMode) error {
 	switch {
 	case mode == FileModeInput && device != "SCRN":
 		bf.Mode = FileModeInput
-		bf.Reader = bufio.NewReader(&textReader{file: keyboardReader{}})
+		bf.Reader = bufio.NewReader(&textReader{file: &keyboardReader{}})
+		bf.keyboard = true
 	case mode != FileModeInput && device != "KYBD":
 		bf.printer = NewPrinter(screenWriter{}, "\n")
 	default:
@@ -361,15 +363,19 @@ func (fm *FileManager) openDevice(num int, device string, mode FileMode) error {
 }
 
 // keyboardReader reads the lines that the user types.
-type keyboardReader struct{}
+type keyboardReader struct{ rest string }
 
-func (keyboardReader) Read(p []byte) (int, error) {
-	line, err := readLine(false)
-	if err != nil {
-		return 0, err
+func (k *keyboardReader) Read(p []byte) (int, error) {
+	if k.rest == "" {
+		line, err := readLine(false)
+		if err != nil {
+			return 0, err
+		}
+		k.rest = line + "\n"
 	}
-	Out.Entered(line, false)
-	return copy(p, line+"\n"), nil
+	n := copy(p, k.rest)
+	k.rest = k.rest[n:]
+	return n, nil
 }
 
 // screenWriter prints on the screen.
@@ -720,6 +726,7 @@ func (fm *FileManager) Field(num int, fields []FieldDef) error {
 		f := &fields[i]
 		f.seq = fm.lastField
 		if f.Var != nil {
+			*f.Var = "" // also for a field without bytes, which refresh skips
 			for _, other := range fm.files {
 				other.Fields = slices.DeleteFunc(other.Fields, func(o FieldDef) bool { return o.Var == f.Var })
 			}

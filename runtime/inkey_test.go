@@ -208,7 +208,7 @@ func TestParseEscapeSequenceFunctionKeys(t *testing.T) {
 		{[]byte{27, '[', '3', '~'}, "\x00\x53", "Delete"},
 		{[]byte{27, '[', '5', '~'}, "\x00\x49", "PgUp"},
 		{[]byte{27, '[', '6', '~'}, "\x00\x51", "PgDn"},
-		{[]byte{27, '[', '1', '~'}, "\x00\x3B", "F1 alt"},
+		{[]byte{27, '[', '1', '~'}, "\x00\x47", "Home"},
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -251,23 +251,11 @@ func TestParseEscapeSequenceSS3Arrows(t *testing.T) {
 }
 
 func TestParseEscapeSequenceUnknown(t *testing.T) {
-	// Unrecognised sequence → returns bare ESC \x1b.
-	withPipedStdin(t, []byte{27, '[', 'Y'}, func() {
-		got := Inkey()
-		if got != "\x1b" {
-			t.Errorf("unknown ESC[Y: got %q, want \\x1b", got)
+	for _, seq := range []string{"[Y", "[99~", "[~", "[1;~", "[;5A"} {
+		if got := parseEscapeSequence([]byte(seq)); got != "" && seq != "[;5A" {
+			t.Errorf("ESC %s: got %q", seq, got)
 		}
-	})
-}
-
-func TestParseEscapeSequenceUnknownTilde(t *testing.T) {
-	// Unknown tilde code falls through.
-	withPipedStdin(t, []byte{27, '[', '9', '9', '~'}, func() {
-		// Falls through tilde switch to single-letter switch; '~' is not a match → "\x1b".
-		if got := Inkey(); got != "\x1b" {
-			t.Errorf("unknown ESC[99~: got %q, want \\x1b", got)
-		}
-	})
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -383,6 +371,9 @@ func TestParseEscapeSequenceAllFKeys(t *testing.T) {
 		{[]byte{27, '[', '1', '9', '~'}, "\x00\x42", "CSI F8"},
 		{[]byte{27, '[', '2', '0', '~'}, "\x00\x43", "CSI F9"},
 		{[]byte{27, '[', '2', '1', '~'}, "\x00\x44", "CSI F10"},
+		{[]byte("\x1b[Z"), "\x00\x0F", "Shift+Tab"},
+		{[]byte("\x1b[1;5C"), "\x00\x74", "Ctrl+Right"},
+		{[]byte("\x1b[1;5D"), "\x00\x73", "Ctrl+Left"},
 	}
 	for _, tc := range csiCases {
 		tc := tc

@@ -246,6 +246,7 @@ func (g *CodeGenerator) callType(name string) string {
 // hidden reports whether the current procedure does not see the package-level
 // variable with the mangled name: it has a variable of its own instead.
 func (g *CodeGenerator) hidden(name string) bool {
+	name = strings.TrimSuffix(name, "_lower") // the lower bounds belong to the array
 	return g.procLocal[name] || g.inSubOrFunc && g.mainOnly[name] && !g.procShared[name]
 }
 
@@ -574,15 +575,21 @@ func (g *CodeGenerator) collectUsage(program *ast.Program) {
 					if i < len(n.Decls) && n.Decls[i].ElementType != "" && !u.declared {
 						u.elem = g.goTypeForDecl(n.Decls[i])
 					}
+				} else if n.Modifier == "STATIC" || n.Modifier == "LOCAL" {
+					scalar(name)
 				}
 			}
 			decls(arrayDecls(n))
 		case *ast.ConstStatement:
 			scalar(n.Name)
 		case *ast.LsetStatement:
-			scalar(n.Variable)
+			if n.Target == nil || isScalar(n.Target) {
+				scalar(n.Variable)
+			}
 		case *ast.RsetStatement:
-			scalar(n.Variable)
+			if n.Target == nil || isScalar(n.Target) {
+				scalar(n.Variable)
+			}
 		case *ast.FieldStatement:
 			for _, f := range n.Fields {
 				scalar(f.VarName)
@@ -604,11 +611,14 @@ func (g *CodeGenerator) collectUsage(program *ast.Program) {
 	})
 }
 
-// scopeIsArray reports whether variable i of a SHARED, COMMON or LOCAL
-// statement is an array. Without parentheses it is an array only if the program
+// scopeIsArray reports whether variable i of a scope statement is an
+// array. In SHARED and COMMON without parentheses it is an array only if the program
 // has no scalar of that name.
 func (g *CodeGenerator) scopeIsArray(s *ast.ScopeStatement, i int) bool {
 	name := mangleName(s.Variables[i])
+	if s.Modifier == "STATIC" || s.Modifier == "LOCAL" {
+		return i < len(s.IsArray) && s.IsArray[i]
+	}
 	return i < len(s.IsArray) && s.IsArray[i] || g.arrays[name] != nil && !g.scalars[name]
 }
 
@@ -724,6 +734,14 @@ func (g *CodeGenerator) collectDefFnGlobals(stmts []ast.Statement) {
 					add(name, true)
 				} else if !isBuiltinIdent(strings.ToUpper(name)) {
 					add(name, false)
+				}
+			case *ast.RedimStatement:
+				for _, d := range n.Declarations {
+					add(d.Name+d.TypeSuffix, true)
+				}
+			case *ast.EraseStatement:
+				for _, nm := range n.Names {
+					add(nm, true)
 				}
 			case *ast.ArrayAccess:
 				add(n.Name+n.TypeSuffix, true)

@@ -4,6 +4,7 @@
 package runtime
 
 import (
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -102,6 +103,11 @@ type Printer struct {
 	last  int // the last row of the text window: it scrolls from there
 	rows  int // of the screen
 
+	wrap bool // the last row of a terminal is full: the next character starts a new one
+	low  bool // with wrap: it is the row under the text window
+
+	terminal bool // w is a terminal
+
 	holding bool   // between Hold and Show
 	held    []byte // the text since Hold
 }
@@ -138,6 +144,12 @@ func (p *Printer) Show() {
 		p.held = p.held[:0]
 		p.send(s)
 	}
+}
+
+// HoldUsing is Hold and Using, as HoldItem.
+func (p *Printer) HoldUsing(format string, values []interface{}) {
+	p.Hold()
+	p.Using(format, values)
 }
 
 // HoldItem is Hold and Item. Unlike a call of Hold before Item, it holds nothing
@@ -226,12 +238,22 @@ func (p *Printer) ResetColumn(col int) { p.col = max(col, 0) }
 // Entered follows the cursor after the user has typed line and the Enter key.
 // With stay, as in INPUT ; A, the cursor stays behind the text.
 func (p *Printer) Entered(line string, stay bool) {
-	p.advance(len(line))
+	p.wrap = false
+	for _, c := range []byte(line) {
+		if c == '\t' {
+			p.advance(8 - p.col%8)
+		} else {
+			p.advance(1)
+		}
+	}
 	if stay {
 		return
 	}
 	p.col = 0
 	p.nextRow()
+	if oneRow && p.w == nil { // the Enter key has moved the cursor of the terminal
+		p.send(AnsiLocate(p.row+1, 1) + clearLine)
+	}
 }
 
 // Pos returns the column of the cursor (1-based): POS(0).
@@ -241,7 +263,7 @@ func (p *Printer) Pos() int { return p.col + 1 }
 func (p *Printer) Row() int { return p.row + 1 }
 
 // setScreen sets the line width of a new screen and moves the cursor to its start.
-func (p *Printer) setScreen(width int) { p.width, p.col, p.row = width, 0, 0 }
+func (p *Printer) setScreen(width int) { p.width, p.col, p.row, p.wrap = width, 0, 0, false }
 
 // advance moves the cursor by n characters. The screen continues a long line on
 // the next one.
@@ -277,37 +299,83 @@ func (p *Printer) text(s string) {
 
 func (p *Printer) write(s string) {
 	// The characters that need more than a copy: only then ask what the output is.
-	window, terminal := false, false
-	if p.w == nil && (p.width > 0 && p.col+len(s) >= p.width || strings.ContainsFunc(s, func(r rune) bool { return r < ' ' && r != '\n' && r != '\r' || r > '~' })) {
+	window, terminal := false, p.terminal
+	if p.w == nil && (p.wrap || p.row == p.rows-1 && p.last < p.row || p.width > 0 && p.col+len(s) >= p.width || strings.ContainsFunc(s, func(r rune) bool { return r < ' ' && r != '\n' && r != '\r' || r > '~' })) {
 		window = IsTextWriterActive()
 		terminal = !window && isTerminal(os.Stdout)
 	}
 	begin := 0
 	for i := 0; i < len(s); i++ {
+		// A line that ends in the row under the text window continues in the window.
+		eol := p.eol
+		if p.wrap && p.low || !p.wrap && p.row == p.rows-1 && p.last < p.row {
+			eol = AnsiLocate(p.last+1, 1) + p.eol
+		}
+		if p.wrap && s[i] != '\a' {
+			if !strings.ContainsRune("\n\r\v\f", rune(s[i])) {
+				p.put(encode(s[begin:i], terminal) + eol)
+				begin = i
+			}
+			p.wrap = false
+		}
 		switch c := s[i]; {
 		case c == '\n':
+			if terminal && len(eol) > len(p.eol) {
+				p.put(encode(s[begin:i], true) + eol)
+				begin = i + 1
+			}
 			p.col = 0
 			p.nextRow()
 		case c == '\r':
 			p.col = 0
 		case c == '\a': // the bell does not move the cursor
-		case c == '\t' && p.width > 0:
-			p.advance(8 - p.col%8)
 		case (window || terminal) && (c == 11 || c == 12 || c >= 28 && c <= 31):
 			p.put(encode(s[begin:i], terminal))
 			begin = i + 1
 			p.control(c, window)
 		default:
 			row := p.row
-			p.advance(1)
+			if c == '\t' && p.width > 0 {
+				p.advance(8 - p.col%8)
+			} else {
+				p.advance(1)
+			}
 			// A terminal waits for the next character. BASIC does so only in the last row.
-			if terminal && p.col == 0 && p.width > 0 && row != p.last {
-				p.put(encode(s[begin:i+1], true) + p.eol)
-				begin = i + 1
+			if terminal && p.col == 0 && p.width > 0 {
+				p.low = row == p.rows-1 && p.last < row
+				if p.wrap = row == p.last || row >= p.rows-1; !p.wrap {
+					p.put(encode(s[begin:i+1], true) + p.eol)
+					begin = i + 1
+				}
 			}
 		}
 	}
 	p.put(encode(s[begin:], terminal))
+}
+
+// erase removes the last n columns of the text on a terminal.
+func (p *Printer) erase(n int) {
+	inRow := false
+	switch {
+	case p.wrap: // still in the last column
+		p.wrap, p.col = false, p.width
+		if p.low {
+			p.row = p.rows - 1
+		}
+	case p.col == 0 && p.row == max(CurrentScreen.TextTop, 1)-1: // the row before has scrolled away
+		p.col = p.width
+	case p.col == 0:
+		p.row, p.col = p.row-1, p.width
+		p.put("\033[A")
+	default:
+		inRow = p.col < p.width
+	}
+	p.col -= n
+	move := fmt.Sprintf("\033[%dG", p.col+1)
+	if inRow { // also right if the terminal has fewer columns
+		move = strings.Repeat("\b", n)
+	}
+	p.put(fmt.Sprintf("%s\033[%dX", move, n))
 }
 
 // put writes s, or keeps it after Hold.
@@ -322,6 +390,7 @@ func (p *Printer) put(s string) {
 // control executes a character that moves the cursor of the screen or clears it.
 func (p *Printer) control(c byte, window bool) {
 	move := ""
+	top := max(CurrentScreen.TextTop, 1) - 1
 	switch {
 	case c == 12:
 		held := p.holding
@@ -330,8 +399,8 @@ func (p *Printer) control(c byte, window bool) {
 		p.holding = held
 		return
 	case c == 11:
-		p.row, p.col = 0, 0
-		move = AnsiLocate(1, 1)
+		p.row, p.col = top, 0
+		move = AnsiLocate(top+1, 1)
 	case c == 28 && p.col < p.width-1:
 		p.col++
 		move = "\033[C"
@@ -341,10 +410,10 @@ func (p *Printer) control(c byte, window bool) {
 	case c == 29 && p.col > 0:
 		p.col--
 		move = "\033[D"
-	case c == 29 && p.row > 0:
+	case c == 29 && p.row > top:
 		p.row, p.col = p.row-1, p.width-1
 		move = "\033[A\033[" + strconv.Itoa(p.width) + "G"
-	case c == 30 && p.row > 0:
+	case c == 30 && p.row > top:
 		p.row--
 		move = "\033[A"
 	case c == 31 && p.row < p.last:
@@ -382,8 +451,14 @@ func (p *Printer) send(s string) {
 		io.WriteString(p.w, s)
 		return
 	}
+	if oneRow {
+		s = strings.ReplaceAll(s, "\n", "\r"+clearLine)
+	}
 	writeScreen(s)
 }
+
+// clearLine is the terminal code that clears the row of the cursor.
+const clearLine = "\033[2K"
 
 // isTerminal reports whether f is a terminal and not a file or a pipe.
 func isTerminal(f *os.File) bool {

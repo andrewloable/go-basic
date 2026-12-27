@@ -259,11 +259,13 @@ func (g *CodeGenerator) canTrap(stmt ast.Statement) bool {
 		*ast.EndStatement, *ast.StopStatement, *ast.SystemStatement,
 		*ast.LabelStatement, *ast.LineNumberStatement, *ast.RemStatement, *ast.DataStatement, *ast.RestoreStatement,
 		*ast.OptionBaseStatement, *ast.DefTypeStatement, *ast.TypeBlockStatement,
-		*ast.ClearStatement, *ast.EraseStatement, *ast.BeepStatement,
+		*ast.ClearStatement, *ast.EraseStatement,
 		*ast.SubDeclaration, *ast.FunctionDeclaration, *ast.DefFnDeclaration:
 		return false
 	case *ast.ReturnStatement:
 		return !g.inGosub() // RETURN without GOSUB
+	case *ast.BeepStatement:
+		return s.Count != nil
 	case *ast.PrintStatement:
 		return s.Format != nil || !g.cannotFail(s.Expressions...)
 	case *ast.ScopeStatement:

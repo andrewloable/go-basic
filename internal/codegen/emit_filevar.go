@@ -139,7 +139,7 @@ func (g *CodeGenerator) declaredType(v ast.Expression) (typ string, length ast.E
 	case *ast.Identifier:
 		return g.findDecl(mangleName(e.Name + e.TypeSuffix))
 	case *ast.ArrayAccess:
-		return g.findDecl(mangleName(e.Name + e.TypeSuffix))
+		return g.findArrayDecl(e.Name + e.TypeSuffix)
 	case *ast.FieldAccessExpression:
 		if f := g.recordField(e); f != nil {
 			return f.TypeName, g.mainLength(f.Length)
@@ -148,56 +148,75 @@ func (g *CodeGenerator) declaredType(v ast.Expression) (typ string, length ast.E
 	return "", nil
 }
 
-// findDecl finds the declaration of a variable or array by its Go name.
+// findArrayDecl finds the declaration of the array with the BASIC name.
+func (g *CodeGenerator) findArrayDecl(name string) (string, ast.Expression) {
+	return g.findDeclAs(mangleName(name), g.arrayName(name), true)
+}
+
+// findDecl finds the declaration of a scalar by its Go name.
 func (g *CodeGenerator) findDecl(name string) (typ string, length ast.Expression) {
+	return g.findDeclAs(name, name, false)
+}
+
+// findDeclAs is findDecl for a scalar or an array that the generated code calls
+// goName.
+func (g *CodeGenerator) findDeclAs(name, goName string, array bool) (typ string, length ast.Expression) {
 	for _, p := range g.procParams {
-		if mangleName(p.Name) == name {
+		if p.IsArray == array && mangleName(p.Name) == name {
 			return p.Type, nil
 		}
 	}
 	body := g.procBody
-	if body == nil || g.sharedVars[name] && !g.hidden(name) {
+	if body == nil || g.sharedVars[goName] && !g.hidden(goName) {
 		body = g.program.Statements
 	}
-	d := g.declsOf(body)[name]
+	d := g.declsOf(body)[declKey{name, array}]
 	typ, length = d.ElementType, d.StringLength
-	if length != nil && (g.procBody == nil || g.sharedVars[name] && !g.hidden(name)) {
+	if length != nil && (g.procBody == nil || g.sharedVars[goName] && !g.hidden(goName)) {
 		length = g.mainLength(length)
 	}
 	return typ, length
 }
 
+// declKey names a scalar or an array: X and X() are two variables.
+type declKey struct {
+	name  string
+	array bool
+}
+
 // declsOf returns the declarations in body by Go name. The first one with an AS
 // type counts. The map is made once for each body, as findDecl is called for
 // every assignment.
-func (g *CodeGenerator) declsOf(body []ast.Statement) map[string]ast.DimDecl {
+func (g *CodeGenerator) declsOf(body []ast.Statement) map[declKey]ast.DimDecl {
 	if len(body) == 0 {
 		return nil
 	}
 	if known := g.decls[&body[0]]; known != nil {
 		return known
 	}
-	found := make(map[string]ast.DimDecl)
+	found := make(map[declKey]ast.DimDecl)
 	for _, stmt := range body {
 		walkStatement(stmt, func(s ast.Statement) {
 			var decls []ast.DimDecl
+			var isArray []bool
 			switch s := s.(type) {
 			case *ast.DimStatement:
 				decls = s.Declarations
 			case *ast.RedimStatement:
 				decls = s.Declarations
 			case *ast.ScopeStatement:
-				decls = s.Decls
+				decls, isArray = s.Decls, s.IsArray
 			}
-			for _, d := range decls {
-				if name := mangleName(d.Name + d.TypeSuffix); found[name].ElementType == "" {
-					found[name] = d
+			for i, d := range decls {
+				array := len(d.Dimensions) > 0 || i < len(isArray) && isArray[i]
+				if key := (declKey{mangleName(d.Name + d.TypeSuffix), array}); found[key].ElementType == "" {
+					found[key] = d
 				}
 			}
 		})
 	}
 	if g.decls == nil {
-		g.decls = make(map[*ast.Statement]map[string]ast.DimDecl)
+		g.decls = make(map[*ast.Statement]map[declKey]ast.DimDecl)
 	}
 	g.decls[&body[0]] = found
 	return found

@@ -156,13 +156,16 @@ func (g *CodeGenerator) emitFor(s *ast.ForStatement) {
 	if g.paramsByRef[counter] {
 		target = "(*" + counter + ")"
 	}
-	startExpr := g.emitExpr(s.Start)
-	endExpr := g.emitExpr(s.End)
+	end := g.orderScope([]ast.Expression{s.Start, s.End, s.Step})
+	startExpr := g.value(s.Start)
+	endExpr := g.value(s.End)
 
 	stepExpr := "1"
 	if s.Step != nil {
-		stepExpr = g.emitExpr(s.Step)
+		stepExpr = g.value(s.Step)
 	}
+	inOrder := g.changed != nil
+	end()
 
 	// Use a helper temp for end and step so they are evaluated once.
 	// Cast both to the counter's Go type to avoid mismatched-type errors: BASIC
@@ -190,22 +193,33 @@ func (g *CodeGenerator) emitFor(s *ast.ForStatement) {
 	}
 	endExpr = g.convertTo(counterType, endExpr, s.End)
 	stepExpr = g.convertTo(counterType, stepExpr, step)
-	init := fmt.Sprintf("%s = %s", target, g.convertTo(counterType, startExpr, s.Start))
+	startExpr = g.convertTo(counterType, startExpr, s.Start)
+	// Calls and errors in the header must come from left to right too.
+	acts := func(code string, exprs ...ast.Expression) bool {
+		return !g.cannotFail(exprs...) || strings.Contains(code, "rt.")
+	}
+	inOrder = inOrder || acts(startExpr, s.Start) && acts(endExpr+stepExpr, s.End, s.Step)
+	assignments := []string{endVar + " = " + endExpr, stepVar + " = " + stepExpr, target + " = " + startExpr}
+	vars := endVar + ", " + stepVar
+	if inOrder {
+		startVar := g.tempVar("first")
+		assignments = append([]string{startVar + " = " + startExpr}, assignments...)
+		assignments[3] = target + " = " + startVar
+		vars += ", " + startVar
+	}
+	init := assignments[len(assignments)-1]
 	cond := fmt.Sprintf("(%s >= 0 && %s <= %s) || (%s < 0 && %s >= %s)",
 		stepVar, target, endVar,
 		stepVar, target, endVar)
 	// The conversion to the type of the counter can raise "Overflow".
-	converts := strings.Contains(init+endExpr+stepExpr, "rt.To") || strings.Contains(init+endExpr+stepExpr, "rt.Overflow")
+	converts := strings.Contains(startExpr+endExpr+stepExpr, "rt.To") || strings.Contains(startExpr+endExpr+stepExpr, "rt.Overflow")
 	if g.trapping && (converts || !g.cannotFail(s.Start, s.End, s.Step)) {
-		start := g.emitTrappedFor(counterType, endVar+", "+stepVar, []string{
-			endVar + " = " + endExpr,
-			stepVar + " = " + stepExpr,
-			init,
-		})
+		start := g.emitTrappedFor(counterType, vars, assignments)
 		init, cond = "", start+" && ("+cond+")"
 	} else {
-		g.writeLinef("%s := %s", endVar, endExpr)
-		g.writeLinef("%s := %s", stepVar, stepExpr)
+		for _, a := range assignments[:len(assignments)-1] {
+			g.writeLine(strings.Replace(a, " = ", " := ", 1))
+		}
 	}
 	g.writeLinef("for %s; %s; %s += %s {", init, cond, target, stepVar)
 	g.indent++

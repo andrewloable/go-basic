@@ -46,7 +46,7 @@ func (g *CodeGenerator) emitErrIf(cond string) {
 
 func (g *CodeGenerator) emitOpen(s *ast.OpenStatement) {
 	g.needFileManager = true
-	filename := g.emitExpr(s.Filename)
+	filename := g.value(s.Filename)
 	fileNum := g.intExpr(s.FileNum)
 	mode := strings.ToUpper(s.Mode)
 	modeConst := "rt.FileModeInput"
@@ -69,6 +69,18 @@ func (g *CodeGenerator) emitOpen(s *ast.OpenStatement) {
 	access := ""
 	if s.Access != "" {
 		access = fmt.Sprintf(", %q", s.Access)
+	}
+	name, num := s.Filename.Pos(), s.FileNum.Pos()
+	if g.hasCall(s) && (name.Line < num.Line || name.Line == num.Line && name.Column < num.Column) {
+		// Not OPEN "O", 1, A$: the name comes first.
+		g.writeLine("{")
+		g.indent++
+		g.writeLinef("name_ := string(%s)", filename)
+		filename = "name_"
+		defer func() {
+			g.indent--
+			g.writeLine("}")
+		}()
 	}
 	g.emitChecked(fmt.Sprintf("fm.FileOpen(%s, string(%s), %s, %s%s)", fileNum, filename, modeConst, recLen, access))
 }
@@ -95,7 +107,7 @@ func (g *CodeGenerator) emitFilePrint(s *ast.FilePrintStatement) {
 
 	// PUT$ filenum, data$ — binary file put
 	if s.IsBinaryPut && len(s.Expressions) > 0 {
-		data := g.emitExpr(s.Expressions[0])
+		data := g.value(s.Expressions[0])
 		g.emitChecked(fmt.Sprintf("fm.BinaryPutCur(%s, string(%s))", fileNum, data))
 		return
 	}
@@ -128,6 +140,16 @@ func (g *CodeGenerator) emitFileInput(s *ast.FileInputStatement) {
 		return
 	}
 
+	if _, constant := intLiteral(s.FileNum); !constant && len(s.Variables) > 1 {
+		g.writeLine("{")
+		g.indent++
+		g.writeLinef("num_ := %s", fileNum) // INPUT #N, N, A
+		fileNum = "num_"
+		defer func() {
+			g.indent--
+			g.writeLine("}")
+		}()
+	}
 	for _, v := range s.Variables {
 		varName := g.emitExpr(v)
 		if s.IsLineInput {
@@ -207,7 +229,7 @@ func (g *CodeGenerator) emitRset(s *ast.RsetStatement) {
 func (g *CodeGenerator) emitJustify(fn string, pos ast.Position, target, value ast.Expression) {
 	g.needFileManager = true
 	ref := g.emitRef(pos, target)
-	val := g.emitExpr(value)
+	val := g.value(value)
 	if g.isRecordCopy(pos, g.goTypeForExpr(target), value) { // LSET P = Q
 		g.writeLinef("*(%s) = %s", ref, val)
 		return

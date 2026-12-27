@@ -150,8 +150,8 @@ func TestPlaySharpFlat(t *testing.T) {
 	defer func() { sleepFn = origSleep }()
 	sleepFn = func(time.Duration) {}
 
-	// C# should be higher than C; C- (Cb) should be lower.
-	Play("O4 C C# C-")
+	// C# should be higher than C; B- below it should be lower.
+	Play("O4 C C# O3 B-")
 	if len(*tones) != 3 {
 		t.Fatalf("expected 3 tones, got %d", len(*tones))
 	}
@@ -162,7 +162,7 @@ func TestPlaySharpFlat(t *testing.T) {
 		t.Errorf("C# (%.2f) should be > C (%.2f)", cs, c)
 	}
 	if cb >= c {
-		t.Errorf("Cb (%.2f) should be < C (%.2f)", cb, c)
+		t.Errorf("B- (%.2f) should be < C (%.2f)", cb, c)
 	}
 }
 

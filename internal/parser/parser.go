@@ -39,6 +39,7 @@ package parser
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/andrewloable/go-basic/internal/ast"
@@ -119,6 +120,20 @@ type Parser struct {
 // via p.curToken without any special-casing in ParseProgram.
 func New(l *lexer.Lexer) *Parser {
 	p := &Parser{rest: l.AllTokens(), spelling: make(map[string]string), namedConsts: make(map[string]int64)}
+	// INCR: and DECR: at the start of a line are labels: the statements need a variable.
+	for i := 0; i+1 < len(p.rest); i++ {
+		if t := p.rest[i].Type; (t == lexer.TOKEN_INCR || t == lexer.TOKEN_DECR) && p.rest[i+1].Type == lexer.TOKEN_COLON &&
+			(i == 0 || p.rest[i-1].Type == lexer.TOKEN_EOL) {
+			p.rest[i].Type = lexer.TOKEN_LABEL
+			p.rest = slices.Delete(p.rest, i+1, i+2)
+		}
+	}
+	for _, t := range p.rest {
+		if t.Type == lexer.TOKEN_ILLEGAL && t.Literal != "" && t.Literal[0] >= 0x80 {
+			p.addErrorAt(ast.Position{Line: t.Line, Column: t.Column}, "only letters from A to Z can be in a name, and only ASCII characters outside of strings and comments")
+			break
+		}
+	}
 	names := newNameScan(p.rest)
 	p.recs = names.scanRecords()
 	p.defaultSuffix = names.changedSuffixes()

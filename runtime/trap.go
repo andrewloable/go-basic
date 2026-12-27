@@ -2,8 +2,10 @@ package runtime
 
 import (
 	"cmp"
+	"errors"
 	goruntime "runtime"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -43,6 +45,9 @@ type DataItem struct {
 
 func (d DataItem) String() string { return d.Text }
 
+// QuotedItem is a DATA item in quotes. READ with a numeric variable does not accept it.
+type QuotedItem string
+
 // DataNumber converts a DATA value for READ with a numeric variable. An empty
 // item is 0, and a text that is not a number a Syntax error.
 func DataNumber(item any) float64 {
@@ -54,8 +59,14 @@ func DataNumber(item any) float64 {
 	case DataItem:
 		return n.Value
 	}
-	text, _ := item.(string)
+	text, ok := item.(string)
+	if !ok {
+		Raise(2)
+	}
 	s := strings.TrimSpace(text)
+	if _, err := strconv.ParseFloat(strings.Replace(strings.ToUpper(s), "D", "E", 1), 64); errors.Is(err, strconv.ErrRange) {
+		Raise(6)
+	}
 	if !isInputNumber(s) {
 		Raise(2)
 	}

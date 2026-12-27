@@ -199,6 +199,16 @@ func allocFramebuffer(w, h int) [][]byte {
 // Only the BASIC goroutine changes it; see gfxMu for the other goroutines.
 var CurrentScreen = &Screen{Mode: 0, Width: 80, Height: 25, Colors: 16, DrawScale: 4}
 
+// ignoreDrawing is true after SCREEN 3 or 4: drawing in the text mode does nothing then.
+var ignoreDrawing bool
+
+// needGraphics raises error 5 for a drawing statement in the text mode.
+func needGraphics() {
+	if CurrentScreen.Mode == 0 && !ignoreDrawing {
+		Raise(5)
+	}
+}
+
 // ScreenMode activates the given BASIC SCREEN mode.
 //
 // Each mode specifies a pixel width, height, and colour depth. The function
@@ -206,8 +216,7 @@ var CurrentScreen = &Screen{Mode: 0, Width: 80, Height: 25, Colors: 16, DrawScal
 // default colour palette. An unknown mode number is error 5. The modes 3
 // (Hercules) and 4 exist in Turbo BASIC but not here: they change nothing.
 //
-// SCREEN 0 is special: it is text mode with no framebuffer. Drawing operations
-// on a nil framebuffer are no-ops.
+// SCREEN 0 is special: it is text mode with no framebuffer. Drawing in it is error 5.
 func ScreenMode(mode int) {
 	type modeSpec struct{ w, h, c int }
 	specs := map[int]modeSpec{
@@ -227,11 +236,14 @@ func ScreenMode(mode int) {
 		if mode != 3 && mode != 4 {
 			Raise(5)
 		}
+		ignoreDrawing = true
 		return
 	}
+	ignoreDrawing = false
 	syncText() // the text before belongs to the old screen
 	resetTextWindow()
 	resetTextColors()
+	ShowCursor(1)
 	Out.setScreen(spec.w / 8)
 	if mode == 0 {
 		Out.setScreen(screenWidth)
@@ -525,6 +537,7 @@ func stepsInside(start, dir, low, high int) (first, last int) {
 
 // Pset sets a pixel at (x, y) to the given color index.
 func Pset(x, y, color float64) {
+	needGraphics()
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
 	gfxChanged = true
@@ -536,6 +549,7 @@ func Pset(x, y, color float64) {
 // Point returns the color palette index of the pixel at coordinates (x, y).
 // Returns -1 outside the screen or the viewport, and 0 if there is no framebuffer.
 func Point(x, y float64) float64 {
+	needGraphics()
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
 	s := CurrentScreen
@@ -623,6 +637,7 @@ func GetBackgroundColor() float64 {
 // style is the optional 16-bit pattern of a line or box, see styledLine. The
 // pattern goes on from one side of a box to the next. BF ignores it.
 func DrawLine(x1, y1, x2, y2, color float64, boxMode string, style ...int) {
+	needGraphics()
 	pattern := uint16(0xFFFF)
 	if len(style) > 0 {
 		pattern = uint16(style[0])
@@ -686,6 +701,7 @@ func DrawLineStep(x1, y1, dx, dy, color float64, boxMode string, style ...int) {
 // start or end stands for its absolute value plus a line from the centre to
 // that end of the arc.
 func Circle(x, y, radius, color, start, end, aspect float64) {
+	needGraphics()
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
 	gfxChanged = true
@@ -696,7 +712,7 @@ func Circle(x, y, radius, color, start, end, aspect float64) {
 		_, _, w, _ := s.viewArea()
 		radius *= w / (s.WinRight - s.WinLeft)
 	}
-	if toInteger(radius) < 0 || math.Abs(start) > maxAngle || math.Abs(end) > maxAngle {
+	if toInteger(radius) < 0 || radius < 0 || math.Abs(start) > maxAngle || math.Abs(end) > maxAngle {
 		Raise(5)
 	}
 	setLastPoint(x, y)
@@ -805,6 +821,7 @@ func plotCirclePoints(cx, cy, x, y int, color byte) {
 // Only the neighbours above, below, left and right count, not the diagonal ones.
 // See floodFill.
 func Paint(x, y, fillColor, borderColor float64) {
+	needGraphics()
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
 	gfxChanged = true
@@ -913,6 +930,7 @@ var drawMoves = map[byte][2]int{
 // Draw executes a GML (Graphics Macro Language) command string. An unknown command
 // or a wrong number is error 5; the commands before it have been executed.
 func Draw(cmd string) {
+	needGraphics()
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
 	gfxChanged = true
@@ -1022,12 +1040,14 @@ func Draw(cmd string) {
 // fillColor >= 0: fill the viewport area with that color.
 // borderColor >= 0: draw a border around the viewport, one pixel outside it.
 func ViewPort(x1, y1, x2, y2, fillColor, borderColor float64) {
+	needGraphics()
 	setViewPort(x1, y1, x2, y2, fillColor, borderColor, true)
 }
 
 // ViewPortScreen is ViewPort for VIEW SCREEN: later coordinates stay relative
 // to the screen, and the viewport only clips.
 func ViewPortScreen(x1, y1, x2, y2, fillColor, borderColor float64) {
+	needGraphics()
 	setViewPort(x1, y1, x2, y2, fillColor, borderColor, false)
 }
 
@@ -1086,6 +1106,7 @@ func ViewReset() {
 // at the left. The larger y is at the top, or at the bottom when screen is true
 // (WINDOW SCREEN). An area without width or height is error 5.
 func SetWindow(x1, y1, x2, y2 float64, screen bool) {
+	needGraphics()
 	if x1 == x2 || y1 == y2 {
 		Raise(5)
 	}
@@ -1270,15 +1291,27 @@ func setTextWindow(top, bottom int) {
 		if terminalRows = !IsTextWriterActive(); terminalRows {
 			catchInterrupt()
 		}
-		writeScreen(fmt.Sprintf("\033[%d;%dr", top, bottom) + AnsiLocate(top, 1))
+		region := fmt.Sprintf("\033[%d;%dr", top, bottom)
+		if oneRow = terminalRows && top == bottom; oneRow {
+			// Enter in INPUT must not scroll other rows. Below the region it never scrolls.
+			region = "\033[r"
+			if top > 2 {
+				region = fmt.Sprintf("\033[1;%dr", top-1)
+			}
+		}
+		writeScreen(region + AnsiLocate(top, 1))
 	}
-	Out.row, Out.col = top-1, 0
+	Out.row, Out.col, Out.wrap = top-1, 0, false
 	Out.last = min(bottom, CurrentScreen.textRows()) - 1
 }
 
 // terminalRows is true after VIEW PRINT or limitTerminal has limited the scrolling of
 // the terminal.
 var terminalRows bool
+
+// oneRow is true after VIEW PRINT with a single row in a terminal, which cannot scroll
+// one row: Printer.send clears it instead.
+var oneRow bool
 
 // limitTerminal makes a terminal with more rows than the BASIC screen scroll as that
 // screen: in all rows but the last. CLS and LOCATE call it; before them the program
@@ -1294,8 +1327,12 @@ func limitTerminal() {
 // cursorHidden is true after LOCATE has hidden the cursor of the terminal.
 var cursorHidden bool
 
-// ShowCursor implements the third argument of LOCATE. The window has no cursor.
-func ShowCursor(on bool) {
+// ShowCursor implements the third argument of LOCATE, 0 or 1. The window has no cursor.
+func ShowCursor(n int) {
+	if n != 0 && n != 1 {
+		Raise(5)
+	}
+	on := n == 1
 	if IsTextWriterActive() || !isTerminal(os.Stdout) || on == !cursorHidden {
 		return
 	}
@@ -1314,17 +1351,22 @@ func resetTerminal() {
 	if !IsTextWriterActive() && isTerminal(os.Stdout) {
 		resetTextColors()
 	}
-	ShowCursor(true)
+	ShowCursor(1)
 	RestoreTerminal()
 }
 
-// catchInterrupt makes Ctrl-C give the whole terminal back before it ends the program.
+// catchInterrupt makes Ctrl-C give the terminal back as it was before it ends the program.
 var catchInterrupt = sync.OnceFunc(func() {
 	c := make(chan os.Signal, 1)
-	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(c, os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
+	if !signal.Ignored(syscall.SIGHUP) { // nohup
+		signal.Notify(c, syscall.SIGHUP)
+	}
 	go func() {
 		<-c
-		_, _ = os.Stdout.WriteString("\0337\033[r\0338\033[0m\033[?25h")
+		if isTerminal(os.Stdout) {
+			_, _ = os.Stdout.WriteString("\0337\033[r\0338\033[0m\033[?25h")
+		}
 		RestoreTerminal()
 		os.Exit(130)
 	}()
@@ -1332,6 +1374,7 @@ var catchInterrupt = sync.OnceFunc(func() {
 
 // resetTextWindow lets the whole terminal scroll again. The cursor stays.
 func resetTextWindow() {
+	oneRow = false
 	if terminalRows {
 		terminalRows = false
 		writeScreen("\0337\033[r\0338")
@@ -1394,6 +1437,7 @@ func screenPlaneInfo() (bppPerPlane int, planes int) {
 // A too small array is error 5. An array of another element type
 // holds the same bytes.
 func GraphicsGet[T SpriteElement](fx1, fy1, fx2, fy2 float64, arr *[]T) {
+	needGraphics()
 	if arr == nil {
 		return
 	}
@@ -1518,6 +1562,7 @@ func graphicsGet(fx1, fy1, fx2, fy2 float64, arr *[]int32) int {
 //
 // action: "PSET", "PRESET", "AND", "OR", "XOR" (default "XOR").
 func GraphicsPut[T SpriteElement](fx, fy float64, arr []T, action string) {
+	needGraphics()
 	raw, _ := binary.Append(nil, binary.LittleEndian, arr) // cannot fail for fixed-size types
 	for len(raw)%4 != 0 {
 		raw = append(raw, 0)

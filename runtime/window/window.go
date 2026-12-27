@@ -27,7 +27,7 @@ func run(width, height, mode int) error {
 	// Together with Draw, this lets Ebitengine rest while the picture does not change.
 	ebiten.SetScreenClearedEveryFrame(false)
 	// The normal end, ebiten.Termination, is no error here.
-	return ebiten.RunGame(&graphicsWindow{width: width, height: height})
+	return ebiten.RunGame(&graphicsWindow{width: width, height: height, typed: make(map[ebiten.Key]bool)})
 }
 
 // setWindow sets the size and the title of the window for a SCREEN mode.
@@ -51,8 +51,9 @@ var exit = os.Exit
 type graphicsWindow struct {
 	width  int
 	height int
-	shown  *ebiten.Image // the image that has the last picture, or nil
-	ended  bool          // the title tells that the program has ended
+	shown  *ebiten.Image       // the image that has the last picture, or nil
+	ended  bool                // the title tells that the program has ended
+	typed  map[ebiten.Key]bool // the keys of the keypad that typed a digit when they went down
 }
 
 // keyCodes holds what INKEY$ returns for a key alone and with Shift, Ctrl and Alt: a
@@ -76,6 +77,19 @@ var keyCodes = map[ebiten.Key][4]string{
 	ebiten.KeyNumpadEnter: {"\r", "", "\n"},
 	ebiten.KeyBackspace:   {"\x08", "", "\x7f"},
 	ebiten.KeyEscape:      {"\x1b"},
+	ebiten.KeySpace:       {"", "", " "},
+	ebiten.KeyMinus:       {2: "\x1f", 3: "\x00\x82"},
+	ebiten.KeyEqual:       {3: "\x00\x83"},
+	ebiten.KeyBracketLeft: {2: "\x1b"}, ebiten.KeyBackslash: {2: "\x1c"}, ebiten.KeyBracketRight: {2: "\x1d"},
+}
+
+// keypad holds the keys that the keypad stands for without NumLock: they count only if
+// the key does not type a character.
+var keypad = map[ebiten.Key]ebiten.Key{
+	ebiten.KeyNumpad7: ebiten.KeyHome, ebiten.KeyNumpad8: ebiten.KeyUp, ebiten.KeyNumpad9: ebiten.KeyPageUp,
+	ebiten.KeyNumpad4: ebiten.KeyLeft, ebiten.KeyNumpad6: ebiten.KeyRight,
+	ebiten.KeyNumpad1: ebiten.KeyEnd, ebiten.KeyNumpad2: ebiten.KeyDown, ebiten.KeyNumpad3: ebiten.KeyPageDown,
+	ebiten.KeyNumpad0: ebiten.KeyInsert, ebiten.KeyNumpadDecimal: ebiten.KeyDelete,
 }
 
 // scan returns the string of INKEY$ for a scan code.
@@ -87,6 +101,8 @@ func init() {
 		keyCodes[ebiten.KeyF1+ebiten.Key(i)] = [4]string{scan(0x3B + n), scan(0x54 + n), scan(0x5E + n), scan(0x68 + n)}
 		keyCodes[ebiten.KeyDigit0+ebiten.Key((i+1)%10)] = [4]string{3: scan(0x78 + n)} // Alt+1 to Alt+0
 	}
+	keyCodes[ebiten.KeyDigit2] = [4]string{2: scan(3), 3: scan(0x79)}
+	keyCodes[ebiten.KeyDigit6] = [4]string{2: "\x1e", 3: scan(0x7D)}
 	for row, keys := range map[byte]string{0x10: "QWERTYUIOP", 0x1E: "ASDFGHJKL", 0x2C: "ZXCVBNM"} {
 		for i, c := range []byte(keys) {
 			keyCodes[ebiten.KeyA+ebiten.Key(c-'A')] = [4]string{2: string(rune(c - '@')), 3: scan(row + byte(i))}
@@ -118,6 +134,10 @@ func keyCode(key ebiten.Key, name string, shift, ctrl, alt bool) string {
 	return codes[0]
 }
 
+// repeats reports whether a key that has been down for so many ticks of 1/60 s counts as
+// pressed again: after half a second, 15 times per second.
+func repeats(ticks int) bool { return ticks == 1 || ticks >= 30 && ticks%4 == 2 }
+
 func (g *graphicsWindow) Update() error {
 	if rt.WindowClosing() || ebiten.IsWindowBeingClosed() {
 		rt.RestoreTerminal() // the program may still run
@@ -143,17 +163,31 @@ func (g *graphicsWindow) Update() error {
 	shift, ctrl := ebiten.IsKeyPressed(ebiten.KeyShift), ebiten.IsKeyPressed(ebiten.KeyControl)
 	// Right Alt, and Option on a Mac, type characters such as @ and [.
 	alt := ebiten.IsKeyPressed(ebiten.KeyAltLeft) && !ctrl && runtime.GOOS != "darwin"
-	if chars := ebiten.AppendInputChars(nil); !alt {
+	if ctrl && ebiten.IsKeyPressed(ebiten.KeyAlt) {
+		ctrl = false // AltGr
+	}
+	chars := ebiten.AppendInputChars(nil)
+	if !alt && !ctrl {
 		for _, r := range chars {
 			rt.WindowKey(string(r))
 		}
 	}
-	if ctrl && ebiten.IsKeyPressed(ebiten.KeyAlt) {
-		ctrl = false // AltGr
-	}
-	for _, key := range inpututil.AppendJustPressedKeys(nil) {
-		if s := keyCode(key, ebiten.KeyName(key), shift, ctrl, alt); s != "" {
-			rt.WindowKey(s)
+	for _, key := range inpututil.AppendPressedKeys(nil) {
+		held := inpututil.KeyPressDuration(key)
+		if !repeats(held) {
+			continue
+		}
+		code := keyCode(key, ebiten.KeyName(key), shift, ctrl, alt)
+		if pad, ok := keypad[key]; ok {
+			if held == 1 {
+				g.typed[key] = len(chars) > 0
+			}
+			if !g.typed[key] {
+				code = keyCode(pad, "", shift, ctrl, alt)
+			}
+		}
+		if code != "" {
+			rt.WindowKey(code)
 		}
 	}
 	return nil

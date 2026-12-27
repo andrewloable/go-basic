@@ -206,14 +206,6 @@ func TestDefaultAspect(t *testing.T) {
 	}
 }
 
-func TestKeyLine(t *testing.T) {
-	for in, want := range map[string]string{"abc": "abc", "\u00e9t\u00e9": "\x82t\x82", "\u4e2d": "?", "\x82": "\x82"} {
-		if got := keyLine(in); got != want {
-			t.Errorf("keyLine(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 // Text windows: CLS clears only the window, and the cursor stays inside.
 func TestTextWindow(t *testing.T) {
 	for _, mode := range []int{0, 9} {

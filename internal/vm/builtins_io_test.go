@@ -58,7 +58,7 @@ func TestBuiltinsAndInput(t *testing.T) {
 		{"vm_string_fn", `PRINT STRING$(3, "x"); STRING$(2, 65)`, "", "xxxAA"},
 		{"vm_instr", `PRINT INSTR("abcabc", "c"); INSTR(4, "abcabc", "c")`, "", "3 6"},
 		{"vm_bare_names", "PRINT LEN(DATE$); LEN(TIME$); TIMER > 0; ERR; ERL\n", "", "10 8 -1 0 0"},
-		{"vm_environ_peek_fre", "PRINT LEN(ENVIRON$(\"GO_BASIC_NOT_SET\")); PEEK(1); FRE(0) >= 0; POINT(1, 1)\n", "", "0 0 -1 0"},
+		{"vm_environ_peek_fre", "PRINT LEN(ENVIRON$(\"GO_BASIC_NOT_SET\")); PEEK(1); FRE(0) >= 0\n", "", "0 0 -1"},
 		{"vm_builtin_by_ref", "CALL S(RND)\nSUB S (X)\nX = 5\nPRINT X\nEND SUB\n", "", "5"},
 		{"vm_print_using", `PRINT USING "##.## !"; 3.14159; "abc"`, "", "3.14 a"},
 

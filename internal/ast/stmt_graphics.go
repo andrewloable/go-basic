@@ -102,9 +102,10 @@ func (n *DrawStmt) statementNode()       {}
 func (n *DrawStmt) TokenLiteral() string { return "DRAW" }
 func (n *DrawStmt) Pos() Position        { return n.BasePos }
 
-// BeepStatement represents BEEP.
+// BeepStatement represents BEEP [count].
 type BeepStatement struct {
 	BasePos Position
+	Count   Expression // nil for one
 }
 
 func (n *BeepStatement) statementNode()       {}

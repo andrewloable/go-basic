@@ -260,26 +260,13 @@ func intOperand(e ast.Expression, s string) string {
 // emitIntArithmetic returns + - * of two integers. A result that may not fit in
 // a Go int is calculated as a DOUBLE; goTypeForExpr uses the same rule.
 func (g *CodeGenerator) emitIntArithmetic(e *ast.BinaryExpr, left, right string) string {
-	if onlyLiterals(e) && !hasDivMod(e) {
+	if _, constant := constFloat(e); constant {
 		return fmt.Sprintf("(%s %s %s)", left, e.Operator, right)
 	}
 	if g.intBits(e) > maxIntBits {
-		return fmt.Sprintf("(float64(%s) %s float64(%s))", left, e.Operator, right)
+		return fmt.Sprintf("float64(float64(%s) %s float64(%s))", left, e.Operator, right)
 	}
 	return fmt.Sprintf("(%s %s %s)", intOperand(e.Left, left), e.Operator, intOperand(e.Right, right))
-}
-
-// hasDivMod reports whether e has \ or MOD, which are no constants in Go.
-func hasDivMod(e ast.Expression) bool {
-	switch e := e.(type) {
-	case *ast.GroupExpr:
-		return hasDivMod(e.Inner)
-	case *ast.UnaryExpr:
-		return hasDivMod(e.Operand)
-	case *ast.BinaryExpr:
-		return e.Operator == "\\" || strings.EqualFold(e.Operator, "MOD") || hasDivMod(e.Left) || hasDivMod(e.Right)
-	}
-	return false
 }
 
 // longOperand returns the operand s of \ and MOD, which is a whole number in Go,
@@ -329,7 +316,7 @@ func (g *CodeGenerator) intExpr(e ast.Expression) string {
 	if e, ok := e.(*goExpression); ok {
 		return e.code
 	}
-	return g.bitOperand(e, g.emitExpr(e))
+	return g.bitOperand(e, g.value(e))
 }
 
 // notNegative is intExpr for an argument whose value -1 would mean "left out" in
@@ -342,9 +329,16 @@ func (g *CodeGenerator) notNegative(e ast.Expression) string {
 }
 
 // wholeNumber returns the numeric expression e, whose Go code is s, for use in
-// int(). A fraction is rounded; an integer stays as it is.
+// int(). A fraction is rounded. A number outside of the range of a LONG is error 6.
 func (g *CodeGenerator) wholeNumber(e ast.Expression, s string) string {
-	if _, whole := intLiteral(e); whole || isIntType(g.goTypeForExpr(e)) {
+	if n, whole := intLiteral(e); whole && n >= math.MinInt32 && n <= math.MaxInt32 {
+		return s
+	}
+	if isIntType(g.goTypeForExpr(e)) {
+		minus, _ := stripGroup(e).(*ast.UnaryExpr) // -L& is too large for the smallest LONG
+		if g.intBits(e) > 31 || minus != nil && minus.Operator == "-" && g.hasLong(e) {
+			return "rt.IntToInt32(" + intOperand(e, s) + ")"
+		}
 		return s
 	}
 	return "rt.ToInt32(float64(" + s + "))"
@@ -355,9 +349,18 @@ func (g *CodeGenerator) hasLong(e ast.Expression) bool {
 	e = stripGroup(e)
 	switch n := e.(type) {
 	case *ast.UnaryExpr:
-		return g.hasLong(n.Operand)
+		return g.hasLong(n.Operand) || strings.EqualFold(n.Operator, "NOT") && !isIntType(g.goTypeForExpr(n.Operand))
 	case *ast.BinaryExpr:
-		return goComparison(n.Operator) == "" && (g.hasLong(n.Left) || g.hasLong(n.Right))
+		if goComparison(n.Operator) != "" {
+			return false
+		}
+		switch strings.ToUpper(n.Operator) {
+		case "\\", "MOD", "AND", "OR", "XOR", "EQV", "IMP": // they give an INTEGER only for two INTEGERs
+			if !isIntType(g.goTypeForExpr(n.Left)) || !isIntType(g.goTypeForExpr(n.Right)) {
+				return true
+			}
+		}
+		return g.hasLong(n.Left) || g.hasLong(n.Right)
 	}
 	return g.goTypeForExpr(e) == "int32"
 }
@@ -368,21 +371,21 @@ func (g *CodeGenerator) emitIncrBy(variable, amount ast.Expression, sign string)
 	goT := g.goTypeForExpr(variable)
 	amtT, amt := goT, "1"
 	if amount != nil {
-		amtT, amt = g.goTypeForExpr(amount), g.emitExpr(amount)
+		amtT, amt = g.goTypeForExpr(amount), g.value(amount)
 	}
 	_, isLiteral := amount.(*ast.NumberLiteral)
 	switch {
-	case !isIntType(goT) && amount != nil && !g.isSmall(amount):
+	case !isIntType(goT) && amount != nil && (!g.isSmall(amount) || goT == "float32" && g.hasLong(amount)):
 		// The pointer evaluates the index of an array element only once.
 		sum := &ast.BinaryExpr{Left: variable, Operator: sign, Right: amount}
 		left, right := g.promoteNumericPair(variable, amount, "*p_", amt)
 		g.writeLinef("{ p_ := &%s; *p_ = %s }", v, checkedFloat(goT, fmt.Sprintf("%s %s %s", left, sign, right), sum))
 	case isIntType(goT) || !isLiteral && numericWidth(amtT) > numericWidth(goT):
 		// rt.Incr evaluates the index of an array element only once.
-		if sign == "-" {
-			amt = "-(" + amt + ")"
+		if sign == "+" {
+			sign = ""
 		}
-		g.writeLinef("rt.Incr(&%s, float64(%s))", v, amt)
+		g.writeLinef("rt.Incr(&%s, %sfloat64(%s))", v, sign, amt)
 	case amount == nil:
 		g.writeLinef("%s%s%s", v, sign, sign)
 	case isLiteral || amtT == goT:

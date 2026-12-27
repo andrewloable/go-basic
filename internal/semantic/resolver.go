@@ -65,6 +65,8 @@ type Resolver struct {
 
 	// dims records the DIM state of names; see dimstate.go.
 	dims map[dimKey]bool
+	// sharedScalars holds the names in SHARED without parentheses.
+	sharedScalars map[dimKey]bool
 }
 
 // labelKey names one label. Every SUB, FUNCTION and DEF FN has its own labels,
@@ -85,10 +87,11 @@ type labelRef struct {
 // NewResolver creates a Resolver for the given program.
 func NewResolver(prog *ast.Program) *Resolver {
 	return &Resolver{
-		Program: prog,
-		Table:   NewSymbolTable(),
-		labels:  make(map[labelKey]ast.Position),
-		dims:    make(map[dimKey]bool),
+		Program:       prog,
+		Table:         NewSymbolTable(),
+		labels:        make(map[labelKey]ast.Position),
+		dims:          make(map[dimKey]bool),
+		sharedScalars: make(map[dimKey]bool),
 	}
 }
 

@@ -392,12 +392,25 @@ func (p *Parser) parseWriteStatement() ast.Statement {
 		if !p.atStatementEnd() {
 			p.require(lexer.TOKEN_COMMA, "a comma")
 		}
-		exprs := p.parseExpressionList()
+		exprs := p.parseWriteList()
 		return &ast.FileWriteStatement{BasePos: pos, FileNum: fileNum, Expressions: exprs}
 	}
 
-	exprs := p.parseExpressionList()
+	exprs := p.parseWriteList()
 	return &ast.PrintStatement{BasePos: pos, Expressions: exprs, IsWrite: true}
+}
+
+// parseWriteList reads the values of WRITE. A semicolon separates them like a comma.
+func (p *Parser) parseWriteList() []ast.Expression {
+	exprs := p.parseExpressionList()
+	for p.curTokenIs(lexer.TOKEN_SEMICOLON) {
+		p.nextToken()
+		if p.atStatementEnd() {
+			p.addError("expected a value after ;")
+		}
+		exprs = append(exprs, p.parseExpressionList()...)
+	}
+	return exprs
 }
 
 func (p *Parser) parseGetStatement() ast.Statement {

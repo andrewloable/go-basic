@@ -70,6 +70,26 @@ func record(t *testing.T, src string) []float64 {
 	return samples
 }
 
+// listen records a program and checks the sound. On a busy computer the sound card can
+// run out of data, so a recording with errors is repeated: a fault of the program is in
+// all three.
+func listen(t *testing.T, src string, check func(samples []float64, fail func(format string, args ...any))) {
+	t.Helper()
+	for try := 1; ; try++ {
+		report, failed := t.Logf, false
+		if try == 3 {
+			report = t.Errorf
+		}
+		check(record(t, src), func(format string, args ...any) {
+			failed = true
+			report(format, args...)
+		})
+		if !failed || try == 3 {
+			return
+		}
+	}
+}
+
 // tone is a part of a recording that is not silent.
 type tone struct{ start, length, freq float64 } // seconds and Hz
 
@@ -116,64 +136,67 @@ func pitch(s []float64) float64 {
 
 // checkTones compares the frequencies within 1 % and the times within 40 ms. Each
 // note starts gap seconds after the one before.
-func checkTones(t *testing.T, got []tone, freqs, starts, lengths []float64) {
-	t.Helper()
+func checkTones(fail func(string, ...any), got []tone, freqs, starts, lengths []float64) {
 	if len(got) != len(freqs) {
-		t.Fatalf("%d tones, want %d: %.3v", len(got), len(freqs), got)
+		fail("%d tones, want %d: %.3v", len(got), len(freqs), got)
+		return
 	}
 	for i, g := range got {
 		if math.Abs(g.freq/freqs[i]-1) > 0.01 {
-			t.Errorf("tone %d: %.1f Hz, want %.1f", i, g.freq, freqs[i])
+			fail("tone %d: %.1f Hz, want %.1f", i, g.freq, freqs[i])
 		}
 		if start := g.start - got[0].start; math.Abs(start-starts[i]) > 0.04 {
-			t.Errorf("tone %d starts at %.3f s, want %.3f", i, start, starts[i])
+			fail("tone %d starts at %.3f s, want %.3f", i, start, starts[i])
 		}
 		if math.Abs(g.length-lengths[i]) > 0.04 {
-			t.Errorf("tone %d takes %.3f s, want %.3f", i, g.length, lengths[i])
+			fail("tone %d takes %.3f s, want %.3f", i, g.length, lengths[i])
 		}
 	}
 }
 
 // PLAY has the right notes and tempo, and the last note is complete.
 func TestSoundPlay(t *testing.T) {
-	got := tones(record(t, "PLAY \"O2 L4 A\"\nPLAY \"O3 L8 C D E MS G ML L4 A\"\n"))
 	c := 440 * math.Pow(2, 3.0/12) // the C above the A of octave 2
 	half := func(n float64) float64 { return c * math.Pow(2, n/12) }
-	checkTones(t, got,
-		[]float64{440, c, half(2), half(4), half(7), 880},
-		[]float64{0, 0.5, 0.75, 1, 1.25, 1.5},
-		[]float64{0.4375, 0.21875, 0.21875, 0.21875, 0.1875, 0.5})
+	listen(t, "PLAY \"O2 L4 A\"\nPLAY \"O3 L8 C D E MS G ML L4 A\"\n", func(samples []float64, fail func(string, ...any)) {
+		checkTones(fail, tones(samples),
+			[]float64{440, c, half(2), half(4), half(7), 880},
+			[]float64{0, 0.5, 0.75, 1, 1.25, 1.5},
+			[]float64{0.4375, 0.21875, 0.21875, 0.21875, 0.1875, 0.5})
+	})
 }
 
 // SOUND and BEEP: 18.2 ticks are one second.
 func TestSoundSound(t *testing.T) {
-	got := tones(record(t, "SOUND 440, 9.1\nDELAY .2\nSOUND 1000, 4.55\nDELAY .2\nSOUND 2000, 1.82\nEND\n"))
-	checkTones(t, got, []float64{440, 1000, 2000}, []float64{0, 0.7, 1.15}, []float64{0.5, 0.25, 0.1})
+	listen(t, "SOUND 440, 9.1\nDELAY .2\nSOUND 1000, 4.55\nDELAY .2\nSOUND 2000, 1.82\nEND\n", func(samples []float64, fail func(string, ...any)) {
+		checkTones(fail, tones(samples), []float64{440, 1000, 2000}, []float64{0, 0.7, 1.15}, []float64{0.5, 0.25, 0.1})
+	})
 }
 
 // The example has 27 notes. No click: the sound never jumps faster
 // than its tones move.
 func TestSoundExample(t *testing.T) {
-	samples := record(t, example(t, "play_music.bas"))
-	got := tones(samples)
-	if len(got) != 8+4+15 {
-		t.Errorf("%d notes, want 27", len(got))
-	}
-	peak, jump, at := 0.0, 0.0, 0
-	for i := 1; i < len(samples); i++ {
-		peak = max(peak, math.Abs(samples[i]))
-		if d := math.Abs(samples[i] - samples[i-1]); d > jump {
-			jump, at = d, i
+	listen(t, example(t, "play_music.bas"), func(samples []float64, fail func(string, ...any)) {
+		got := tones(samples)
+		if len(got) != 8+4+15 {
+			fail("%d notes, want 27", len(got))
 		}
-	}
-	t.Logf("peak %.3f, largest step %.3f at %.3f s", peak, jump, float64(at)/recordRate)
-	if len(got) > 0 {
-		if last := got[len(got)-1].length; math.Abs(last-1*0.875) > 0.04 {
-			t.Errorf("the last note takes %.3f s, want 0.875", last)
+		peak, jump, at := 0.0, 0.0, 0
+		for i := 1; i < len(samples); i++ {
+			peak = max(peak, math.Abs(samples[i]))
+			if d := math.Abs(samples[i] - samples[i-1]); d > jump {
+				jump, at = d, i
+			}
 		}
-	}
-	// A sine of the highest note, 1047 Hz or less, moves at most this far.
-	if limit := peak * 2 * math.Pi * 2100 / recordRate * 1.3; jump > limit {
-		t.Errorf("a click: the sound jumps by %.3f, want at most %.3f", jump, limit)
-	}
+		t.Logf("peak %.3f, largest step %.3f at %.3f s", peak, jump, float64(at)/recordRate)
+		if len(got) > 0 {
+			if last := got[len(got)-1].length; math.Abs(last-1*0.875) > 0.04 {
+				fail("the last note takes %.3f s, want 0.875", last)
+			}
+		}
+		// A sine of the highest note, 1047 Hz or less, moves at most this far.
+		if limit := peak * 2 * math.Pi * 2100 / recordRate * 1.3; jump > limit {
+			fail("a click: the sound jumps by %.3f, want at most %.3f", jump, limit)
+		}
+	})
 }

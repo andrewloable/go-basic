@@ -377,7 +377,8 @@ func TestWindowKeys(t *testing.T) {
 	p.find()
 	time.Sleep(300 * time.Millisecond)
 	p.keys("a", "Up", "F10", "Escape", "Return", "BackSpace", "eacute",
-		"Tab", "shift+Tab", "F11", "ctrl+a", "ctrl+Left", "alt+x", "shift+x", "q")
+		"Tab", "shift+Tab", "F11", "ctrl+a", "ctrl+Left", "alt+x", "shift+x",
+		"KP_Left", "ctrl+KP_Left", "KP_Home", "ctrl+1", "ctrl+6", "q")
 	time.Sleep(300 * time.Millisecond)
 	p.keys("x", "eacute", "BackSpace", "y", "Return")
 	time.Sleep(300 * time.Millisecond)
@@ -389,7 +390,7 @@ func TestWindowKeys(t *testing.T) {
 		t.Errorf("%v\n%s", p.cmd.ProcessState, &p.err)
 	}
 	data, _ := os.ReadFile(filepath.Join(p.cmd.Dir, "keys"))
-	if got, want := strings.Join(strings.Fields(string(data)), " "), "97 0 72 0 68 27 13 8 130 9 0 15 0 133 1 0 115 0 45 88 113 xy 2 123"; got != want {
+	if got, want := strings.Join(strings.Fields(string(data)), " "), "97 0 72 0 68 27 13 8 130 9 0 15 0 133 1 0 115 0 45 88 0 75 0 115 0 71 30 113 xy 2 123"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
@@ -455,10 +456,13 @@ func TestWindowEnd(t *testing.T) {
 	}
 }
 
-// A fatal error closes the window; the message is in the terminal.
+// A fatal error shows its message in the window, until a key, and in the terminal.
 func TestWindowError(t *testing.T) {
 	p := startWindow(t, "SCREEN 9\nDELAY 1\nOPEN \"no/x\" FOR INPUT AS #1\n", "")
 	p.find()
+	p.shows("error")
+	p.running()
+	p.keys("a")
 	if code := p.ends(); code != 1 || !strings.Contains(p.err.String(), "Error 76: Path not found") {
 		t.Errorf("exit code %d, stderr %q", code, &p.err)
 	}

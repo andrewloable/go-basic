@@ -54,7 +54,9 @@ func TestWindowDrawsWhileProgramRuns(t *testing.T) {
 		SetColor(i%16, 1)
 		Locate(3, 4)
 		fmt.Print(strings.Repeat("x", 5000)) // more than one read of the pipe
-		Pset(1, 1, 2)
+		if CurrentScreen.Mode != 0 {
+			Pset(1, 1, 2)
+		}
 		Cls(-1)
 		Inkey()
 		if i%7 == 0 {

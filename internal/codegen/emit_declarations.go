@@ -481,6 +481,8 @@ func (g *CodeGenerator) emitDefFn(s *ast.DefFnDeclaration) {
 	// Pre-seed with parameter names so we don't redeclare them.
 	origVars := g.saveScope()
 	g.enterScope(s.Params, s.Body)
+	g.procParams = s.Params // they hide variables of the main program
+	defer func() { g.procParams = nil }()
 	if s.SingleLineExpr != nil {
 		g.writeLinef("return %s", g.convertTo(retType, g.emitExpr(s.SingleLineExpr), s.SingleLineExpr))
 	} else {

@@ -14,8 +14,8 @@ import (
 // emitPoint returns the two coordinates of a point as float64 expressions.
 // With STEP they are relative to the last point.
 func (g *CodeGenerator) emitPoint(x, y ast.Expression, step bool) (string, string) {
-	xs := "float64(" + g.emitExpr(x) + ")"
-	ys := "float64(" + g.emitExpr(y) + ")"
+	xs := "float64(" + g.value(x) + ")"
+	ys := "float64(" + g.value(y) + ")"
 	if step {
 		return "rt.StepX(" + xs + ")", "rt.StepY(" + ys + ")"
 	}
@@ -24,22 +24,22 @@ func (g *CodeGenerator) emitPoint(x, y ast.Expression, step bool) (string, strin
 
 func (g *CodeGenerator) emitCircle(s *ast.CircleStmt) {
 	x, y := g.emitPoint(s.X, s.Y, s.IsStep)
-	radius := g.emitExpr(s.Radius)
+	radius := g.value(s.Radius)
 	color := "rt.GetForegroundColor()"
 	if s.Color != nil {
-		color = "float64(" + g.emitExpr(s.Color) + ")"
+		color = "float64(" + g.value(s.Color) + ")"
 	}
 	start := "0"
 	if s.Start != nil {
-		start = g.emitExpr(s.Start)
+		start = g.value(s.Start)
 	}
 	end := "0"
 	if s.End != nil {
-		end = g.emitExpr(s.End)
+		end = g.value(s.End)
 	}
 	aspect := "rt.DefaultAspect()"
 	if s.Aspect != nil {
-		aspect = g.emitExpr(s.Aspect)
+		aspect = g.value(s.Aspect)
 	}
 	g.writeLinef("rt.Circle(%s, %s, float64(%s), %s, float64(%s), float64(%s), float64(%s))",
 		x, y, radius, color, start, end, aspect)
@@ -53,11 +53,11 @@ func (g *CodeGenerator) emitLine(s *ast.LineStmt) {
 	x2, y2 := g.emitPoint(s.X2, s.Y2, false)
 	color := "rt.GetForegroundColor()"
 	if s.Color != nil {
-		color = "float64(" + g.emitExpr(s.Color) + ")"
+		color = "float64(" + g.value(s.Color) + ")"
 	}
 	boxMode := strconv.Quote(s.BoxMode)
 	if s.Style != nil {
-		boxMode += ", " + g.bitOperand(s.Style, g.emitExpr(s.Style))
+		boxMode += ", " + g.bitOperand(s.Style, g.value(s.Style))
 	}
 	if s.IsStep2 {
 		g.writeLinef("rt.DrawLineStep(%s, %s, %s, %s, %s, %s)",
@@ -75,7 +75,7 @@ func (g *CodeGenerator) emitPset(s *ast.PsetStatement) {
 		// PRESET with no color uses the background color.
 		color = "rt.GetBackgroundColor()"
 	} else if s.Color != nil {
-		color = "float64(" + g.emitExpr(s.Color) + ")"
+		color = "float64(" + g.value(s.Color) + ")"
 	}
 	g.writeLinef("rt.Pset(%s, %s, %s)", x, y, color)
 }
@@ -84,13 +84,13 @@ func (g *CodeGenerator) emitPaint(s *ast.PaintStmt) {
 	x, y := g.emitPoint(s.X, s.Y, s.IsStep)
 	fillColor := "rt.GetForegroundColor()"
 	if s.FillColor != nil {
-		fillColor = "float64(" + g.emitExpr(s.FillColor) + ")"
+		fillColor = "float64(" + g.value(s.FillColor) + ")"
 	}
 	if s.BorderColor == nil { // the fill color, which must be evaluated only once
 		g.writeLinef("rt.PaintFill(%s, %s, %s)", x, y, fillColor)
 		return
 	}
-	borderColor := "float64(" + g.emitExpr(s.BorderColor) + ")"
+	borderColor := "float64(" + g.value(s.BorderColor) + ")"
 	g.writeLinef("rt.Paint(%s, %s, %s, %s)", x, y, fillColor, borderColor)
 }
 
@@ -124,11 +124,11 @@ func (g *CodeGenerator) emitView(s *ast.ViewStatement) {
 	// -1 means no fill and no border.
 	fillColor := "-1"
 	if s.FillColor != nil {
-		fillColor = g.emitExpr(s.FillColor)
+		fillColor = g.value(s.FillColor)
 	}
 	borderColor := "-1"
 	if s.BorderColor != nil {
-		borderColor = g.emitExpr(s.BorderColor)
+		borderColor = g.value(s.BorderColor)
 	}
 	g.writeLinef("rt.%s(%s, %s, %s, %s, float64(%s), float64(%s))",
 		fn, x1, y1, x2, y2, fillColor, borderColor)
@@ -151,7 +151,7 @@ func (g *CodeGenerator) emitWindow(s *ast.WindowStatement) {
 func (g *CodeGenerator) emitLocate(s *ast.LocateStatement) {
 	g.writeLinef("rt.Locate(%s, %s)", g.optionalInt(s.Row), g.optionalInt(s.Col))
 	if s.Cursor != nil {
-		g.writeLinef("rt.ShowCursor(%s != 0)", g.intExpr(s.Cursor))
+		g.writeLinef("rt.ShowCursor(%s)", g.intExpr(s.Cursor))
 	}
 }
 
@@ -219,7 +219,7 @@ func (g *CodeGenerator) spriteMulti(e ast.Expression) (elem, array, index string
 		return "", "", "", false
 	}
 	for d, idx := range indices {
-		index += ", " + g.bitOperand(idx, g.emitExpr(idx)) + g.boundsOf(array).offset(d, "-")
+		index += ", " + g.bitOperand(idx, g.value(idx)) + g.boundsOf(array).offset(d, "-")
 	}
 	return g.arrayElemType(name), g.arrayRef(array), index, true
 }

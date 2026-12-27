@@ -20,17 +20,25 @@ func InputChars(n int) (string, error) {
 		return waitKeys("", n), nil
 	}
 	if openKeyboard() {
-		defer RestoreTerminal()
-		return waitKeys("", n), nil
+		catchInterrupt()
+		defer keySignals(true)
+		s := waitKeys("", n)
+		if len(s) < n {
+			return "", io.EOF
+		}
+		return s, nil
 	}
 	return ReadChars(stdin, n)
 }
 
-// waitKeys adds the next keys to s until it has n characters.
+// waitKeys adds the next keys to s until it has n characters or the terminal is closed.
 func waitKeys(s string, n int) string {
 	for len(s) < n {
 		key := Inkey()
 		if key == "" {
+			if !IsGraphicsWindowOpen() && terminalGone() {
+				return s
+			}
 			time.Sleep(10 * time.Millisecond)
 		}
 		s += key
@@ -58,6 +66,10 @@ func (fm *FileManager) FileInputChars(n, num int) (string, error) {
 	switch {
 	case err != nil:
 		return "", err
+	case bf.keyboard && n >= 0: // without waiting for Enter
+		first, _ := ReadChars(bf.Reader, min(n, bf.Reader.Buffered()))
+		text, err := InputChars(n - len(first))
+		return first + text, err
 	case bf.Reader != nil:
 		text, err := ReadChars(bf.Reader, n)
 		return text, bf.endOfInput(err)

@@ -240,6 +240,14 @@ func (g *CodeGenerator) emitBinaryExpr(e *ast.BinaryExpr) string {
 	if goComparison(op) != "" {
 		return "rt.BoolInt(" + g.emitComparison(e) + ")"
 	}
+	// Go calculates constants exactly: round as for variables.
+	if v, ok := constFloat(e); ok && v-v == 0 && g.goTypeForExpr(e) == "float64" {
+		s := strconv.FormatFloat(v, 'g', -1, 64)
+		if !strings.ContainsAny(s, ".e") {
+			s += ".0"
+		}
+		return "(" + s + ")"
+	}
 	left := g.operand(e.Left, g.emitExpr(e.Left))
 	right := g.operand(e.Right, g.emitExpr(e.Right))
 
@@ -249,6 +257,11 @@ func (g *CodeGenerator) emitBinaryExpr(e *ast.BinaryExpr) string {
 			return g.emitIntArithmetic(e, left, right)
 		}
 		left, right = g.promoteNumericPair(e.Left, e.Right, left, right)
+		if t := g.goTypeForExpr(e); op == "*" && !onlyLiterals(e) {
+			// The conversion keeps Go from calculating A * A - A * A with a fused
+			// multiply-add, which rounds only one of the products.
+			return fmt.Sprintf("%s(%s * %s)", t, left, right)
+		}
 		return fmt.Sprintf("(%s %s %s)", left, e.Operator, right)
 	case "/":
 		// Always a floating-point division, also for two integers.
@@ -359,13 +372,14 @@ func (g *CodeGenerator) promoteNumericPair(
 		return leftStr, rightStr
 	}
 
-	wider := widenType(lt, rt)
+	wider := g.widerType(leftExpr, rightExpr, lt, rt)
 	if lt != wider {
 		// left is narrower — cast it unless it's an untyped literal
 		if !leftIsLiteral {
 			leftStr = fmt.Sprintf("%s(%s)", wider, leftStr)
 		}
-	} else {
+	}
+	if rt != wider {
 		// right is narrower — cast it unless it's an untyped literal
 		if !rightIsLiteral {
 			rightStr = fmt.Sprintf("%s(%s)", wider, rightStr)
@@ -910,7 +924,7 @@ func (g *CodeGenerator) coerceCallArgs(fc *ast.FunctionCall, args []string) (res
 			continue
 		}
 
-		if byRef == nil || params[i].IsByVal {
+		if _, value := fc.Args[min(i, len(fc.Args)-1)].(*ast.GroupExpr); value || byRef == nil || params[i].IsByVal {
 			// Another parameter stands for the variable itself.
 			result[i] = g.operand(fc.Args[i], result[i])
 		}

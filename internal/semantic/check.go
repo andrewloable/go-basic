@@ -110,6 +110,20 @@ type checkError struct {
 	msg string
 }
 
+// scopedName is a name in the program, or for a word that QuickBASIC does not reserve
+// (see isExtension) in one scope.
+type scopedName struct {
+	scope *checkScope
+	name  string
+}
+
+func scoped(s *checkScope, name string) scopedName {
+	if isExtension(name) {
+		return scopedName{s, name}
+	}
+	return scopedName{nil, name}
+}
+
 type checker struct {
 	table  *SymbolTable
 	types  map[string]*ast.TypeBlockStatement
@@ -124,9 +138,9 @@ type checker struct {
 	bounds   []boundsUse
 	before   *ast.ConstStatement // variableIn accepts only the constants before it
 
-	assigned map[string]ast.Position // the scalars that get a value, and where
-	called   map[string]bool         // the built-in functions with arguments
-	bare     []*ast.Identifier       // functions such as INT without arguments
+	assigned map[scopedName]ast.Position // the scalars that get a value, and where
+	called   map[scopedName]bool         // the built-in functions with arguments
+	bare     []*ast.Identifier           // functions such as INT without arguments
 }
 
 // check returns the errors in the program, in the order of the source. known are
@@ -140,8 +154,8 @@ func check(prog *ast.Program, table *SymbolTable, known []string) []string {
 		main:   newCheckScope(nil),
 
 		constValues: make(map[*ast.ConstStatement]*constResult),
-		assigned:    make(map[string]ast.Position),
-		called:      make(map[string]bool),
+		assigned:    make(map[scopedName]ast.Position),
+		called:      make(map[scopedName]bool),
 	}
 	c.collectProgram(prog.Statements)
 	for _, stmt := range prog.Statements {
@@ -154,13 +168,13 @@ func check(prog *ast.Program, table *SymbolTable, known []string) []string {
 	c.duplicateConsts(prog.Statements)
 	c.checkDims()
 	for _, id := range c.bare {
-		if name := strings.ToUpper(id.Name + id.TypeSuffix); c.assigned[name].Line == 0 {
+		if name := strings.ToUpper(id.Name + id.TypeSuffix); c.assigned[scopedName{nil, name}].Line == 0 {
 			c.countBuiltin(&ast.FunctionCall{BasePos: id.BasePos}, name)
 		}
 	}
-	for name, pos := range c.assigned {
-		if c.called[name] && builtinArgs[name] != "" {
-			c.errorf(pos, "%s is a function and cannot be a variable", name)
+	for key, pos := range c.assigned {
+		if c.called[key] && builtinArgs[key.name] != "" {
+			c.errorf(pos, "%s is a function and cannot be a variable", key.name)
 		}
 	}
 

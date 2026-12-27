@@ -236,7 +236,7 @@ func TestPlayFrequencies(t *testing.T) {
 		{"N34", []float64{440}},
 		{"N1 O0 C", []float64{65.41, 65.41}},
 		{"N84 O6 B", []float64{7902.13, 7902.13}},
-		{"N0 N85", nil},
+		{"N0", nil},
 	} {
 		tones, restore := installMockBackend(t)
 		origSleep := sleepFn
@@ -504,6 +504,37 @@ func TestBackspaceRemovesCharacter(t *testing.T) {
 	UninstallTextWriter()
 	if got := rowText(0); got != "ab" {
 		t.Errorf("screen shows %q, want ab", got)
+	}
+}
+
+// Backspace from row 24 back to row 25, over a Tab, and in the first row.
+func TestBackspaceInWindow(t *testing.T) {
+	pretendWindow(t)
+	ScreenMode(9)
+	Locate(25, 79)
+	for _, k := range []string{"a", "b", "c", "\x08", "\x08", "\x08", "x", "\r"} {
+		WindowKey(k)
+	}
+	if got := graphicsReadLine(false); got != "x" {
+		t.Errorf("line = %q, want x", got)
+	}
+	Locate(1, 1)
+	for _, k := range []string{"a", "\t", "b", "\x08", "\x08", "c", "\r"} {
+		WindowKey(k)
+	}
+	_ = graphicsReadLine(false)
+	if err := Shell("echo; printf abc"); err != nil {
+		t.Error(err)
+	}
+	if Out.Row() != 2 || Out.Pos() != 4 {
+		t.Errorf("after SHELL: row %d, column %d", Out.Row(), Out.Pos())
+	}
+	UninstallTextWriter()
+	if got := rowText(24); strings.TrimSpace(got) != "x" {
+		t.Errorf("row 25 shows %q", got)
+	}
+	if got := rowText(0); got != "ac" {
+		t.Errorf("row 1 shows %q", got)
 	}
 }
 

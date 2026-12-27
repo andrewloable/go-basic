@@ -16,8 +16,11 @@ func pollKey() string {
 // openKeyboard returns false: there is no terminal input on this platform.
 func openKeyboard() bool { return false }
 
-// typedAhead returns "": INKEY$ takes only one key at a time from the system.
-func typedAhead() (line string, entered bool) { return "", false }
+func openLine() bool      { return false }
+func terminalGone() bool  { return false }
+func keySignals(bool)     {}
+func lineKey() string     { return "" }
+func newKey() func() bool { return func() bool { return true } }
 
 // RestoreTerminal is a no-op on unsupported platforms.
 func RestoreTerminal() {}

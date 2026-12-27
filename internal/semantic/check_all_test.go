@@ -11,7 +11,6 @@ import (
 // notChecked lists the statements that checker.statement does not handle, with
 // the reason.
 var notChecked = map[string]string{
-	"BeepStatement":        "no arguments",
 	"ClearStatement":       "the parser drops the arguments",
 	"DataStatement":        "only literals",
 	"DefTypeStatement":     "only letters",

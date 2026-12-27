@@ -183,19 +183,20 @@ func (dt DataType) String() string {
 
 // Symbol describes a named entity (variable, array, sub, function, etc.).
 type Symbol struct {
-	Name       string
-	Type       SymbolType
-	DataType   DataType
-	Scope      string // "global", or the SUB/FUNCTION name
-	Defined    bool   // has been assigned / defined
-	Used       bool   // has been referenced
-	Line       int    // line where first declared
-	Column     int    // column where first declared
-	Params     []DataType
-	ReturnType DataType
-	ArrayDims  int  // number of dimensions for arrays
-	IsShared   bool // SHARED declaration
-	IsStatic   bool // STATIC declaration
+	Name         string
+	Type         SymbolType
+	DataType     DataType
+	Scope        string // "global", or the SUB/FUNCTION name
+	Defined      bool   // has been assigned / defined
+	Used         bool   // has been referenced
+	Line         int    // line where first declared
+	Column       int    // column where first declared
+	Params       []DataType
+	ReturnType   DataType
+	ArrayDims    int  // number of dimensions for arrays
+	IsShared     bool // SHARED declaration
+	IsStatic     bool // STATIC declaration
+	IsArrayParam bool // a parameter with (): the scalar of that name is another variable
 }
 
 // ---------------------------------------------------------------------------

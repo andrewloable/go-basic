@@ -84,11 +84,31 @@ import (
 // The format string may contain multiple fields that are reused cyclically if there are
 // more values than fields. Returns the formatted string.
 func PrintUsing(format string, values []interface{}) string {
+	text, ok := printUsing(format, values)
+	if !ok {
+		Raise(13)
+	}
+	return text
+}
+
+// Using prints values with a format: PRINT USING. A value of the wrong type is an
+// error, but the values before it are printed.
+func (p *Printer) Using(format string, values []interface{}) {
+	text, ok := printUsing(format, values)
+	p.Item(text)
+	if !ok {
+		Raise(13)
+	}
+}
+
+// printUsing is PrintUsing. At a value of the wrong type it returns the text before
+// it and false.
+func printUsing(format string, values []interface{}) (text string, ok bool) {
 	if format == "" {
 		Raise(5)
 	}
 	if len(values) == 0 {
-		return ""
+		return "", true
 	}
 
 	// Parse the format string into a sequence of segments: either literal text
@@ -222,7 +242,7 @@ func PrintUsing(format string, values []interface{}) string {
 
 		sv, isStr := v.(string)
 		if isStr != seg.isStr {
-			Raise(13)
+			return result.String(), false
 		}
 		if isStr {
 			result.WriteString(FormatString(seg.text, sv))
@@ -245,7 +265,7 @@ func PrintUsing(format string, values []interface{}) string {
 		}
 	}
 
-	return result.String()
+	return result.String(), true
 }
 
 // parseNumericField extracts a numeric format field starting at position *pos in the
@@ -435,37 +455,23 @@ func FormatNumber(format string, value float64) string {
 	}
 
 	if scientific {
-		return formatScientific(absVal, negative, totalIntDigits, decDigits, expDigits, hasDecimal,
-			leadingPlus, trailingPlus, trailingMinus, floatingDollar, asteriskDollar)
+		return formatScientific(absVal, negative, totalIntDigits+commas, decDigits, expDigits, hasDecimal,
+			leadingPlus, trailingPlus, trailingMinus, floatingDollar, asteriskFill, asteriskDollar)
 	}
 
 	// Round the value to the specified decimal places.
-	rounded := absVal
-	if hasDecimal {
-		factor := math.Pow(10, float64(decDigits))
-		rounded = math.Round(absVal*factor) / factor
-	} else {
-		rounded = math.Round(absVal)
-	}
-
-	// Format the number.
 	var numStr string
-	if hasDecimal {
-		numStr = fmt.Sprintf("%.*f", decDigits, rounded)
+	mantissa, power, _ := strings.Cut(strconv.FormatFloat(absVal, 'e', 15, 64), "e")
+	exp, _ := strconv.Atoi(power)
+	if exp+1+decDigits > 16 {
+		// A DOUBLE has 16 digits. Zeros follow them.
+		all := strings.Repeat("0", max(-exp, 0)) + strings.Replace(mantissa, ".", "", 1)
+		point := max(exp, 0) + 1
+		all += strings.Repeat("0", max(point+decDigits-len(all), 0))
+		numStr = all[:point] + "." + all[point:point+decDigits]
 	} else {
-		numStr = fmt.Sprintf("%.0f", rounded)
-	}
-
-	// A DOUBLE has 16 digits. Zeros replace the ones after them.
-	digits := 0
-	for i, c := range []byte(numStr) {
-		if c != '.' && (digits > 0 || c != '0') {
-			if digits++; digits > 16 {
-				d := []byte(numStr)
-				d[i] = '0'
-				numStr = string(d)
-			}
-		}
+		factor := math.Pow(10, float64(decDigits))
+		numStr = strconv.FormatFloat(math.Round(absVal*factor)/factor, 'f', decDigits, 64)
 	}
 
 	// Split into integer and decimal parts.
@@ -634,7 +640,7 @@ func FormatNumber(format string, value float64) string {
 // formatScientific formats a number in scientific notation for PRINT USING with ^^^^.
 // Without a sign character in the format, the first digit position is for the sign.
 func formatScientific(absVal float64, negative bool, intDigits, decDigits, expDigits int,
-	hasDecimal, leadingPlus, trailingPlus, trailingMinus, floatingDollar, asteriskDollar bool) string {
+	hasDecimal, leadingPlus, trailingPlus, trailingMinus, floatingDollar, asteriskFill, asteriskDollar bool) string {
 
 	width := intDigits
 	if hasDecimal {
@@ -681,7 +687,11 @@ func formatScientific(absVal float64, negative bool, intDigits, decDigits, expDi
 	if len(sign)+len(text) > width {
 		result.WriteByte('%')
 	}
-	result.WriteString(Spc(width - len(sign) - len(text)))
+	fill := Spc(width - len(sign) - len(text))
+	if asteriskFill {
+		fill = strings.ReplaceAll(fill, " ", "*")
+	}
+	result.WriteString(fill)
 	result.WriteString(sign)
 	if floatingDollar || asteriskDollar {
 		result.WriteByte('$')
@@ -771,14 +781,20 @@ func AnsiLocate(row, col int) string {
 // argument was left out: that part of the cursor position does not change. A
 // position outside of the screen is error 5.
 func Locate(row, col int) {
-	if row != -1 && (row < 1 || row > maxTextRow()) || col != -1 && (col < 1 || col > 80) {
+	if row != -1 && (row < 1 || row > maxTextRow()) || col != -1 && (col < 1 || col > Out.width) {
 		Raise(5)
 	}
 	if s := CurrentScreen; row > 0 && s.TextTop > 0 && (row < s.TextTop || row > s.TextBottom) && row != s.textRows() {
 		Raise(5) // outside of VIEW PRINT only the last row is allowed
 	}
 	syncText()
-	limitTerminal()
+	switch s := CurrentScreen; {
+	case row > s.textRows() && s.TextTop == 0: // WIDTH 80,50: the whole terminal is the screen
+		resetTextWindow()
+	case row > 0: // else the cursor can be below the BASIC screen
+		limitTerminal()
+	}
+	Out.wrap = false
 	switch {
 	case row >= 0 && col >= 0:
 		writeScreen(AnsiLocate(row, col))

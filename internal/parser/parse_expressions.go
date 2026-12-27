@@ -257,7 +257,7 @@ func (p *Parser) parseNumberLiteral() ast.Expression {
 
 	val, err := strconv.ParseFloat(strings.Replace(strings.ToUpper(lit), "D", "E", 1), 64)
 	if err != nil {
-		p.addError("could not parse number: %q", lit)
+		p.addError("the number %s is too large or does not fit its type", lit)
 		p.nextToken()
 		return nil
 	}
@@ -446,6 +446,9 @@ func (p *Parser) parseUnaryExpression() ast.Expression {
 	if strings.EqualFold(op, "NOT") {
 		prec = PREC_NOT // NOT A = 1 is NOT (A = 1)
 	}
+	if lit := p.curToken.Literal; op == "-" && (lit == "32768%" || lit == "2147483648&") {
+		p.curToken.Literal = lit[:len(lit)-1] // the smallest number of its type
+	}
 	operand := p.parseExpression(prec)
 	return &ast.UnaryExpr{BasePos: pos, Operator: op, Operand: operand}
 }
@@ -465,6 +468,12 @@ func (p *Parser) parseBuiltinFunction() ast.Expression {
 	p.nextToken() // skip (
 	args := p.parseExpressionList()
 	p.closeParen()
+	if len(args) == 1 && (strings.EqualFold(name, "LBOUND") || strings.EqualFold(name, "UBOUND")) {
+		// Turbo BASIC writes UBOUND(A(2)) for UBOUND(A, 2).
+		if a, ok := args[0].(*ast.ArrayAccess); ok && len(a.Indices) == 1 {
+			args = []ast.Expression{&ast.ArrayAccess{BasePos: a.BasePos, Name: a.Name, TypeSuffix: a.TypeSuffix}, a.Indices[0]}
+		}
+	}
 	return &ast.FunctionCall{BasePos: pos, Name: name, Args: args}
 }
 
@@ -513,5 +522,5 @@ func isBuiltinFunction(name string) bool {
 		"ERR", "ERL", "IOCTL$", "INPUT$", "FILEATTR", "SETMEM":
 		return true
 	}
-	return false
+	return isUnsupportedFunction(name)
 }

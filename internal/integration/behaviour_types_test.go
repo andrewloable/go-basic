@@ -54,7 +54,7 @@ func TestBehaviourTypes(t *testing.T) {
 		{name: "const_type", want: "3.14159265358979 6.28318530717958 123456789", src: "CONST PI = 3.14159265358979#\nR# = PI * 2\nPRINT PI; R#\nCONST BIG = 123456789\nPRINT BIG\n"},
 		{name: "const_expression", want: "6 40000 3 10 10", src: "CONST A = 2 * 3, B = 200 * 200, C = A / 2, N = 10\nPRINT A; B; C\nCALL S(N)\nPRINT N\nSUB S(X)\nPRINT X\nX = 1\nEND SUB\n"},
 		{name: "cint_ok", want: "3 70000", src: "PRINT CINT(2.7); CLNG(70000.2)\n"},
-		{name: "read_rounds", want: "3 70001 2", src: "READ A%, B&, C%\nPRINT A%; B&; C%\nDATA 2.7, 70000.6, \"1.6\"\n"},
+		{name: "read_rounds", want: "3 70001 2", src: "READ A%, B&, C%\nPRINT A%; B&; C%\nDATA 2.7, 70000.6, 1.6\n"},
 		{name: "hex", want: "-1 32767 65535 65536 -1 -1 255 1", src: "PRINT &HFFFF; &H7FFF; &HFFFF&; &H10000; &HFFFFFFFF; &O177777; &HFF; -&HFFFF\n"},
 		{name: "index_rounds", want: "8 8 9", src: "DIM A(5), B(3 TO 5)\nA(3) = 8: I = 2.7\nPRINT A(I); A(2.7)\nB(4) = 9: J# = 3.6: PRINT B(J#)\n"},
 		{name: "on_rounds", want: "two sub", src: "X = 1.6\nON X GOTO L1, L2\nL1: PRINT \"one\": END\nL2: PRINT \"two\"\nON X GOSUB S1, S2\nEND\nS1: PRINT \"no\": RETURN\nS2: PRINT \"sub\": RETURN\n"},

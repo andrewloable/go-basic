@@ -66,10 +66,10 @@ func polledTime() time.Time {
 // wait for the next one: T = TIMER: WHILE TIMER = T: WEND.
 func Timer() float64 {
 	now := polledTime()
-	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	const tick = 65536.0 / 1193180 // seconds
+	seconds := float64(now.Hour()*3600+now.Minute()*60+now.Second()) + float64(now.Nanosecond())/1e9 // also when the clocks change
+	const tick = 65536.0 / 1193180                                                                   // seconds
 	// A SINGLE, so that the value is equal to a variable that holds it.
-	return float64(float32(math.Floor(now.Sub(midnight).Seconds()/tick) * tick))
+	return float64(float32(math.Floor(seconds/tick) * tick))
 }
 
 // Delay pauses execution for the given number of seconds (Turbo BASIC extension).
@@ -80,33 +80,50 @@ func Delay(seconds float64) {
 	time.Sleep(time.Duration(seconds * float64(time.Second)))
 }
 
-// Sleep implements SLEEP seconds. SLEEP 0 waits for a key, like SLEEP alone.
+// Sleep implements SLEEP seconds: it waits until the time is over or the user
+// presses a key. SLEEP 0 waits for a key, like SLEEP alone. The key stays in the
+// buffer for INKEY$ and INPUT.
 func Sleep(seconds float64) {
-	if seconds == 0 {
-		SleepKey()
+	if seconds < 0 {
 		return
 	}
-	Delay(seconds)
+	var pressed func() bool
+	switch {
+	case IsGraphicsWindowOpen():
+		if len(gfxKeyBuf) == cap(gfxKeyBuf) {
+			<-gfxKeyBuf // room for the new key
+		}
+		n := len(gfxKeyBuf)
+		pressed = func() bool {
+			if len(gfxKeyBuf) == n {
+				return false
+			}
+			seenScreen = screenSum()
+			return true
+		}
+	case !IsGraphicsMode() && openLine():
+		defer keySignals(true)
+		more := newKey()
+		pressed = func() bool { return more() || terminalGone() }
+	default: // no key can come
+		Delay(seconds)
+		return
+	}
+	for begin := time.Now(); !pressed(); {
+		pause := 10 * time.Millisecond
+		if seconds > 0 {
+			left := seconds - time.Since(begin).Seconds()
+			if left <= 0 {
+				return
+			}
+			pause = min(pause, time.Duration(left*1e9)+1)
+		}
+		time.Sleep(pause)
+	}
 }
 
-// SleepKey implements SLEEP without an argument: it waits for a key. It returns
-// at once if no key can come: no window is open and stdin is not a terminal.
-func SleepKey() {
-	if IsGraphicsMode() {
-		if !IsGraphicsWindowOpen() {
-			return
-		}
-	} else {
-		if !openKeyboard() {
-			return
-		}
-		// Give the terminal back, for an INPUT after the SLEEP.
-		defer RestoreTerminal()
-	}
-	for Inkey() == "" {
-		time.Sleep(10 * time.Millisecond)
-	}
-}
+// SleepKey implements SLEEP without an argument.
+func SleepKey() { Sleep(0) }
 
 // LoopYield pauses for 1 ms, to keep a loop that only waits from using a whole
 // processor core. Inkey and polledTime call it when a program polls them, and the
@@ -148,8 +165,14 @@ func Shell(command string) error {
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	defer syncText() // its output comes before the next PRINT
-	return cmd.Run()
+	err := cmd.Run()
+	syncText() // its output comes before the next PRINT
+	if tb := TextBuf.Load(); tb != nil && IsTextWriterActive() {
+		tb.mu.Lock()
+		Out.row, Out.col = tb.CursorR, min(tb.CursorC, tb.Cols-1)
+		tb.mu.Unlock()
+	}
+	return err
 }
 
 // Fre returns an estimate of available memory (BASIC's FRE function).

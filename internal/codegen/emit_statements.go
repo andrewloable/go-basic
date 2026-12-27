@@ -62,6 +62,9 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 		return
 	}
 	g.markStored(stmt)
+	if !isBlock(stmt) {
+		defer g.orderScope(stmt)()
+	}
 	switch s := stmt.(type) {
 	case *goStatement:
 		g.writeLine(s.code)
@@ -135,7 +138,11 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 	case *ast.EraseStatement:
 		g.emitErase(s)
 	case *ast.BeepStatement:
-		g.writeLine("rt.Beep() // BEEP")
+		if s.Count != nil {
+			g.writeLinef("for range %s { rt.Beep() } // BEEP n", g.notNegative(s.Count))
+		} else {
+			g.writeLine("rt.Beep() // BEEP")
+		}
 	case *ast.OpenStatement:
 		g.emitOpen(s)
 	case *ast.CloseStatement:
@@ -167,7 +174,7 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 		g.emitChecked(fmt.Sprintf("rt.ShellStatement(%s)", g.emitExpr(s.Command)))
 	case *ast.NameStatement:
 		g.needFileManager = true
-		g.emitChecked(fmt.Sprintf("fm.RenameFile(%s, %s)", g.emitExpr(s.OldName), g.emitExpr(s.NewName)))
+		g.emitChecked(fmt.Sprintf("fm.RenameFile(%s, %s)", g.value(s.OldName), g.value(s.NewName)))
 	case *ast.ChdirStatement:
 		g.emitChecked(fmt.Sprintf("rt.Chdir(%s)", g.emitExpr(s.Path)))
 	case *ast.MkdirStatement:
@@ -215,7 +222,7 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 	case *ast.OnComputedGosubStatement:
 		g.emitOnComputedGosub(s)
 	case *ast.PokeStatement:
-		g.writeLinef("_ = %s; _ = %s // POKE (no-op in transpiled code)", g.emitExpr(s.Address), g.emitExpr(s.Value))
+		g.writeLinef("_ = %s; _ = %s // POKE (no-op in transpiled code)", g.value(s.Address), g.value(s.Value))
 	case *ast.ConstStatement:
 		g.writeLinef("// CONST %s (declared at the top)", s.Name)
 	case *ast.ClearStatement:
@@ -230,7 +237,7 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 	case *ast.FieldAssignStatement:
 		// Struct/TYPE field assignment: obj.Field = value
 		field := &ast.FieldAccessExpression{BasePos: s.BasePos, Object: s.Object, Field: s.Field}
-		target, val, goT := g.emitExpr(field), g.emitExpr(s.Value), g.goTypeForExpr(field)
+		target, val, goT := g.emitExpr(field), g.value(s.Value), g.goTypeForExpr(field)
 		if !g.isRecordCopy(s.BasePos, goT, s.Value) {
 			val = g.convertTo(goT, val, s.Value)
 		}
@@ -240,7 +247,7 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 	case *ast.PlayStatement:
 		g.writeLinef("rt.Play(%s)", g.emitExpr(s.CommandString))
 	case *ast.SoundStatement:
-		g.writeLinef("rt.Sound(float64(%s), float64(%s))", g.emitExpr(s.Frequency), g.emitExpr(s.Duration))
+		g.writeLinef("rt.Sound(float64(%s), float64(%s))", g.value(s.Frequency), g.value(s.Duration))
 	case *ast.ErrorStatement:
 		g.emitRaise(g.intExpr(s.Code))
 
@@ -267,7 +274,7 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 //	PRINT A; B      → rt.Out.Item(A), rt.Out.Item(B), rt.Out.Newline()
 //	PRINT A, B      → rt.Out.Comma() between the items: the next print zone
 //	PRINT TAB(n)    → rt.Out.Tab(n)
-//	PRINT USING f$; → rt.Out.Item(rt.PrintUsing(f, values))
+//	PRINT USING f$; → rt.Out.Using(f, values)
 //	PRINT A;        → no rt.Out.Newline()
 //
 // rt.Out.Hold, HoldItem and Show around these calls make the statement write its
@@ -293,13 +300,13 @@ func (g *CodeGenerator) emitPrintItems(out string, format ast.Expression, items 
 	if format != nil {
 		args := make([]string, 0, len(items))
 		for _, expr := range items {
-			args = append(args, g.checkedValue(expr, g.emitExpr(expr)))
+			args = append(args, g.checkedValue(expr, g.value(expr)))
 		}
-		item := "Item"
+		using := "Using"
 		if !trailingSep && out == screenPrinter {
-			item = "HoldItem"
+			using = "HoldUsing"
 		}
-		g.writeLinef("%s.%s(rt.PrintUsing(%s, []interface{}{%s}))", out, item, g.emitExpr(format), strings.Join(args, ", "))
+		g.writeLinef("%s.%s(%s, []interface{}{%s})", out, using, g.value(format), strings.Join(args, ", "))
 		if !trailingSep {
 			g.writeLinef("%s.Newline()", out)
 		}
@@ -444,12 +451,16 @@ func (g *CodeGenerator) isDouble(expr ast.Expression) bool {
 	case *ast.GroupExpr:
 		return g.isDouble(e.Inner)
 	case *ast.UnaryExpr:
+		if strings.EqualFold(e.Operator, "NOT") {
+			return g.hasLong(e)
+		}
 		return g.isDouble(e.Operand)
 	case *ast.BinaryExpr:
-		switch e.Operator {
-		case "+", "-", "*", "/", "^":
-			return g.isDouble(e.Left) || g.isDouble(e.Right)
+		switch strings.ToUpper(e.Operator) {
+		case "\\", "MOD", "AND", "OR", "XOR", "EQV", "IMP":
+			return g.hasLong(e)
 		}
+		return goComparison(e.Operator) == "" && (g.isDouble(e.Left) || g.isDouble(e.Right))
 	case *ast.Identifier:
 		if strings.EqualFold(e.Name+e.TypeSuffix, "TIMER") {
 			return false
@@ -493,9 +504,11 @@ func (g *CodeGenerator) emitLet(s *ast.LetStatement) {
 	if fc, ok := s.Value.(*ast.FunctionCall); ok {
 		if upperName == strings.ToUpper(fc.Name) && s.Name.TypeSuffix == "" {
 			args := make([]string, 0, len(fc.Args))
+			end := g.orderScope(fc.Args)
 			for _, a := range fc.Args {
 				args = append(args, g.emitExpr(a))
 			}
+			defer end()
 			// Apply coercion (including by-ref pointer wrapping) for SUB/FUNCTION calls.
 			var copies []refCopy
 			if g.program != nil && g.subFuncNames[strings.ToUpper(fc.Name)] {
@@ -594,7 +607,7 @@ func (g *CodeGenerator) emitMidAssign(s *ast.MidAssignStatement) {
 	if s.Length != nil {
 		length = g.notNegative(s.Length)
 	}
-	args := fmt.Sprintf("%s, %s, %s", g.bitOperand(s.Start, g.emitExpr(s.Start)), length, g.emitExpr(s.Value))
+	args := fmt.Sprintf("%s, %s, %s", g.bitOperand(s.Start, g.value(s.Start)), length, g.value(s.Value))
 	if g.hasField {
 		g.needFileManager = true
 		g.writeLinef("fm.MidVar(&%s, %s)", target, args)
@@ -635,7 +648,7 @@ func (g *CodeGenerator) emitErase(s *ast.EraseStatement) {
 	for _, name := range s.Names {
 		mn := g.useArray(name, 0)
 		g.emitResetArray(mn, "ERASE")
-		typ, length := g.findDecl(mangleName(name))
+		typ, length := g.findArrayDecl(name)
 		g.fixNew(mn, typ, length, g.arrayDimsOf(mn))
 	}
 }

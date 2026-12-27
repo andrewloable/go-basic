@@ -33,6 +33,12 @@ func (r *Resolver) dimKeyFor(name string, array bool, sym *Symbol) dimKey {
 // markDim records a DIM of name. It returns false if the DIM is a duplicate.
 // existing is the symbol of that name in the current scope, or nil.
 func (r *Resolver) markDim(name string, array bool, existing *Symbol) bool {
+	if !array && existing != nil && existing.IsArrayParam {
+		existing = nil // the scalar is another variable
+	}
+	if array && existing != nil && existing.Type == SymVariable && r.sharedScalars[r.dimKeyFor(name, false, nil)] {
+		existing = nil // only the scalar is shared: the array belongs to the procedure
+	}
 	key := r.dimKeyFor(name, array, existing)
 	active, seen := r.dims[key]
 	if active {
@@ -74,6 +80,7 @@ func (r *Resolver) markErased(name string) {
 func (r *Resolver) markArrayParam(p ast.Parameter) {
 	if p.IsArray {
 		r.dims[r.dimKeyFor(p.Name, true, nil)] = true
+		r.Table.Lookup(p.Name).IsArrayParam = true
 	}
 }
 

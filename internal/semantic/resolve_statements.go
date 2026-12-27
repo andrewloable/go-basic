@@ -406,6 +406,12 @@ func (r *Resolver) resolveOptionBase(s *ast.OptionBaseStatement) {
 		r.addError(s.Pos().Line, s.Pos().Column,
 			"OPTION BASE conflict: previously set to %d, now %d", r.Table.OptionBase, s.Value)
 	}
+	for key, dimmed := range r.dims { // false: only a COMMON
+		if dimmed && key.array && r.Table.OptionBase != s.Value {
+			r.addError(s.Pos().Line, s.Pos().Column, "OPTION BASE must come before the first DIM of an array")
+			break
+		}
+	}
 	r.Table.OptionBase = s.Value
 }
 
@@ -428,6 +434,9 @@ func (r *Resolver) resolveScopeStmt(s *ast.ScopeStatement) {
 		switch mod {
 		case "SHARED":
 			// SHARED inside a SUB/FUNCTION makes a global variable visible.
+			if i >= len(s.IsArray) || !s.IsArray[i] {
+				r.sharedScalars[r.dimKeyFor(varName, false, nil)] = true
+			}
 			if gsym := r.Table.GlobalScope.Symbols[key]; gsym != nil {
 				gsym.IsShared = true
 				// Also add an alias in the current scope.

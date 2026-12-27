@@ -423,33 +423,12 @@ func TestReadStringEmpty(t *testing.T) {
 	}
 }
 
-// TestReadStringUnterminated verifies that a string with no closing quote produces TOKEN_ILLEGAL.
+// The end of the line ends a string without a closing quote.
 func TestReadStringUnterminated(t *testing.T) {
-	l := New(`"hello`)
-	tok := l.NextToken()
-	if tok.Type != TOKEN_ILLEGAL {
-		t.Errorf("unterminated string: expected TOKEN_ILLEGAL, got %s", TokenName(tok.Type))
-	}
-}
-
-// TestReadStringUnterminated_AtNewline verifies that a string interrupted by newline produces TOKEN_ILLEGAL.
-func TestReadStringUnterminated_AtNewline(t *testing.T) {
-	l := New("\"hello\n")
-	tok := l.NextToken()
-	if tok.Type != TOKEN_ILLEGAL {
-		t.Errorf("newline-terminated string: expected TOKEN_ILLEGAL, got %s", TokenName(tok.Type))
-	}
-	if tok.Literal != "hello" {
-		t.Errorf("newline-terminated string: expected literal %q, got %q", "hello", tok.Literal)
-	}
-}
-
-// TestReadStringUnterminated_AtCR verifies that a string interrupted by CR produces TOKEN_ILLEGAL.
-func TestReadStringUnterminated_AtCR(t *testing.T) {
-	l := New("\"world\r")
-	tok := l.NextToken()
-	if tok.Type != TOKEN_ILLEGAL {
-		t.Errorf("CR-terminated string: expected TOKEN_ILLEGAL, got %s", TokenName(tok.Type))
+	for _, src := range []string{"\"hello", "\"hello\n", "\"hello\r\n"} {
+		if tok := New(src).NextToken(); tok.Type != TOKEN_STRING || tok.Literal != "hello" {
+			t.Errorf("%q: got %s %q, want the string hello", src, TokenName(tok.Type), tok.Literal)
+		}
 	}
 }
 

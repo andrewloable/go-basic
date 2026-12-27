@@ -335,8 +335,8 @@ func TestEmitPrintUsing(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "PrintUsing") {
-		t.Errorf("expected 'PrintUsing' in output, got:\n%s", out)
+	if !strings.Contains(out, "Using(") {
+		t.Errorf("expected 'Using(' in output, got:\n%s", out)
 	}
 }
 
@@ -352,8 +352,8 @@ func TestEmitPrintUsingTrailingSep(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "PrintUsing") {
-		t.Errorf("PRINT USING trailing sep: expected 'PrintUsing' in output, got:\n%s", out)
+	if !strings.Contains(out, "Using(") {
+		t.Errorf("PRINT USING trailing sep: expected 'Using(' in output, got:\n%s", out)
 	}
 }
 

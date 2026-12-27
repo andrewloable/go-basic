@@ -3,17 +3,41 @@
 package runtime
 
 import (
-	"fmt"
+	"bufio"
 	"os"
+	"os/signal"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 	"unicode/utf8"
 	"unsafe"
 )
 
 // termState stores the original terminal attributes so they can be restored.
 var termState *syscall.Termios
-var termRaw bool // protected by termMu, as termState
+var termRaw bool     // protected by termMu, as termState
+var termSignals bool // Ctrl-C ends the program
+
+// afterStop makes the terminal raw again when the user continues the program after
+// Ctrl-Z: the shell has changed the mode.
+var afterStop = sync.OnceFunc(func() {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGCONT)
+	go func() {
+		for range c {
+			termMu.Lock()
+			if termRaw && inForeground() {
+				setRaw()
+			} else {
+				// bg: a change of the mode would stop the program. The next INPUT makes it.
+				termRaw, termSignals, termState = false, false, nil
+			}
+			termMu.Unlock()
+		}
+	}()
+})
 
 // initRawTerminal switches stdin to raw mode (no echo, no line buffering).
 // Returns false if stdin is not a terminal or if raw mode setup fails.
@@ -30,25 +54,50 @@ func initRawTerminal() bool {
 		uintptr(unsafe.Pointer(&t))); errno != 0 {
 		return false // not a terminal
 	}
-	saved := t
-	termState = &saved
-
-	// Raw mode: disable ICANON, ECHO; set VMIN=0, VTIME=0 for non-blocking read.
-	t.Iflag &^= syscall.BRKINT | syscall.ICRNL | syscall.INPCK | syscall.ISTRIP | syscall.IXON
-	t.Cflag |= syscall.CS8
-	t.Lflag &^= syscall.ECHO | syscall.ICANON | syscall.IEXTEN | syscall.ISIG
-	t.Cc[syscall.VMIN] = 0
-	t.Cc[syscall.VTIME] = 0
-
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL,
-		os.Stdin.Fd(),
-		ioctlSetTermios,
-		uintptr(unsafe.Pointer(&t))); errno != 0 {
+	termState = &t
+	if !setRaw() {
 		termState = nil
 		return false
 	}
 	termRaw = true
+	afterStop()
 	return true
+}
+
+// setRaw makes the terminal raw: no echo, no lines, reads do not wait. termSignals tells
+// if Ctrl-C is a signal. termState has the normal mode.
+func setRaw() bool {
+	t := *termState
+	t.Iflag &^= syscall.BRKINT | syscall.ICRNL | syscall.INPCK | syscall.ISTRIP | syscall.IXON
+	t.Cflag |= syscall.CS8
+	t.Lflag &^= syscall.ECHO | syscall.ICANON | syscall.IEXTEN
+	t.Lflag |= syscall.ISIG // Ctrl-\ always ends the program
+	if !termSignals {
+		t.Cc[syscall.VINTR], t.Cc[syscall.VSUSP] = noKey, noKey
+	}
+	t.Cc[syscall.VMIN] = 0
+	t.Cc[syscall.VTIME] = 0
+
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), ioctlSetTermios, uintptr(unsafe.Pointer(&t)))
+	return errno == 0
+}
+
+// terminalGone reports whether the terminal of the keyboard was closed.
+func terminalGone() bool {
+	var t syscall.Termios
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), ioctlGetTermios, uintptr(unsafe.Pointer(&t)))
+	if errno != 0 {
+		return true
+	}
+	_, err := syscall.Write(int(os.Stdin.Fd()), nil) // macOS shows it only here
+	return err == syscall.EIO
+}
+
+// inForeground reports whether the program may use the terminal, unlike after bg.
+func inForeground() bool {
+	var group int32
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), syscall.TIOCGPGRP, uintptr(unsafe.Pointer(&group)))
+	return errno != 0 || int(group) == syscall.Getpgrp()
 }
 
 // openKeyboard prepares stdin for pollKey. It returns false if stdin is not a
@@ -67,7 +116,7 @@ func RestoreTerminal() {
 		os.Stdin.Fd(),
 		ioctlSetTermios,
 		uintptr(unsafe.Pointer(termState)))
-	termRaw = false
+	termRaw, termSignals = false, false
 	termState = nil
 }
 
@@ -87,6 +136,8 @@ func pollKey() string {
 	if !initRawTerminal() {
 		return "" // not a terminal — degrade gracefully
 	}
+	catchInterrupt() // for Ctrl-\
+	keySignals(false)
 
 	return bufferedKey()
 }
@@ -100,6 +151,8 @@ func bufferedKey() string {
 	}
 	key, n := string(b), 1
 	switch b[0] {
+	case '\n':
+		key = "\r"
 	case 127: // DEL, the Backspace key
 		key = "\x08"
 	default:
@@ -149,137 +202,122 @@ func escapeLength() int {
 	}
 }
 
-// typedAhead returns the text that was typed while the terminal was in raw mode,
-// for INPUT. entered tells if the Enter key ended it. The terminal has not shown
-// this text, so typedAhead does.
-func typedAhead() (line string, entered bool) {
-	termMu.Lock()
-	raw := termRaw
-	termMu.Unlock()
-	if !raw && (stdin.Buffered() == 0 || !initRawTerminal()) {
-		return "", false // a pipe or a file, or nothing was read ahead
+// lineKey returns the next key for INPUT, as pollKey. Ctrl-C ends the program there.
+func lineKey() string {
+	key := bufferedKey()
+	if key == "" {
+		time.Sleep(5 * time.Millisecond)
 	}
-	for !entered {
-		key := bufferedKey()
-		if key == "" {
-			break
-		}
-		switch {
-		case key == "\r" || key == "\n":
-			entered = true
-		case key == "\x08":
-			_, size := utf8.DecodeLastRuneInString(line)
-			line = line[:len(line)-size]
-		case key[0] >= ' ' || key == "\t": // no special keys
-			line += key
-		}
-	}
-	if isTerminal(os.Stdout) {
-		fmt.Print(line)
-		if entered {
-			fmt.Println()
-		}
-	}
-	return line, entered
+	return key
 }
 
-// parseEscapeSequence maps an ANSI escape sequence to a QBasic-compatible
-// two-byte string (chr(0) + chr(scanCode)).
+// openLine prepares the terminal for lineKey. It returns false if stdin is not a
+// terminal.
+func openLine() bool {
+	if !initRawTerminal() {
+		return false
+	}
+	catchInterrupt() // else Ctrl-C would leave the terminal without echo
+	keySignals(true)
+	return true
+}
+
+// keySignals switches between Ctrl-C as a key for INKEY$ and Ctrl-C as the end of
+// the program, while the terminal is in raw mode. It stays in raw mode between two
+// statements that read keys, so that it does not show the keys typed meanwhile.
+func keySignals(on bool) {
+	termMu.Lock()
+	defer termMu.Unlock()
+	if !termRaw || on == termSignals {
+		return
+	}
+	termSignals = on
+	setRaw()
+}
+
+// newKey returns a function that reports whether a key came after the call of
+// newKey. The key stays in the buffer.
+func newKey() func() bool {
+	n := 0
+	for { // the keys that are there already
+		if _, err := stdin.Peek(n + 1); err != nil {
+			break
+		}
+		n = stdin.Buffered()
+	}
+	return func() bool {
+		_, err := stdin.Peek(n + 1)
+		return err == nil || err == bufio.ErrBufferFull
+	}
+}
+
+// Scan codes of the special keys: alone or with Shift, with Ctrl. They are
+// those of the graphics window.
+var cursorKeys = map[string][2]byte{
+	"A": {72, 0},   // Up
+	"B": {80, 0},   // Down
+	"C": {77, 116}, // Right
+	"D": {75, 115}, // Left
+	"H": {71, 119}, // Home
+	"F": {79, 117}, // End
+	"2": {82, 0},   // Insert
+	"3": {83, 0},   // Delete
+	"5": {73, 132}, // PgUp
+	"6": {81, 118}, // PgDn
+}
+
+// functionKeys has the numbers of F1 to F12.
+var functionKeys = map[string]byte{
+	"P": 1, "Q": 2, "R": 3, "S": 4,
+	"[A": 1, "[B": 2, "[C": 3, "[D": 4, "[E": 5, // Linux console
+	"11": 1, "12": 2, "13": 3, "14": 4, "15": 5, "17": 6, "18": 7, "19": 8, "20": 9, "21": 10, "23": 11, "24": 12,
+}
+
+// parseEscapeSequence returns the key of an escape sequence, without its ESC, in the
+// form of INKEY$: chr(0) + chr(scanCode). It returns "" for an unknown one.
 func parseEscapeSequence(seq []byte) string {
 	if len(seq) == 0 {
-		return "\x1b" // bare ESC
+		return "\x1b" // the Esc key
 	}
-
-	// ESC [ ...
-	if seq[0] == '[' && len(seq) >= 2 {
-		// Multi-byte sequences ending in '~' take priority (function/editing keys).
-		if seq[len(seq)-1] == '~' {
-			code := string(seq[1 : len(seq)-1])
-			switch code {
-			case "11", "1":
-				return "\x00\x3B" // F1  = scan 59
-			case "12":
-				return "\x00\x3C" // F2  = scan 60
-			case "13":
-				return "\x00\x3D" // F3  = scan 61
-			case "14":
-				return "\x00\x3E" // F4  = scan 62
-			case "15":
-				return "\x00\x3F" // F5  = scan 63
-			case "17":
-				return "\x00\x40" // F6  = scan 64
-			case "18":
-				return "\x00\x41" // F7  = scan 65
-			case "19":
-				return "\x00\x42" // F8  = scan 66
-			case "20":
-				return "\x00\x43" // F9  = scan 67
-			case "21":
-				return "\x00\x44" // F10 = scan 68
-			case "23":
-				return "\x00\x85" // F11 = scan 133
-			case "24":
-				return "\x00\x86" // F12 = scan 134
-			case "2":
-				return "\x00\x52" // Insert  = scan 82
-			case "3":
-				return "\x00\x53" // Delete  = scan 83
-			case "5":
-				return "\x00\x49" // PgUp    = scan 73
-			case "6":
-				return "\x00\x51" // PgDn    = scan 81
-			}
-		}
-		switch string(seq[1:]) { // with Ctrl
-		case "1;5C":
-			return "\x00\x74" // Right = scan 116
-		case "1;5D":
-			return "\x00\x73" // Left  = scan 115
-		case "1;5H":
-			return "\x00\x77" // Home  = scan 119
-		case "1;5F":
-			return "\x00\x75" // End   = scan 117
-		case "Z":
-			return "\x00\x0F" // Shift+Tab = scan 15
-		}
-		// Single-letter sequences (cursor keys, Home, End).
-		switch seq[1] {
-		case 'A':
-			return "\x00\x48" // Up arrow    = scan 72
-		case 'B':
-			return "\x00\x50" // Down arrow  = scan 80
-		case 'C':
-			return "\x00\x4D" // Right arrow = scan 77
-		case 'D':
-			return "\x00\x4B" // Left arrow  = scan 75
-		case 'H':
-			return "\x00\x47" // Home        = scan 71
-		case 'F':
-			return "\x00\x4F" // End         = scan 79
+	name, modifier := string(seq[1:]), 0
+	if name == "Z" {
+		return "\x00\x0F" // Shift+Tab
+	}
+	end := name[len(name)-1:] // ESC [ number ; modifier ~ or ESC [ 1 ; modifier letter
+	if number, m, ok := strings.Cut(name[:len(name)-1], ";"); ok {
+		n, _ := strconv.Atoi(m)
+		modifier = n - 1 // 1 Shift, 2 Alt, 4 Ctrl
+		name = number + end
+		if end != "~" {
+			name = end
 		}
 	}
-
-	// ESC O ...  (SS3 sequences used by some terminals for arrow keys)
-	if seq[0] == 'O' && len(seq) >= 2 {
-		switch seq[1] {
-		case 'A':
-			return "\x00\x48"
-		case 'B':
-			return "\x00\x50"
-		case 'C':
-			return "\x00\x4D"
-		case 'D':
-			return "\x00\x4B"
-		case 'P':
-			return "\x00\x3B" // F1
-		case 'Q':
-			return "\x00\x3C" // F2
-		case 'R':
-			return "\x00\x3D" // F3
-		case 'S':
-			return "\x00\x3E" // F4
-		}
+	name = strings.TrimSuffix(name, "~")
+	switch name { // other terminals
+	case "1", "7":
+		name = "H"
+	case "4", "8":
+		name = "F"
 	}
-
-	return "\x1b" // unrecognised escape sequence — return bare ESC
+	column := 0
+	switch {
+	case modifier&2 != 0:
+		column = 3
+	case modifier&4 != 0:
+		column = 2
+	case modifier&1 != 0:
+		column = 1
+	}
+	code := byte(0)
+	if n := functionKeys[name]; n > 10 {
+		code = 133 + n - 11 + 2*byte(column)
+	} else if n > 0 {
+		code = []byte{59, 84, 94, 104}[column] + n - 1
+	} else if codes, ok := cursorKeys[name]; ok {
+		code = append(codes[:], 0)[max(column-1, 0)]
+	}
+	if code == 0 {
+		return ""
+	}
+	return "\x00" + string([]byte{code})
 }

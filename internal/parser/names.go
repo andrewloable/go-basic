@@ -351,6 +351,8 @@ func (s *nameScan) scanProc(i int, proc *typedNames) int {
 			arrays = append(arrays, key.array)
 			if suffix == 0 {
 				proc.decls[key] = typed
+			} else if isDef {
+				proc.decls[key] = 0 // not the variable of the main program
 			}
 			if !key.array {
 				proc.scalars[key.name] = true
@@ -618,6 +620,9 @@ func withTypeOf(raw, name string, value ast.Expression) ast.Expression {
 	}
 	if fn := convert[raw[len(raw)-1]]; fn != "" {
 		return &ast.FunctionCall{BasePos: value.Pos(), Name: fn, Args: []ast.Expression{value}}
+	}
+	if _, text := value.(*ast.StringLiteral); !text && raw[len(raw)-1] == '$' { // a number is a type mismatch here
+		return &ast.BinaryExpr{BasePos: value.Pos(), Left: &ast.StringLiteral{BasePos: value.Pos()}, Operator: "+", Right: value}
 	}
 	return value
 }

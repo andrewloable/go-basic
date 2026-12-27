@@ -35,8 +35,9 @@
 package lexer
 
 import (
+	"math"
+	"strconv"
 	"strings"
-	"unicode"
 )
 
 // # Lexer state
@@ -221,6 +222,7 @@ func (l *Lexer) scanToken() Token {
 		} else if text, ok := l.readDataText(); ok {
 			tok.Type = TOKEN_STRING
 			tok.Literal = text
+			l.dataText = text // not in quotes
 			return tok
 		}
 	}
@@ -252,7 +254,7 @@ func (l *Lexer) scanToken() Token {
 
 	case l.ch == '&' && (l.peekChar() == 'H' || l.peekChar() == 'h' ||
 		l.peekChar() == 'O' || l.peekChar() == 'o' ||
-		l.peekChar() == 'B' || l.peekChar() == 'b'):
+		l.peekChar() == 'B' || l.peekChar() == 'b' || l.peekChar() >= '0' && l.peekChar() <= '7'):
 		tok = l.readSpecialRadix()
 		l.numberEnd = l.pos
 		l.atLineStart = false
@@ -275,7 +277,7 @@ func (l *Lexer) scanToken() Token {
 		l.atLineStart = false
 		return tok
 
-	case isLetter(l.ch) || l.ch == '_':
+	case isLetter(l.ch) || l.ch == '_' && (isLetter(l.peekChar()) || isDigit(l.peekChar()) || l.peekChar() == '_'):
 		tok = l.readIdentOrKeyword()
 		if tok.Type == TOKEN_REM {
 			// REM keyword: rest of line is a comment
@@ -320,9 +322,8 @@ func (l *Lexer) readNewline() Token {
 // inside a string by doubling it: PRINT "say ""hello""" prints  say "hello".
 // This is the classic Pascal/SQL convention.
 //
-// Error handling: if the closing quote is never found before a newline or EOF,
-// the token type is set to TOKEN_ILLEGAL. The parser will then emit a
-// "unterminated string literal" diagnostic using the token's position fields.
+// The end of the line also ends a string: PRINT "hello is valid, and common in old
+// listings.
 //
 // Implementation note: a strings.Builder accumulates the decoded content so
 // that doubled-quote pairs appear as a single '"' in the final Literal, matching
@@ -334,10 +335,7 @@ func (l *Lexer) readString() Token {
 	var sb strings.Builder
 	for {
 		if l.atEOF() || l.ch == '\n' || l.ch == '\r' {
-			// Unterminated string
-			tok.Type = TOKEN_ILLEGAL
-			tok.Literal = sb.String()
-			return tok
+			break
 		}
 		if l.ch == '"' {
 			if l.peekChar() == '"' {
@@ -462,6 +460,9 @@ func (l *Lexer) readNumber() Token {
 		tok.Type = TOKEN_LONG
 		tok.Literal = l.input[start:l.pos]
 		l.readChar()
+		if v, err := strconv.ParseFloat(tok.Literal, 64); !l.inData && (err != nil || v != math.Trunc(v) || v > math.MaxInt32) {
+			tok.Literal += "&" // the parser reports it
+		}
 		return tok
 	case '!':
 		tok.Type = TOKEN_SINGLE
@@ -477,6 +478,9 @@ func (l *Lexer) readNumber() Token {
 		tok.Type = TOKEN_INTEGER
 		tok.Literal = l.input[start:l.pos]
 		l.readChar()
+		if v, err := strconv.ParseFloat(tok.Literal, 64); !l.inData && (err != nil || v != math.Trunc(v) || v > math.MaxInt16) {
+			tok.Literal += "%" // the parser reports it
+		}
 		return tok
 	}
 
@@ -511,7 +515,11 @@ func (l *Lexer) readSpecialRadix() Token {
 	tok := Token{Line: l.line, Column: l.col}
 	l.readChar() // skip &
 	radixChar := l.ch
-	l.readChar() // skip H/O/B
+	if isDigit(radixChar) { // &17 is &O17
+		radixChar = 'O'
+	} else {
+		l.readChar() // skip H/O/B
+	}
 
 	start := l.pos
 
@@ -853,15 +861,10 @@ func (l *Lexer) AllTokens() []Token {
 	return tokens
 }
 
-// isLetter returns true if ch is a Unicode letter.
-//
-// Using unicode.IsLetter (rather than 'a' <= ch <= 'z') means the lexer
-// correctly handles identifiers with accented or non-ASCII letters, which is
-// rare in BASIC but occasionally found in localised programs. The cost is a
-// rune conversion per character, which is negligible for typical identifier
-// lengths.
+// isLetter reports whether ch is an ASCII letter. Other letters cannot be in a name:
+// they have no place in a Go name either.
 func isLetter(ch byte) bool {
-	return unicode.IsLetter(rune(ch))
+	return ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z'
 }
 
 // isDigit returns true if ch is an ASCII decimal digit (0–9).

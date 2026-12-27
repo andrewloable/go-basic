@@ -180,7 +180,7 @@ func (vm *VM) execIO(inst Instruction) error {
 			break
 		}
 		if layout[0] == 'U' {
-			p.Item(runtime.PrintUsing(values[0].Str, goValues(values[1:])))
+			p.Using(values[0].Str, goValues(values[1:]))
 		} else {
 			for i, v := range values {
 				printItem(p, layout[1+2*i], v)

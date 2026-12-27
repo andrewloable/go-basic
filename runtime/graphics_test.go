@@ -330,12 +330,6 @@ func TestViewPortFillOutOfBounds(t *testing.T) {
 	}
 }
 
-func TestViewPortNilFramebuffer(t *testing.T) {
-	// When Framebuffer is nil, fillColor branch skips filling.
-	ScreenMode(0)                 // mode 0 has no framebuffer
-	ViewPort(0, 0, 10, 10, 1, -1) // should not panic
-}
-
 // ---------------------------------------------------------------------------
 // Draw — additional GML commands
 // ---------------------------------------------------------------------------
@@ -466,12 +460,6 @@ func TestDrawNPrefix(t *testing.T) {
 	}
 }
 
-func TestDrawNilFramebuffer(t *testing.T) {
-	// Draw with no screen mode set should not panic.
-	ScreenMode(0)
-	Draw("U10") // should return immediately
-}
-
 func TestDrawWhitespaceAndSemicolon(t *testing.T) {
 	ScreenMode(13)
 	CurrentScreen.CursorX = 50
@@ -521,30 +509,6 @@ func TestScreenMode(t *testing.T) {
 	if CurrentScreen.Width != 80 {
 		t.Errorf("ScreenMode(0) width = %d, want 80", CurrentScreen.Width)
 	}
-}
-
-func TestCircleStub(t *testing.T) {
-	Circle(100, 100, 50, 15, 0, 0, 1) // should not panic
-}
-
-func TestDrawLineStub(t *testing.T) {
-	DrawLine(0, 0, 100, 100, 15, "B") // should not panic
-}
-
-func TestPsetStub(t *testing.T) {
-	Pset(50, 50, 7) // should not panic
-}
-
-func TestPaintStub(t *testing.T) {
-	Paint(50, 50, 4, 15) // should not panic
-}
-
-func TestDrawStub(t *testing.T) {
-	Draw("U10 R10 D10 L10") // should not panic
-}
-
-func TestViewPortStub(t *testing.T) {
-	ViewPort(0, 0, 640, 480, 0, 0) // should not panic
 }
 
 func TestViewPrintStub(t *testing.T) {
@@ -733,4 +697,46 @@ func TestScreenModeInitColors(t *testing.T) {
 	if CurrentScreen.BgColor != 0 {
 		t.Errorf("ScreenMode(1): BgColor = %d, want 0", CurrentScreen.BgColor)
 	}
+}
+
+// Every character but the blanks has a picture, and no two pictures are the same.
+func TestFont8Glyphs(t *testing.T) {
+	seen := map[[8]byte]int{}
+	for c, glyph := range font8 {
+		if c == 0 || c == ' ' || c == 255 {
+			continue
+		}
+		if glyph == [8]byte{} {
+			t.Errorf("character %d has no picture", c)
+		}
+		if other, ok := seen[glyph]; ok {
+			t.Errorf("characters %d and %d have the same picture", other, c)
+		}
+		seen[glyph] = c
+	}
+}
+
+func TestDrawingInTextMode(t *testing.T) {
+	sprite := make([]int16, 100)
+	for name, draw := range map[string]func(){
+		"PSET":   func() { Pset(5, 5, 7) },
+		"POINT":  func() { Point(5, 5) },
+		"LINE":   func() { DrawLine(0, 0, 9, 9, 15, "B") },
+		"CIRCLE": func() { Circle(9, 9, 5, 15, 0, 0, 1) },
+		"PAINT":  func() { Paint(5, 5, 4, 15) },
+		"DRAW":   func() { Draw("U10") },
+		"VIEW":   func() { ViewPort(0, 0, 9, 9, -1, -1) },
+		"VIEW S": func() { ViewPortScreen(0, 0, 9, 9, -1, -1) },
+		"WINDOW": func() { SetWindow(0, 0, 9, 9, false) },
+		"GET":    func() { GraphicsGet(0, 0, 9, 9, &sprite) },
+		"PUT":    func() { GraphicsPut(0, 0, sprite, "PSET") },
+	} {
+		ScreenMode(0)
+		if code := raised(t, draw); code != 5 {
+			t.Errorf("%s: error %d, want 5", name, code)
+		}
+	}
+	ScreenMode(3) // no graphics here, but no error
+	Pset(5, 5, 7)
+	ScreenMode(0)
 }

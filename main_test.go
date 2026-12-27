@@ -97,3 +97,19 @@ func TestVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestTranspileBinaryFile(t *testing.T) {
+	for start, want := range map[string]string{
+		"\xFF\xFEP\x00": "UTF-16", "\xFE\xFF\x00P": "UTF-16", "\xFF\x81\x04": "tokenised GW-BASIC",
+		"\xFE\x81": "protected GW-BASIC", "\xFC\x00": "QuickBASIC",
+	} {
+		wantError(t, writeBas(t, "bin.bas", start), want)
+	}
+}
+
+func TestSourceIsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := checkOutput(dir, dir); err == nil || !strings.Contains(err.Error(), "is a directory") {
+		t.Errorf("error %v", err)
+	}
+}

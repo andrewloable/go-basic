@@ -1,6 +1,8 @@
 package parser
 
 import (
+	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/andrewloable/go-basic/internal/ast"
@@ -459,9 +461,9 @@ func (p *Parser) parseDataStatement() ast.Statement {
 	p.nextToken() // skip DATA
 
 	var values []ast.Expression
-	for more := !p.atDataEnd(); more; {
+	for more := true; more; {
 		if p.curTokenIs(lexer.TOKEN_COMMA) || p.atDataEnd() {
-			// An empty item, as in DATA A,,B or after a last comma.
+			// An empty item, as in DATA A,,B, after a last comma or in DATA alone.
 			values = append(values, &ast.StringLiteral{BasePos: p.curPos()})
 		} else if val := p.parseDataValue(); val != nil {
 			values = append(values, val)
@@ -487,8 +489,16 @@ func (p *Parser) parseDataValue() ast.Expression {
 	valPos, text := p.curPos(), p.curToken.DataText
 	switch p.curToken.Type {
 	case lexer.TOKEN_STRING:
-		return p.parseStringLiteral()
+		val := p.parseStringLiteral()
+		if s, ok := val.(*ast.StringLiteral); ok {
+			s.Quoted = text == ""
+		}
+		return val
 	case lexer.TOKEN_INTEGER, lexer.TOKEN_LONG, lexer.TOKEN_SINGLE, lexer.TOKEN_DOUBLE:
+		if tooLarge(p.curToken.Literal) { // READ A$ can read it
+			p.nextToken()
+			return &ast.StringLiteral{BasePos: valPos, Value: text}
+		}
 		num := p.parseNumberLiteral()
 		if nl, ok := num.(*ast.NumberLiteral); ok {
 			nl.DataText = text
@@ -499,6 +509,10 @@ func (p *Parser) parseDataValue() ast.Expression {
 		p.nextToken()
 		if p.curTokenIs(lexer.TOKEN_INTEGER) || p.curTokenIs(lexer.TOKEN_LONG) ||
 			p.curTokenIs(lexer.TOKEN_SINGLE) || p.curTokenIs(lexer.TOKEN_DOUBLE) {
+			if tooLarge(p.curToken.Literal) {
+				p.nextToken()
+				return &ast.StringLiteral{BasePos: valPos, Value: text}
+			}
 			num := p.parseNumberLiteral()
 			if nl, ok := num.(*ast.NumberLiteral); ok {
 				nl.Value, nl.DataText = -nl.Value, text
@@ -522,6 +536,12 @@ func (p *Parser) parseDataValue() ast.Expression {
 		}
 		return &ast.StringLiteral{BasePos: valPos, Value: raw}
 	}
+}
+
+// tooLarge reports whether a number does not fit in a DOUBLE.
+func tooLarge(literal string) bool {
+	_, err := strconv.ParseFloat(strings.Replace(strings.ToUpper(strings.TrimRight(literal, typeSuffixes)), "D", "E", 1), 64)
+	return errors.Is(err, strconv.ErrRange)
 }
 
 func (p *Parser) parseReadStatement() ast.Statement {

@@ -137,7 +137,8 @@ func mangleName(name string) string {
 		"true", "false", "nil":
 		return "b_" + result
 	}
-	if isGeneratorName(result) {
+	// A name with b_ gets a second one, to keep it apart from func, which is b_func.
+	if isGeneratorName(result) || strings.HasPrefix(result, "b_") {
 		return "b_" + result
 	}
 	return result
@@ -158,7 +159,8 @@ func isGeneratorName(name string) bool {
 		"gosubExit", "_on_idx", "_berr":
 		return true
 	}
-	for _, prefix := range []string{"gosub_", "errh_", "ret_", "exit_", "end_", "step_", "sel_", "static_", "line_", "label_"} {
+	for _, prefix := range []string{"gosub_", "errh_", "ret_", "exit_", "end_", "step_", "sel_", "static_", "line_", "label_",
+		"start_", "first_", "val_", "loop_", "branch_"} {
 		if strings.HasPrefix(name, prefix) {
 			return true
 		}
@@ -521,13 +523,14 @@ func (g *CodeGenerator) goTypeForExpr(expr ast.Expression) string {
 		if op == "+" && lt == "string" {
 			return "string" // concatenation
 		}
-		if g.isIntArithmetic(e) {
+		// Not isIntArithmetic: that calculates both types again, so a sum of 30 terms would take minutes.
+		if (op == "+" || op == "-" || op == "*") && isIntType(lt) && isIntType(rt) {
 			if g.intBits(e) > maxIntBits {
 				return "float64"
 			}
 			return "int"
 		}
-		return widenType(lt, rt)
+		return g.widerType(e.Left, e.Right, lt, rt)
 	case *ast.FunctionCall:
 		builtinType := goTypeForBuiltin(strings.ToUpper(e.Name))
 		if builtinType != "float64" {
@@ -550,6 +553,15 @@ func (g *CodeGenerator) goTypeForExpr(expr ast.Expression) string {
 	default:
 		return "float64"
 	}
+}
+
+// widerType returns the type of an operation on a and b, whose types are ta and tb.
+// A SINGLE cannot hold all digits of a LONG: together they are a DOUBLE.
+func (g *CodeGenerator) widerType(a, b ast.Expression, ta, tb string) string {
+	if ta == "float32" && isIntType(tb) && g.hasLong(b) || tb == "float32" && isIntType(ta) && g.hasLong(a) {
+		return "float64"
+	}
+	return widenType(ta, tb)
 }
 
 // goTypeForBuiltin returns the Go return type of a known BASIC built-in function.

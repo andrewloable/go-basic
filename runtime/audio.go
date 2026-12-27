@@ -117,7 +117,7 @@ func (s mmlState) playNote(freq, full float64) {
 //	MB            Music background (ignored — always synchronous)
 func Play(cmd string) {
 	s := &playState
-	upper := strings.ToUpper(cmd)
+	upper := strings.NewReplacer(" ", "", "\t", "", "\n", "", ";", "").Replace(strings.ToUpper(cmd))
 	i := 0
 	n := len(upper)
 
@@ -137,6 +137,25 @@ func Play(cmd string) {
 		return v, true
 	}
 
+	// number reads the value of a command: a missing one or one out of range is error 5.
+	number := func(low, high int) int {
+		v, ok := readInt()
+		if !ok || v < low || v > high {
+			Raise(5)
+		}
+		return v
+	}
+
+	// noteLength reads the length after a note. Without one, or with 0, L counts.
+	noteLength := func() int {
+		if i < n && unicode.IsDigit(rune(upper[i])) {
+			if v := number(0, 64); v > 0 {
+				return v
+			}
+		}
+		return s.length
+	}
+
 	readDots := func() (dots int) {
 		for ; i < n && upper[i] == '.'; i++ {
 			dots++
@@ -147,14 +166,9 @@ func Play(cmd string) {
 	for i < n {
 		ch := upper[i]
 		switch {
-		case ch == ' ' || ch == ',':
-			i++
-
 		case ch == 'O':
 			i++
-			if v, ok := readInt(); ok && v >= 0 && v <= 6 {
-				s.octave = v
-			}
+			s.octave = number(0, 6)
 
 		case ch == '>':
 			i++
@@ -170,75 +184,69 @@ func Play(cmd string) {
 
 		case ch == 'L':
 			i++
-			if v, ok := readInt(); ok && v >= 1 && v <= 64 {
-				s.length = v
-			}
+			s.length = number(1, 64)
 
 		case ch == 'T':
 			i++
-			if v, ok := readInt(); ok && v >= 32 && v <= 255 {
-				s.tempo = v
-			}
+			s.tempo = number(32, 255)
 
 		case ch == 'M':
 			i++
-			if i < n {
-				switch upper[i] {
-				case 'N':
-					s.musicStyle = 7.0 / 8.0
-					i++
-				case 'L':
-					s.musicStyle = 1.0
-					i++
-				case 'S':
-					s.musicStyle = 3.0 / 4.0
-					i++
-				case 'F', 'B':
-					i++ // ignore foreground/background — always synchronous
-				}
+			switch {
+			case i < n && upper[i] == 'N':
+				s.musicStyle = 7.0 / 8.0
+			case i < n && upper[i] == 'L':
+				s.musicStyle = 1.0
+			case i < n && upper[i] == 'S':
+				s.musicStyle = 3.0 / 4.0
+			case i < n && (upper[i] == 'F' || upper[i] == 'B'):
+				// ignore foreground/background — always synchronous
+			default:
+				Raise(5)
 			}
+			i++
 
 		case ch == 'P':
 			// Pause/rest.
 			i++
-			length := s.length
-			if v, ok := readInt(); ok && v >= 1 {
-				length = v
+			length := number(0, 64)
+			dots := readDots()
+			switch {
+			case length > 0:
+				s.playNote(0, s.noteDurationSec(length, dots))
+			case dots > 0:
+				Raise(5)
 			}
-			s.playNote(0, s.noteDurationSec(length, readDots()))
 
 		case ch == 'N':
 			i++
-			if v, ok := readInt(); ok && v <= 84 {
-				freq := 0.0 // N0 is a rest
-				if v > 0 {
-					freq = mmlFreq(v)
-				}
-				s.playNote(freq, s.noteDurationSec(s.length, readDots()))
+			freq := 0.0 // N0 is a rest
+			if v := number(0, 84); v > 0 {
+				freq = mmlFreq(v)
 			}
+			s.playNote(freq, s.noteDurationSec(s.length, readDots()))
 
 		case ch >= 'A' && ch <= 'G':
 			note := ch
 			i++
 			// Accidentals.
 			sharps := 0
-			for i < n && (upper[i] == '#' || upper[i] == '+') {
-				sharps++
+			if i < n && (upper[i] == '#' || upper[i] == '+') {
+				sharps = 1
+				i++
+			} else if i < n && upper[i] == '-' {
+				sharps = -1
 				i++
 			}
-			for i < n && upper[i] == '-' {
-				sharps--
-				i++
+			// There must be a black key: no E#, B#, C- or F-.
+			if sharps > 0 && (note == 'E' || note == 'B') || sharps < 0 && (note == 'C' || note == 'F') {
+				Raise(5)
 			}
-			// Note length.
-			length := s.length
-			if v, ok := readInt(); ok && v >= 1 {
-				length = v
-			}
+			length := noteLength()
 			s.playNote(mmlNoteFreq(note, sharps, s.octave), s.noteDurationSec(length, readDots()))
 
 		default:
-			i++ // skip unknown character
+			Raise(5) // also X and =, which need the address of a variable
 		}
 	}
 }

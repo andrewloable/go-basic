@@ -21,7 +21,7 @@ func TestProgramInWindow(t *testing.T) {
 	var sizes [][2]int
 	var err error
 	rt.RegisterWindow(func(width, height, mode int) error {
-		g := &graphicsWindow{width: width, height: height}
+		g := &graphicsWindow{width: width, height: height, typed: make(map[ebiten.Key]bool)}
 		img := ebiten.NewImage(640, 400)
 		for err == nil {
 			g.Draw(img)
@@ -93,9 +93,24 @@ func TestKeyCode(t *testing.T) {
 		{ebiten.KeyDigit0, "0", false, false, true, "\x00\x81"},
 		{ebiten.KeyX, "x", true, false, false, ""}, // types X
 		{ebiten.KeyDigit1, "1", false, true, false, ""},
+		{ebiten.KeyDigit2, "2", false, true, false, "\x00\x03"},
+		{ebiten.KeyDigit6, "6", false, false, true, "\x00\x7d"},
+		{ebiten.KeyMinus, "-", false, true, false, "\x1f"},
 	} {
 		if got := keyCode(tc.key, tc.name, tc.shift, tc.ctrl, tc.alt); got != tc.want {
 			t.Errorf("%v shift %v ctrl %v alt %v: %q, want %q", tc.key, tc.shift, tc.ctrl, tc.alt, got, tc.want)
 		}
+	}
+}
+
+func TestRepeats(t *testing.T) {
+	n := 0
+	for tick := 1; tick <= 90; tick++ {
+		if repeats(tick) {
+			n++
+		}
+	}
+	if n != 17 || !repeats(1) || repeats(2) || repeats(29) {
+		t.Errorf("%d key presses in 1.5 s", n)
 	}
 }

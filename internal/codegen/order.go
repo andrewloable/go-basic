@@ -18,10 +18,10 @@ import (
 //	func() float32 { return X }() + F(&X) + func() float32 { return X }()
 // ---------------------------------------------------------------------------
 
-// orderScope prepares the generation of the expression e: until the returned
-// function is called, operand knows the variables that the calls in e can
-// change. Inside another expression it does nothing.
-func (g *CodeGenerator) orderScope(e ast.Expression) (end func()) {
+// orderScope prepares the generation of e, a statement, an expression or a
+// slice: until the returned function is called, operand knows the variables that
+// the calls in e can change. Inside another scope it does nothing.
+func (g *CodeGenerator) orderScope(e any) (end func()) {
 	if g.changed != nil || g.program == nil {
 		return func() {}
 	}
@@ -29,6 +29,18 @@ func (g *CodeGenerator) orderScope(e ast.Expression) (end func()) {
 		return func() {}
 	}
 	return func() { g.changed = nil }
+}
+
+// value returns the Go code of the expression e, evaluated in its turn.
+func (g *CodeGenerator) value(e ast.Expression) string { return g.operand(e, g.emitExpr(e)) }
+
+// isBlock reports whether stmt has a body or sets its own orderScope.
+func isBlock(stmt ast.Statement) bool {
+	switch stmt.(type) {
+	case *ast.IfStatement, *ast.ForStatement, *ast.WhileStatement, *ast.DoLoopStatement, *ast.SelectCaseStatement, *ast.LetStatement:
+		return true
+	}
+	return isProcedure(stmt)
 }
 
 // operand returns s, the Go code of the operand e, so that it is evaluated in
@@ -101,18 +113,23 @@ func (g *CodeGenerator) addCallChanges(n any, globals, names map[string]bool) {
 }
 
 // changedBy returns the variables that the calls in e can change, or nil.
-func (g *CodeGenerator) changedBy(e ast.Expression) map[string]bool {
+func (g *CodeGenerator) changedBy(e any) map[string]bool {
 	if g.procChanges == nil {
 		g.collectChanges()
 	}
 	if len(g.procChanges) == 0 {
 		return nil // no procedures
 	}
-	names := make(map[string]bool)
+	names, calls := make(map[string]bool), false
 	walkNodes(e, func(n any) bool {
+		proc, _ := g.calledProc(n)
+		calls = calls || proc != ""
 		g.addCallChanges(n, names, names)
 		return true
 	})
+	if calls && g.handlers != nil { // an error in the procedure runs the ON ERROR code
+		maps.Copy(names, g.mainStores)
+	}
 	if len(names) == 0 {
 		return nil
 	}
@@ -187,25 +204,7 @@ func (g *CodeGenerator) collectChanges() {
 		for name, body := range bodies {
 			changes, names := g.procChanges[name], make(map[string]bool)
 			before := len(changes)
-			walkNodes(body, func(n any) bool {
-				for _, target := range storeTargets(n) {
-					names[g.storedName(target)] = true
-				}
-				switch s := n.(type) {
-				case *ast.ArrayAssignment:
-					names[g.storedName(s.Array)] = true
-				case *ast.RedimStatement:
-					for _, d := range s.Declarations {
-						names[g.declName(d)] = true
-					}
-				case *ast.EraseStatement:
-					for _, array := range s.Names {
-						names[g.arrayName(array)] = true
-					}
-				}
-				g.addCallChanges(n, changes, names)
-				return true
-			})
+			g.addStores(body, changes, names)
 			g.procStores[name] = names
 			for v := range names {
 				if visible[name][v] {
@@ -215,4 +214,34 @@ func (g *CodeGenerator) collectChanges() {
 			changed = changed || len(changes) > before
 		}
 	}
+	g.mainStores = make(map[string]bool)
+	for _, stmt := range g.program.Statements {
+		if !isProcedure(stmt) {
+			g.addStores([]ast.Statement{stmt}, g.mainStores, g.mainStores)
+		}
+	}
+}
+
+// addStores adds the variables that body stores to names, and those that its
+// calls change as addCallChanges does.
+func (g *CodeGenerator) addStores(body []ast.Statement, globals, names map[string]bool) {
+	walkNodes(body, func(n any) bool {
+		for _, target := range storeTargets(n) {
+			names[g.storedName(target)] = true
+		}
+		switch s := n.(type) {
+		case *ast.ArrayAssignment:
+			names[g.storedName(s.Array)] = true
+		case *ast.RedimStatement:
+			for _, d := range s.Declarations {
+				names[g.declName(d)] = true
+			}
+		case *ast.EraseStatement:
+			for _, array := range s.Names {
+				names[g.arrayName(array)] = true
+			}
+		}
+		g.addCallChanges(n, globals, names)
+		return true
+	})
 }

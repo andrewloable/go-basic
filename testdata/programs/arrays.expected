@@ -36,7 +36,7 @@ func basicMain() {
 		end_0 := float32(10)
 		step_0 := float32(1)
 		for i = float32(1); (step_0 >= 0 && i <= end_0) || (step_0 < 0 && i >= end_0); i += step_0 {
-			a[int(rt.ToInt32(float64(i)))] = rt.ToSingle((i * i))
+			a[int(rt.ToInt32(float64(i)))] = rt.ToSingle(float32(i * i))
 		}
 	}
 	//  Print 1D array
@@ -60,7 +60,7 @@ func basicMain() {
 				end_3 := float32(3)
 				step_3 := float32(1)
 				for j = float32(1); (step_3 >= 0 && j <= end_3) || (step_3 < 0 && j >= end_3); j += step_3 {
-					matrix[int(rt.ToInt32(float64(i)))][int(rt.ToInt32(float64(j)))] = rt.ToSingle((i * j))
+					matrix[int(rt.ToInt32(float64(i)))][int(rt.ToInt32(float64(j)))] = rt.ToSingle(float32(i * j))
 				}
 			}
 		}

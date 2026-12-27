@@ -139,11 +139,11 @@ func TestTextBufferPutCharBackspace(t *testing.T) {
 		t.Errorf("CursorC after backspace at col 5 = %d, want 4", tb.CursorC)
 	}
 
-	// At col 0, backspace should stay at 0.
+	// At column 0 of the first row, the row before has scrolled away.
 	tb.SetCursor(0, 0)
 	tb.PutChar('\b')
-	if tb.CursorC != 0 {
-		t.Errorf("CursorC after backspace at col 0 = %d, want 0", tb.CursorC)
+	if tb.CursorC != 79 {
+		t.Errorf("CursorC after backspace at col 0 = %d, want 79", tb.CursorC)
 	}
 }
 

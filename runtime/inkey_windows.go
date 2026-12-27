@@ -3,7 +3,9 @@
 package runtime
 
 import (
+	"os"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -76,8 +78,68 @@ func initConsole() bool {
 // console.
 func openKeyboard() bool { return initConsole() }
 
-// typedAhead returns "": INKEY$ takes only one key at a time from the system.
-func typedAhead() (line string, entered bool) { return "", false }
+// openLine prepares the console for lineKey. It returns false if stdin is not a
+// console.
+func openLine() bool {
+	catchInterrupt() // else Ctrl-C would leave the console without echo
+	return initConsole()
+}
+
+func terminalGone() bool { return false }
+
+// init makes the console execute the codes of COLOR, LOCATE and CLS. Windows Terminal
+// always does; the older console shows them as text otherwise.
+func init() {
+	const enableVirtualTerminalProcessing = 0x0004
+	out, err := os.OpenFile("CONOUT$", os.O_RDWR, 0) // os.Stdout can be a file
+	if err != nil {
+		return
+	}
+	defer out.Close()
+	var mode uint32
+	if syscall.GetConsoleMode(syscall.Handle(out.Fd()), &mode) == nil {
+		_, _, _ = procSetConsoleMode.Call(out.Fd(), uintptr(mode|enableVirtualTerminalProcessing))
+	}
+}
+
+// keySignals does nothing: Ctrl-C always ends the program.
+func keySignals(bool) {}
+
+// waiting has the keys that SLEEP has seen.
+var waiting []string
+
+// lineKey returns the next key for INPUT, or "" after a short pause.
+func lineKey() string {
+	key := bufferedKey()
+	if key == "" {
+		time.Sleep(5 * time.Millisecond)
+	}
+	return key
+}
+
+func bufferedKey() string {
+	if len(waiting) > 0 {
+		key := waiting[0]
+		waiting = waiting[1:]
+		return key
+	}
+	return nextKey(readConsoleEvent)
+}
+
+// newKey returns a function that reports whether a key came after the call of
+// newKey. The key stays in the buffer.
+func newKey() func() bool {
+	more := func() bool {
+		key := nextKey(readConsoleEvent)
+		if key != "" {
+			waiting = append(waiting, key)
+		}
+		return key != ""
+	}
+	for more() {
+	}
+	return more
+}
 
 // RestoreTerminal restores the original console mode.
 func RestoreTerminal() {
@@ -102,7 +164,7 @@ func pollKey() string {
 		return ""
 	}
 
-	return nextKey(readConsoleEvent)
+	return bufferedKey()
 }
 
 // readConsoleEvent removes the oldest event from the console input buffer. ok is
