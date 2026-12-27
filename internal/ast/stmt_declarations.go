@@ -58,6 +58,7 @@ type DimDecl struct {
 	Dimensions   []DimRange
 	ElementType  string
 	StringLength Expression
+	IsDynamic    bool // $DYNAMIC or DIM DYNAMIC: ERASE frees the array
 }
 
 // DimRange describes the lower..upper bounds of one array dimension.
@@ -231,6 +232,9 @@ type ScopeStatement struct {
 	BasePos   Position
 	Modifier  string // "SHARED", "LOCAL", "STATIC", "COMMON"
 	Variables []string
+	IsArray   []bool    // for each of Variables: written with parentheses
+	IsShared  bool      // COMMON SHARED: visible in every SUB and FUNCTION
+	Decls     []DimDecl // for each of Variables: its AS type and bounds; nil for SUB name STATIC
 }
 
 func (n *ScopeStatement) statementNode()      {}
@@ -268,6 +272,7 @@ type TypeBlockStatement struct {
 type TypeField struct {
 	Name     string
 	TypeName string
+	Length   Expression // n of STRING * n, else nil
 }
 
 func (n *TypeBlockStatement) statementNode()      {}
@@ -296,3 +301,32 @@ type FieldAssignStatement struct {
 func (n *FieldAssignStatement) statementNode()      {}
 func (n *FieldAssignStatement) TokenLiteral() string { return "." }
 func (n *FieldAssignStatement) Pos() Position        { return n.BasePos }
+
+// MidAssignStatement represents the MID$ statement: MID$(target, start[, length]) = value
+type MidAssignStatement struct {
+	BasePos Position
+	Target  Expression // string variable, array element or field
+	Start   Expression
+	Length  Expression // nil if not given
+	Value   Expression
+}
+
+func (n *MidAssignStatement) statementNode()       {}
+func (n *MidAssignStatement) TokenLiteral() string { return "MID$" }
+func (n *MidAssignStatement) Pos() Position        { return n.BasePos }
+
+// DelayStatement represents DELAY seconds and SLEEP [seconds].
+type DelayStatement struct {
+	BasePos Position
+	Seconds Expression // nil for a SLEEP without an argument
+	IsSleep bool       // SLEEP: 0 or no argument waits for a key
+}
+
+func (n *DelayStatement) statementNode() {}
+func (n *DelayStatement) TokenLiteral() string {
+	if n.IsSleep {
+		return "SLEEP"
+	}
+	return "DELAY"
+}
+func (n *DelayStatement) Pos() Position { return n.BasePos }

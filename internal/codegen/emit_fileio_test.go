@@ -20,8 +20,8 @@ func TestFilePrintStatement(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "fm.FilePrint(") {
-		t.Errorf("expected fm.FilePrint call, got:\n%s", out)
+	if !strings.Contains(out, "fm.Printer(") {
+		t.Errorf("expected fm.Printer call, got:\n%s", out)
 	}
 	if !strings.Contains(out, "fm = rt.NewFileManager()") {
 		t.Errorf("expected FileManager declaration, got:\n%s", out)
@@ -81,8 +81,8 @@ func TestLsetStatementEmission(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "fm.Lset(") {
-		t.Errorf("expected fm.Lset call, got:\n%s", out)
+	if !strings.Contains(out, "fm.LsetVar(") {
+		t.Errorf("expected fm.LsetVar call, got:\n%s", out)
 	}
 }
 
@@ -247,8 +247,8 @@ func TestEmitFilePrintNoExpressions(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "FilePrint(") {
-		t.Errorf("FILE PRINT no exprs: expected 'FilePrint(' in output, got:\n%s", out)
+	if !strings.Contains(out, "Printer(") {
+		t.Errorf("FILE PRINT no exprs: expected 'Printer(' in output, got:\n%s", out)
 	}
 }
 
@@ -305,8 +305,8 @@ func TestEmitFileInputRegularNumeric(t *testing.T) {
 	if !strings.Contains(out, "FileInput") {
 		t.Errorf("FILE INPUT numeric: expected FileInput in output, got:\n%s", out)
 	}
-	if !strings.Contains(out, "ParseFloat") {
-		t.Errorf("FILE INPUT numeric: expected ParseFloat in output, got:\n%s", out)
+	if !strings.Contains(out, "rt.Val(") {
+		t.Errorf("FILE INPUT numeric: expected rt.Val( in output, got:\n%s", out)
 	}
 }
 

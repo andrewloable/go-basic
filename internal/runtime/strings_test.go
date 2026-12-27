@@ -18,7 +18,6 @@ func TestLeft(t *testing.T) {
 	}{
 		{"normal", "HELLO", 3, "HEL"},
 		{"zero", "HELLO", 0, ""},
-		{"negative", "HELLO", -1, ""},
 		{"exact length", "HELLO", 5, "HELLO"},
 		{"exceeds length", "HELLO", 10, "HELLO"},
 		{"empty string", "", 5, ""},
@@ -47,7 +46,6 @@ func TestRight(t *testing.T) {
 	}{
 		{"normal", "HELLO", 3, "LLO"},
 		{"zero", "HELLO", 0, ""},
-		{"negative", "HELLO", -1, ""},
 		{"exact length", "HELLO", 5, "HELLO"},
 		{"exceeds length", "HELLO", 10, "HELLO"},
 		{"empty string", "", 5, ""},
@@ -77,10 +75,8 @@ func TestMid(t *testing.T) {
 	}{
 		{"normal", "HELLO WORLD", 7, 5, "WORLD"},
 		{"start 1", "HELLO", 1, 3, "HEL"},
-		{"start 0 clamped to 1", "HELLO", 0, 3, "HEL"},
-		{"negative start clamped", "HELLO", -5, 3, "HEL"},
 		{"start past end", "HELLO", 10, 3, ""},
-		{"length -1 means rest", "HELLO", 3, -1, "LLO"},
+		{"no length means rest", "HELLO", 3, ToEnd, "LLO"},
 		{"length exceeds", "HELLO", 3, 100, "LLO"},
 		{"exact", "HELLO", 1, 5, "HELLO"},
 		{"empty string", "", 1, 5, ""},
@@ -111,12 +107,10 @@ func TestInstr(t *testing.T) {
 		{"found at start", 1, "HELLO", "HE", 1},
 		{"found in middle", 1, "HELLO", "LL", 3},
 		{"not found", 1, "HELLO", "XY", 0},
-		{"start 0 defaults to 1", 0, "HELLO", "HE", 1},
 		{"start past end", 10, "HELLO", "HE", 0},
 		{"start in middle", 3, "ABCABC", "ABC", 4},
 		{"find empty string", 1, "HELLO", "", 1},
 		{"empty source", 1, "", "A", 0},
-		{"negative start defaults", -1, "HELLO", "HE", 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -497,7 +491,6 @@ func TestSpace(t *testing.T) {
 		want string
 	}{
 		{"zero", 0, ""},
-		{"negative", -1, ""},
 		{"one", 1, " "},
 		{"five", 5, "     "},
 	}
@@ -523,7 +516,6 @@ func TestStringRepeat(t *testing.T) {
 	}{
 		{"normal", 3, 'A', "AAA"},
 		{"zero", 0, 'A', ""},
-		{"negative", -1, 'A', ""},
 		{"one", 1, '*', "*"},
 		{"five stars", 5, '*', "*****"},
 	}
@@ -688,5 +680,41 @@ func TestFirstByte(t *testing.T) {
 	}
 	if got := FirstByte("\xc8a"); got != 200 {
 		t.Errorf("FirstByte = %d, want 200", got)
+	}
+}
+
+func TestMidSet(t *testing.T) {
+	tests := []struct {
+		s             string
+		start, length int
+		v, want       string
+	}{
+		{"hello", 1, 1, "J", "Jello"},
+		{"abcdef", 3, -1, "XYZW123", "abXYZW"},
+		{"abcdef", 2, 5, "X", "aXcdef"}, // a short value replaces only its own length
+		{"abcdef", 6, 3, "XYZ", "abcdeX"},
+		{"abcdef", 1, 0, "XYZ", "abcdef"},
+		{"abcdef", 1, -1, "", "abcdef"},
+	}
+	for _, tt := range tests {
+		if got := MidSet(tt.s, tt.start, tt.length, tt.v); got != tt.want {
+			t.Errorf("MidSet(%q, %d, %d, %q) = %q, want %q", tt.s, tt.start, tt.length, tt.v, got, tt.want)
+		}
+	}
+}
+
+func TestMidSetBadPosition(t *testing.T) {
+	for _, tt := range []struct {
+		s             string
+		start, length int
+	}{{"abc", 0, 1}, {"abc", 4, 1}, {"", 1, 1}, {"abc", 1, -2}} {
+		func() {
+			defer func() {
+				if e, ok := recover().(*BasicError); !ok || e.Code != 5 {
+					t.Errorf("MidSet(%q, %d, %d): panic value %v, want error 5", tt.s, tt.start, tt.length, e)
+				}
+			}()
+			MidSet(tt.s, tt.start, tt.length, "x")
+		}()
 	}
 }

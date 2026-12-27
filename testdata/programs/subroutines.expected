@@ -27,24 +27,31 @@ func basicMain() {
 		end_0 := float32(10)
 		step_0 := float32(1)
 		for i = float32(1); (step_0 > 0 && i <= end_0) || (step_0 < 0 && i >= end_0) || (step_0 == 0); i += step_0 {
-			fmt.Println(i, "! =", Factorial(float32(i)))
+			rt.Out.Item(i)
+			rt.Out.Item("! =")
+			rt.Out.Item(Factorial(float32(i)))
+			rt.Out.Newline()
 		}
 	}
 	PrintLine("Done!")
+	rt.RestoreTerminal()
 	os.Exit(0)
 }
 
 func PrintLine(msg_str string) {
-	fmt.Println("--- ", msg_str, " ---")
+	rt.Out.Item("--- ")
+	rt.Out.Item(msg_str)
+	rt.Out.Item(" ---")
+	rt.Out.Newline()
 }
 
 func Factorial(n float32) float32 {
-	var Factorial float32
+	var ret_Factorial float32
 	if (n <= 1) {
-		Factorial = float32(1)
+		ret_Factorial = float32(1)
 	} else {
-		Factorial = float32((n * Factorial(float32((n - 1)))))
+		ret_Factorial = float32((n * Factorial(float32((n - 1)))))
 	}
-	return Factorial
+	return ret_Factorial
 }
 

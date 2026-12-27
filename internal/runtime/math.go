@@ -20,14 +20,18 @@
 package runtime
 
 import (
-	"fmt"
 	"math"
 	"math/rand"
 	"time"
 )
 
-// errIllegalFunctionCall is the canonical BASIC error for invalid arguments.
-const errIllegalFunctionCall = "Illegal function call"
+// BoolInt returns the BASIC value of a comparison: -1 for true, 0 for false.
+func BoolInt(b bool) int {
+	if b {
+		return -1
+	}
+	return 0
+}
 
 // Abs returns the absolute value of x.
 // BASIC: ABS(x) — always non-negative regardless of sign.
@@ -77,7 +81,7 @@ func Ceil(x float64) float64 {
 // matching Turbo BASIC's "Illegal function call" behaviour.
 func Sqr(x float64) (float64, error) {
 	if x < 0 {
-		return 0, fmt.Errorf("%s: square root of negative number", errIllegalFunctionCall)
+		return 0, newError(5)
 	}
 	return math.Sqrt(x), nil
 }
@@ -85,17 +89,37 @@ func Sqr(x float64) (float64, error) {
 // Exp returns e^x (e raised to the power x).
 // BASIC: EXP(x) — the natural exponential function, inverse of LOG.
 func Exp(x float64) float64 {
-	return math.Exp(x)
+	return checkOverflow(math.Exp(x))
 }
 
 // Exp2 returns 2^x. Turbo BASIC extension.
 func Exp2(x float64) float64 {
-	return math.Exp2(x)
+	return checkOverflow(math.Exp2(x))
 }
 
 // Exp10 returns 10^x. Turbo BASIC extension.
 func Exp10(x float64) float64 {
-	return math.Pow(10, x)
+	return checkOverflow(math.Pow(10, x))
+}
+
+// Pow is the BASIC operator ^. A negative power of 0 is a division by zero, and
+// a broken power of a negative number has no real result.
+func Pow(x, y float64) float64 {
+	if x == 0 && y < 0 {
+		Raise(11)
+	}
+	if x < 0 && y != math.Trunc(y) {
+		Raise(5)
+	}
+	return checkOverflow(math.Pow(x, y))
+}
+
+// checkOverflow returns x, or raises an Overflow error if a DOUBLE cannot hold it.
+func checkOverflow(x float64) float64 {
+	if math.IsInf(x, 0) {
+		Raise(6)
+	}
+	return x
 }
 
 // Log returns the natural logarithm (base e). Returns error for x <= 0.
@@ -104,7 +128,7 @@ func Exp10(x float64) float64 {
 // so the generated program gets a meaningful error instead of -Inf or NaN.
 func Log(x float64) (float64, error) {
 	if x <= 0 {
-		return 0, fmt.Errorf("%s: logarithm of non-positive number", errIllegalFunctionCall)
+		return 0, newError(5)
 	}
 	return math.Log(x), nil
 }
@@ -113,7 +137,7 @@ func Log(x float64) (float64, error) {
 // Returns error for x <= 0.
 func Log2(x float64) (float64, error) {
 	if x <= 0 {
-		return 0, fmt.Errorf("%s: logarithm of non-positive number", errIllegalFunctionCall)
+		return 0, newError(5)
 	}
 	return math.Log2(x), nil
 }
@@ -122,7 +146,7 @@ func Log2(x float64) (float64, error) {
 // Returns error for x <= 0.
 func Log10(x float64) (float64, error) {
 	if x <= 0 {
-		return 0, fmt.Errorf("%s: logarithm of non-positive number", errIllegalFunctionCall)
+		return 0, newError(5)
 	}
 	return math.Log10(x), nil
 }
@@ -163,8 +187,8 @@ func Atn(x float64) float64 {
 // assignments (e.g. assigning a float to an integer variable).
 func Cint(x float64) (int16, error) {
 	rounded := math.RoundToEven(x)
-	if rounded < -32768 || rounded > 32767 {
-		return 0, fmt.Errorf("%s: overflow in CINT (value %g out of int16 range)", errIllegalFunctionCall, x)
+	if !(rounded >= -32768 && rounded <= 32767) { // also true for NaN
+		return 0, newError(6)
 	}
 	return int16(rounded), nil
 }
@@ -173,10 +197,52 @@ func Cint(x float64) (int16, error) {
 // BASIC: CLNG(x) — converts to long integer (&) type; range -2,147,483,648 to 2,147,483,647.
 func Clng(x float64) (int32, error) {
 	rounded := math.RoundToEven(x)
-	if rounded < -2147483648 || rounded > 2147483647 {
-		return 0, fmt.Errorf("%s: overflow in CLNG (value %g out of int32 range)", errIllegalFunctionCall, x)
+	if !(rounded >= -2147483648 && rounded <= 2147483647) { // also true for NaN
+		return 0, newError(6)
 	}
 	return int32(rounded), nil
+}
+
+// ToInt16 converts a value for a store in an INTEGER. It rounds like CINT and
+// panics with "Overflow" when the value does not fit.
+func ToInt16(x float64) int16 {
+	return Must(Cint(x))
+}
+
+// ToInt32 converts a value for a store in a LONG; see ToInt16.
+func ToInt32(x float64) int32 {
+	return Must(Clng(x))
+}
+
+// Incr adds amount to a variable (INCR and DECR).
+func Incr[T int16 | int32 | float32 | float64](v *T, amount float64) {
+	sum := float64(*v) + amount
+	switch p := any(v).(type) {
+	case *int16:
+		*p = ToInt16(sum)
+	case *int32:
+		*p = ToInt32(sum)
+	default:
+		*v = T(sum)
+	}
+}
+
+// IDiv is the \ operator. Both operands are rounded to a LONG first.
+func IDiv(a, b float64) int {
+	x, y := int(ToInt32(a)), int(ToInt32(b))
+	if y == 0 {
+		panic(newError(11))
+	}
+	return x / y
+}
+
+// Mod is the MOD operator. The result has the sign of a.
+func Mod(a, b float64) int {
+	x, y := int(ToInt32(a)), int(ToInt32(b))
+	if y == 0 {
+		panic(newError(11))
+	}
+	return x % y
 }
 
 // Csng converts a float64 to float32 (single precision).

@@ -1,7 +1,9 @@
 package vm
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/loabletech/go-basic/internal/runtime"
@@ -29,15 +31,20 @@ import (
 //               grown when sp reaches the current capacity.
 //
 //   globals   — a flat key/value store for all BASIC variables.  The key is
-//               the upper-cased variable name (e.g. "COUNT", "X$").  Every
-//               variable in the program lives here — there is no stack frame
-//               for locals in this simple VM.
+//               the upper-cased variable name (e.g. "COUNT", "X$").  Module
+//               level, SHARED and STATIC variables live here; the variables of
+//               a SUB or FUNCTION live in its CallFrame.
 //
 //   arrays    — a separate store for BASIC array variables; each entry holds
 //               the dimension sizes and a flat Value slice.
 //
-//   callStack — return addresses and local-base offsets for GOSUB/RETURN and
+//   callStack — return addresses and local variables for GOSUB/RETURN and
 //               OpCall/OpRet (SUB/FUNCTION calls).
+//
+//   lastFrame — the frame of the procedure that returned last; the caller reads
+//               by-reference parameters from it.
+//
+//   arrayArgs — whole arrays that are being passed as arguments.
 //
 //   dataPool  — all literal DATA values collected by the compiler's pass 1.
 //               READ instructions walk this slice sequentially via dataPtr.
@@ -45,8 +52,8 @@ import (
 //   rng       — seeded random number generator; shared across the whole run
 //               so that RND() produces a reproducible sequence.
 //
-//   output    — when non-nil, PRINT writes here instead of stdout.  Used by
-//               the test suite to capture output without forking a process.
+//   out       — PRINT writes here: stdout, or the builder of SetOutput, with
+//               which the test suite captures the output.
 // ---------------------------------------------------------------------------
 
 // VM is the virtual machine that executes bytecode.
@@ -58,11 +65,17 @@ type VM struct {
 	globals   map[string]Value
 	arrays    map[string]*arrayValue
 	callStack []CallFrame
+	lastFrame CallFrame
+	arrayArgs []*arrayValue
 	dataPool  []Value          // DATA values
 	dataPtr   int              // current READ position
 	running   bool
 	rng       *runtime.RNG    // random number generator
-	output    *strings.Builder // captured output (nil = write to stdout)
+	out       *runtime.Printer // where PRINT writes
+
+	input       *bufio.Reader // source of INPUT (nil = stdin, opened on first use)
+	inputFields []Value       // values that OpInputFields has read
+	files       *runtime.FileManager
 }
 
 // NewVM creates a VM ready to execute the given chunk.
@@ -76,13 +89,20 @@ func NewVM(chunk *Chunk) *VM {
 		arrays:  make(map[string]*arrayValue),
 		running: false,
 		rng:     runtime.NewRNG(),
+		files:   runtime.NewFileManager(),
+		out:     runtime.Out,
 	}
 }
 
 // SetOutput redirects all PRINT output to the given builder instead of stdout.
 // This is useful for testing.
 func (vm *VM) SetOutput(b *strings.Builder) {
-	vm.output = b
+	vm.out = runtime.NewPrinter(b, "\n")
+}
+
+// SetInput makes INPUT and LINE INPUT read from r instead of stdin.
+func (vm *VM) SetInput(r io.Reader) {
+	vm.input = bufio.NewReader(r)
 }
 
 // SetDataPool sets the DATA pool that READ will consume.
@@ -177,11 +197,7 @@ func (vm *VM) runtimeError(format string, args ...interface{}) error {
 // ---------------------------------------------------------------------------
 
 func (vm *VM) printStr(s string) {
-	if vm.output != nil {
-		vm.output.WriteString(s)
-	} else {
-		fmt.Print(s)
-	}
+	vm.out.Item(s)
 }
 
 // ---------------------------------------------------------------------------
@@ -208,8 +224,19 @@ func (vm *VM) printStr(s string) {
 // and the helpers easy to test in isolation.
 // ---------------------------------------------------------------------------
 
-// Run executes the bytecode in the chunk until OpHalt or an error.
-func (vm *VM) Run() error {
+// Run executes the bytecode in the chunk until OpHalt or an error.  A panic, which
+// a malformed program can cause, is returned as an error.
+func (vm *VM) Run() (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = vm.runtimeError("%v", r)
+		}
+		if closeErr := vm.files.FileCloseAll(); err == nil && closeErr != nil {
+			err = vm.runtimeError("%s", closeErr)
+		}
+		runtime.RestoreTerminal() // INKEY$ may have changed it
+	}()
+
 	vm.running = true
 	vm.ip = 0
 
@@ -247,12 +274,12 @@ func (vm *VM) Run() error {
 			vm.execStore(inst)
 
 		case OpLoadArray:
-			if err := vm.execLoadArray(inst); err != nil {
+			if err := vm.execLoadArray(vm.arrays, inst); err != nil {
 				return err
 			}
 
 		case OpStoreArray:
-			if err := vm.execStoreArray(inst); err != nil {
+			if err := vm.execStoreArray(vm.arrays, inst); err != nil {
 				return err
 			}
 
@@ -356,7 +383,9 @@ func (vm *VM) Run() error {
 			}
 
 		case OpCall:
-			vm.execCall(inst)
+			if err := vm.execCall(inst); err != nil {
+				return err
+			}
 
 		case OpRet:
 			if err := vm.execRet(); err != nil {
@@ -364,7 +393,9 @@ func (vm *VM) Run() error {
 			}
 
 		case OpGosub:
-			vm.execGosub(inst)
+			if err := vm.execGosub(inst); err != nil {
+				return err
+			}
 
 		case OpReturn:
 			if err := vm.execReturn(); err != nil {
@@ -375,7 +406,7 @@ func (vm *VM) Run() error {
 		// I/O
 		// ---------------------------------------------------------------
 		case OpPrint:
-			vm.execPrint()
+			printItem(vm.out, byte(inst.Operand), vm.pop())
 
 		case OpPrintNewline:
 			vm.execPrintNewline()
@@ -387,7 +418,15 @@ func (vm *VM) Run() error {
 			vm.execPrintSemicolon()
 
 		case OpInput:
-			vm.execInput(inst)
+			if err := vm.execInput(inst); err != nil {
+				return err
+			}
+
+		case OpInputFields, OpInputField, OpPrintUsing, OpWrite, OpOpen, OpClose,
+			OpFilePrint, OpFileWrite, OpFileInput:
+			if err := vm.execIO(inst); err != nil {
+				return err
+			}
 
 		// ---------------------------------------------------------------
 		// Type conversion
@@ -407,6 +446,14 @@ func (vm *VM) Run() error {
 		case OpToString:
 			vm.execToString()
 
+		case OpConvert:
+			if err := vm.execConvert(byte(inst.Operand)); err != nil {
+				return err
+			}
+
+		case OpParse:
+			vm.push(parseValue(vm.pop(), inst.Operand == '$'))
+
 		// ---------------------------------------------------------------
 		// Built-in functions
 		// ---------------------------------------------------------------
@@ -419,7 +466,9 @@ func (vm *VM) Run() error {
 		// Array
 		// ---------------------------------------------------------------
 		case OpDimArray:
-			vm.execDimArray(inst)
+			if err := vm.execDimArray(vm.arrays, inst); err != nil {
+				return err
+			}
 
 		// ---------------------------------------------------------------
 		// Data
@@ -450,6 +499,9 @@ func (vm *VM) Run() error {
 			vm.pop() // value
 			vm.pop() // address
 
+		case OpRandomize:
+			vm.rng.Randomize(vm.pop().asFloat())
+
 		case OpClear:
 			// CLEAR — reset all global variables to their zero values.
 			for k := range vm.globals {
@@ -461,6 +513,34 @@ func (vm *VM) Run() error {
 					vm.globals[k] = FloatVal(0)
 				}
 			}
+			for _, arr := range vm.arrays {
+				for i, v := range arr.data {
+					if v.Type == ValString {
+						arr.data[i] = StringVal("")
+					} else {
+						arr.data[i] = Value{}
+					}
+				}
+			}
+
+		// ---------------------------------------------------------------
+		// Procedure variables
+		// ---------------------------------------------------------------
+		case OpLoadLocal, OpStoreLocal, OpLoadArrayLocal, OpStoreArrayLocal,
+			OpDimArrayLocal, OpPushArrayLocal, OpBindArray,
+			OpStoreParam, OpEnter:
+			if err := vm.execLocal(inst); err != nil {
+				return err
+			}
+
+		case OpPushArray:
+			vm.pushArrayArg(vm.arrays, inst)
+
+		case OpParamChanged:
+			vm.execParamChanged(inst)
+
+		case OpLoadParam:
+			vm.push(vm.lastFrame.locals[vm.chunk.Constants[inst.Operand].Str])
 
 		default:
 			return vm.runtimeError("unknown opcode %d", inst.Op)

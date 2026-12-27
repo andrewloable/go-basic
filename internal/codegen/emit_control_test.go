@@ -445,7 +445,7 @@ func TestEmitReturn(t *testing.T) {
 		&ast.ReturnStatement{},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, `panic("RETURN without GOSUB")`) {
+	if !strings.Contains(out, "panic(errState.TriggerError(3, 0))") {
 		t.Errorf("expected a panic in emitted RETURN outside a subroutine, got:\n%s", out)
 	}
 }
@@ -724,14 +724,6 @@ func TestGosubErrors(t *testing.T) {
 		stmts []ast.Statement
 		want  string
 	}{
-		{"goto_leaves_subroutine", []ast.Statement{
-			&ast.LabelStatement{Name: "Top"},
-			&ast.GosubStatement{BasePos: at(2), Target: "S"},
-			&ast.EndStatement{},
-			&ast.LabelStatement{Name: "S"},
-			&ast.GotoStatement{BasePos: at(5), Target: "Top"},
-			&ast.ReturnStatement{},
-		}, "line 5: GOTO Top leaves GOSUB S: not supported"},
 		{"unknown_target", []ast.Statement{
 			&ast.GosubStatement{BasePos: at(1), Target: "Nope"},
 		}, "line 1: GOSUB Nope: no such label at the top level of this program part"},

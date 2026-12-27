@@ -15,14 +15,16 @@ becomes:
 ```go
 package main
 
-import "fmt"
+import rt "github.com/loabletech/go-basic/internal/runtime"
 
 func main() {
-    fmt.Println("HELLO WORLD")
+    rt.Out.Item("HELLO WORLD")
+    rt.Out.Newline()
     var I float32
     for I = float32(1); I <= float32(5); I += float32(1) {
-        fmt.Print("COUNT:", I)
-        fmt.Println()
+        rt.Out.Item("COUNT:")
+        rt.Out.Item(I)
+        rt.Out.Newline()
     }
 }
 ```
@@ -212,7 +214,8 @@ internal/
   runtime/            BASIC runtime library
     math.go           ABS, SIN, SQR, RND, etc.
     strings.go        LEFT$, MID$, CHR$, STR$, etc.
-    io.go             PRINT helpers, formatting
+    print.go          PRINT items, zones and number text
+    io.go             PRINT USING, LOCATE, CLS, COLOR
     fileio.go         File I/O (OPEN, CLOSE, PRINT#, etc.)
     graphics.go       SCREEN, PSET, LINE, CIRCLE, PAINT, GET/PUT, etc.
     system.go         TIMER, DATE$, ENVIRON$, etc.

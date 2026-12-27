@@ -39,13 +39,34 @@ func (p *Parser) parseNameStatement() ast.Statement {
 func (p *Parser) parseDelayStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip DELAY
-	expr := p.parseExpression(PREC_LOWEST)
-	// Represent as a function call in the AST
-	return &ast.LetStatement{
-		BasePos: pos,
-		Name:    &ast.Identifier{BasePos: pos, Name: "DELAY"},
-		Value:   expr,
+	return &ast.DelayStatement{BasePos: pos, Seconds: p.parseExpression(PREC_LOWEST)}
+}
+
+// parseSleepStatement parses SLEEP [seconds].
+func (p *Parser) parseSleepStatement() ast.Statement {
+	stmt := &ast.DelayStatement{BasePos: p.curPos(), IsSleep: true}
+	p.nextToken() // skip SLEEP
+	if !p.atStatementEnd() {
+		stmt.Seconds = p.parseExpression(PREC_LOWEST)
 	}
+	return stmt
+}
+
+// parseOptionalArgs parses up to limit arguments separated by commas. An
+// argument that was left out, as in LOCATE , 5, is nil. The result always has
+// limit elements.
+func (p *Parser) parseOptionalArgs(limit int) []ast.Expression {
+	args := make([]ast.Expression, limit)
+	for i := range args {
+		if !p.curTokenIs(lexer.TOKEN_COMMA) && !p.atStatementEnd() {
+			args[i] = p.parseExpression(PREC_LOWEST)
+		}
+		if i == limit-1 || !p.curTokenIs(lexer.TOKEN_COMMA) {
+			break
+		}
+		p.nextToken()
+	}
+	return args
 }
 
 func (p *Parser) parseViewStatement() ast.Statement {
@@ -55,7 +76,7 @@ func (p *Parser) parseViewStatement() ast.Statement {
 	if p.curTokenIs(lexer.TOKEN_PRINT) {
 		stmt.IsPrint = true
 		p.nextToken()
-		if !p.curTokenIs(lexer.TOKEN_EOL) && !p.curTokenIs(lexer.TOKEN_EOF) {
+		if !p.atStatementEnd() {
 			stmt.Top = p.parseExpression(PREC_LOWEST)
 			if p.curTokenIs(lexer.TOKEN_TO) {
 				p.nextToken()
@@ -64,23 +85,89 @@ func (p *Parser) parseViewStatement() ast.Statement {
 		}
 		return stmt
 	}
-	// VIEW graphics viewport — skip for now, parse coordinates
-	p.skipToEndOfLine()
+	if p.atStatementEnd() {
+		return stmt // plain VIEW
+	}
+	// VIEW [SCREEN] (x1,y1)-(x2,y2) [, [fill] [, border]]
+	if p.curTokenIs(lexer.TOKEN_SCREEN) {
+		stmt.IsScreen = true
+		p.nextToken()
+	}
+	var ok bool
+	if stmt.X1, stmt.Y1, stmt.X2, stmt.Y2, ok = p.parseCorners("VIEW"); !ok {
+		return nil
+	}
+	stmt.FillColor = p.parseOptionalGraphicsArg()
+	stmt.BorderColor = p.parseOptionalGraphicsArg()
 	return stmt
+}
+
+// parseOptionalGraphicsArg parses ", expr". It returns nil when there is no
+// comma, or when the argument after the comma is left out.
+func (p *Parser) parseOptionalGraphicsArg() ast.Expression {
+	if !p.curTokenIs(lexer.TOKEN_COMMA) {
+		return nil
+	}
+	p.nextToken()
+	if p.curTokenIs(lexer.TOKEN_COMMA) || p.atStatementEnd() {
+		return nil
+	}
+	return p.parseExpression(PREC_LOWEST)
+}
+
+// parseCorners parses "(x1,y1)-(x2,y2)" of VIEW and WINDOW. When a part is
+// missing it records an error, skips the statement and returns ok = false.
+func (p *Parser) parseCorners(keyword string) (x1, y1, x2, y2 ast.Expression, ok bool) {
+	expect := func(t lexer.TokenType, text string) bool {
+		if !p.curTokenIs(t) {
+			p.addError("expected %s in %s (x1,y1)-(x2,y2)", text, keyword)
+			p.skipToEndOfLine()
+			return false
+		}
+		p.nextToken()
+		return true
+	}
+	point := func() (x, y ast.Expression, ok bool) {
+		if !expect(lexer.TOKEN_LPAREN, "(") {
+			return nil, nil, false
+		}
+		x = p.parseExpression(PREC_LOWEST)
+		if !expect(lexer.TOKEN_COMMA, ",") {
+			return nil, nil, false
+		}
+		y = p.parseExpression(PREC_LOWEST)
+		return x, y, expect(lexer.TOKEN_RPAREN, ")")
+	}
+	if x1, y1, ok = point(); !ok || !expect(lexer.TOKEN_MINUS, "-") {
+		return nil, nil, nil, nil, false
+	}
+	x2, y2, ok = point()
+	return x1, y1, x2, y2, ok
 }
 
 func (p *Parser) parseWindowStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip WINDOW
-	p.skipToEndOfLine()
-	return &ast.RemStatement{BasePos: pos, Text: "WINDOW"}
+	stmt := &ast.WindowStatement{BasePos: pos}
+	if p.atStatementEnd() {
+		return stmt // plain WINDOW
+	}
+	if p.curTokenIs(lexer.TOKEN_SCREEN) {
+		stmt.IsScreen = true
+		p.nextToken()
+	}
+	var ok bool
+	if stmt.X1, stmt.Y1, stmt.X2, stmt.Y2, ok = p.parseCorners("WINDOW"); !ok {
+		return nil
+	}
+	return stmt
 }
 
 func (p *Parser) parsePaletteStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip PALETTE
 	// PALETTE with no args resets palette (emit as no-op).
-	if p.curTokenIs(lexer.TOKEN_EOL) || p.curTokenIs(lexer.TOKEN_EOF) || p.curTokenIs(lexer.TOKEN_COLON) {
+	if p.atStatementEnd() {
 		return &ast.RemStatement{BasePos: pos, Text: "PALETTE (reset)"}
 	}
 	// PALETTE index, color
@@ -149,10 +236,69 @@ func (p *Parser) parseIdentifierStatement() ast.Statement {
 			args = append(args, p.parseExpression(PREC_LOWEST))
 		}
 		return &ast.FileInputStatement{BasePos: pos, FileNum: fileNum, Variables: args, IsBinaryGet: true}
+	case "SLEEP":
+		// A variable may be named SLEEP: it is not a reserved word in Turbo BASIC.
+		if !p.peekTokenIs(lexer.TOKEN_EQ) {
+			return p.parseSleepStatement()
+		}
 	}
 
 	// Identifier — could be assignment or sub call
+	if p.peekTokenIs(lexer.TOKEN_LPAREN) || canStartExpression(p.peekToken.Type) || isStatementEnd(p.peekToken.Type) {
+		return p.parseImplicitCall(pos)
+	}
 	return p.parseAssignment(pos)
+}
+
+// parseImplicitCall parses a SUB call without CALL: "S", "S 2", "S (2), x$".
+//
+// "S (2), 3" and "A(2) = 3" start with the same tokens, so for a name followed
+// by a parenthesis the choice is made after the closing parenthesis, and an
+// array assignment is parsed here too.
+func (p *Parser) parseImplicitCall(pos ast.Position) ast.Statement {
+	name := p.curToken.Literal
+	var args []ast.Expression
+
+	if p.peekTokenIs(lexer.TOKEN_LPAREN) {
+		target := p.parseIdentifierExpression()
+		var inner []ast.Expression
+		switch t := target.(type) {
+		case *ast.ArrayAccess:
+			inner = t.Indices
+		case *ast.FunctionCall:
+			inner = t.Args
+		}
+		if p.curTokenIs(lexer.TOKEN_EQ) || len(inner) != 1 {
+			return p.parseAssignmentTo(pos, target)
+		}
+		// The parentheses belong to the first argument, which can go on after
+		// them: S (A + B) * 2, C
+		group := &ast.GroupExpr{BasePos: inner[0].Pos(), Inner: inner[0]}
+		args = append(args, p.parseInfixTail(group, PREC_LOWEST))
+		if p.curTokenIs(lexer.TOKEN_COMMA) {
+			p.nextToken()
+			args = append(args, p.parseExpressionList()...)
+		}
+	} else {
+		p.nextToken() // skip name
+		args = p.parseExpressionList()
+	}
+
+	if !p.atStatementEnd() {
+		p.addError("expected end of statement after the arguments of %s, got %s", name, lexer.TokenName(p.curToken.Type))
+		p.skipToEndOfLine()
+	}
+	return newCall(pos, name, args)
+}
+
+// newCall builds the node for a SUB call: an assignment of a FunctionCall to
+// its own name, with all three nodes at the same position.
+func newCall(pos ast.Position, name string, args []ast.Expression) ast.Statement {
+	return &ast.LetStatement{
+		BasePos: pos,
+		Name:    &ast.Identifier{BasePos: pos, Name: name},
+		Value:   &ast.FunctionCall{BasePos: pos, Name: name, Args: args},
+	}
 }
 
 // isEndBlock returns true if the current END token is a block-closing keyword
@@ -211,6 +357,17 @@ func (p *Parser) parseBlockUntil(terminators ...lexer.TokenType) []ast.Statement
 	var stmts []ast.Statement
 
 	for {
+		if p.pendingNext > 0 {
+			// A NEXT list in the last statement also closes the loop that
+			// this block belongs to.
+			for _, t := range terminators {
+				if t == lexer.TOKEN_NEXT {
+					return stmts
+				}
+			}
+			p.rejectPendingNext()
+		}
+
 		if p.curToken.Type == lexer.TOKEN_EOF {
 			break
 		}
@@ -221,11 +378,18 @@ func (p *Parser) parseBlockUntil(terminators ...lexer.TokenType) []ast.Statement
 		// A bare END (program-end statement) should be parsed normally.
 		for _, t := range terminators {
 			if p.curToken.Type == t {
+				if t == lexer.TOKEN_END && len(p.openBlocks) > 0 {
+					break // checked below
+				}
 				if t == lexer.TOKEN_END && !p.isEndBlock() {
 					break // Not a block closer — fall through to parseStatement
 				}
 				return stmts
 			}
+		}
+		// The end of this block, or of an outer one when this block has no end.
+		if p.atOpenBlockEnd() {
+			return stmts
 		}
 
 		if p.curToken.Type == lexer.TOKEN_EOL {
@@ -238,7 +402,7 @@ func (p *Parser) parseBlockUntil(terminators ...lexer.TokenType) []ast.Statement
 			continue
 		}
 
-		stmt := p.parseStatement()
+		stmt := p.parseWholeStatement()
 		if stmt != nil {
 			stmts = append(stmts, stmt)
 		}
@@ -270,57 +434,82 @@ func (p *Parser) parseTypeBlock() ast.Statement {
 	p.nextToken() // skip TYPE
 	name := p.curToken.Literal
 	p.nextToken()
-	// skip to end of line after type name
-	p.skipToEndOfLine()
+	p.expectStatementEnd(len(p.errors))
 
 	var fields []ast.TypeField
-	for !p.curTokenIs(lexer.TOKEN_EOF) {
-		if p.curTokenIs(lexer.TOKEN_EOL) {
+	for {
+		if p.curTokenIs(lexer.TOKEN_EOF) {
+			p.addErrorAt(pos, "TYPE without END TYPE")
+			break
+		}
+		// A line number before a field or END TYPE has no meaning.
+		if p.atStatementEnd() || p.curTokenIs(lexer.TOKEN_INTEGER) {
 			p.nextToken()
 			continue
 		}
+		if p.curIsMeta() {
+			p.parseMeta()
+			continue
+		}
 		if p.curTokenIs(lexer.TOKEN_END) {
-			p.nextToken() // skip END
-			// skip TYPE
-			if strings.ToUpper(p.curToken.Literal) == "TYPE" || p.curTokenIs(lexer.TOKEN_TYPE) {
-				p.nextToken()
+			if !p.peekTokenIs(lexer.TOKEN_TYPE) {
+				p.addErrorAt(pos, "TYPE without END TYPE")
+				break
 			}
+			p.nextToken() // skip END
+			p.nextToken() // skip TYPE
 			break
 		}
-		fieldName := p.curToken.Literal
+		errs := len(p.errors)
+		fieldName := p.spell(p.curToken.Literal) // a keyword is a valid field name
 		p.nextToken()
 		typeName := ""
+		var length ast.Expression
 		if p.curTokenIs(lexer.TOKEN_AS) {
 			p.nextToken() // skip AS
 			typeName = strings.ToUpper(p.curToken.Literal)
 			p.nextToken()
+			if p.curTokenIs(lexer.TOKEN_STAR) {
+				p.nextToken() // skip *
+				length = p.parseExpression(PREC_LOWEST)
+			}
+			p.expectStatementEnd(errs)
 		}
 		if fieldName != "" {
-			fields = append(fields, ast.TypeField{Name: fieldName, TypeName: typeName})
+			fields = append(fields, ast.TypeField{Name: fieldName, TypeName: typeName, Length: length})
 		}
 		p.skipToEndOfLine()
 	}
 	return &ast.TypeBlockStatement{BasePos: pos, Name: name, Fields: fields}
 }
 
+// parseFnName parses "FN name" and returns the name that the form without the
+// space has, FNname, and its type suffix. The two forms name the same function.
+func (p *Parser) parseFnName() (name, suffix string) {
+	p.nextToken() // skip FN
+	lit := "FN" + p.curToken.Literal
+	name = strings.TrimRight(lit, "%&!#$")
+	suffix = lit[len(name):]
+	// Use the spelling of the first use, as nextToken does.
+	key := strings.ToUpper(name)
+	if first, ok := p.spelling[key]; ok {
+		name = first
+	} else {
+		p.spelling[key] = name
+	}
+	p.nextToken() // skip name
+	return name, suffix
+}
+
 // parseFnAssign parses FN name = expr (return value assignment inside a DEF FN block)
 // or FN name(args) as a standalone call (discard return value).
 func (p *Parser) parseFnAssign() ast.Statement {
 	pos := p.curPos()
-	p.nextToken() // skip FN
-	name := p.curToken.Literal
-	// Strip type suffix if present (FNname$ etc.)
-	if len(name) > 0 {
-		last := name[len(name)-1]
-		if last == '$' || last == '%' || last == '!' || last == '#' || last == '&' {
-			name = name[:len(name)-1]
-		}
-	}
-	p.nextToken() // skip name
+	name, suffix := p.parseFnName()
 	if p.curTokenIs(lexer.TOKEN_EQ) {
 		p.nextToken() // skip =
 		val := p.parseExpression(PREC_LOWEST)
-		return &ast.FnAssignStatement{BasePos: pos, Name: name, Value: val}
+		return &ast.FnAssignStatement{BasePos: pos, Name: name[len("FN"):], Value: val}
 	}
 	// FN name(args) as a standalone call — use LetStatement with a dummy target
 	var args []ast.Expression
@@ -331,27 +520,22 @@ func (p *Parser) parseFnAssign() ast.Statement {
 			p.nextToken()
 		}
 	}
-	call := &ast.FnCallExpression{BasePos: pos, Name: name, Args: args}
+	call := &ast.FunctionCall{BasePos: pos, Name: name + suffix, Args: args}
 	return &ast.LetStatement{
 		BasePos: pos,
-		Name:    &ast.Identifier{BasePos: pos, Name: "_fn_" + name},
+		Name:    &ast.Identifier{BasePos: pos, Name: "_fn_" + name[len("FN"):], TypeSuffix: suffix},
 		Value:   call,
 	}
 }
 
-// parseFnCallExpression parses FN name(args) in an expression context.
+// parseFnCallExpression parses FN name(args) in an expression context. The
+// result is the same as for FNname(args).
 func (p *Parser) parseFnCallExpression() ast.Expression {
 	pos := p.curPos()
-	p.nextToken() // skip FN
-	name := p.curToken.Literal
-	// Strip type suffix if present (FNname$ etc.)
-	if len(name) > 0 {
-		last := name[len(name)-1]
-		if last == '$' || last == '%' || last == '!' || last == '#' || last == '&' {
-			name = name[:len(name)-1]
-		}
+	name, suffix := p.parseFnName()
+	if !p.curTokenIs(lexer.TOKEN_LPAREN) {
+		return &ast.Identifier{BasePos: pos, Name: name, TypeSuffix: suffix}
 	}
-	p.nextToken()
 	var args []ast.Expression
 	if p.curTokenIs(lexer.TOKEN_LPAREN) {
 		p.nextToken()
@@ -360,7 +544,7 @@ func (p *Parser) parseFnCallExpression() ast.Expression {
 			p.nextToken()
 		}
 	}
-	return &ast.FnCallExpression{BasePos: pos, Name: name, Args: args}
+	return &ast.FunctionCall{BasePos: pos, Name: name + suffix, Args: args}
 }
 
 // parsePokeStatement parses POKE address, value.
@@ -388,29 +572,16 @@ func (p *Parser) parseClsStatement() ast.Statement {
 func (p *Parser) parseLocateStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip LOCATE
-	row := p.parseExpression(PREC_LOWEST)
-	var col ast.Expression
-	if p.curTokenIs(lexer.TOKEN_COMMA) {
-		p.nextToken()
-		col = p.parseExpression(PREC_LOWEST)
-	}
-	return &ast.LocateStatement{BasePos: pos, Row: row, Col: col}
+	// row, col, cursor, start, stop: the shape of the cursor is ignored.
+	args := p.parseOptionalArgs(5)
+	return &ast.LocateStatement{BasePos: pos, Row: args[0], Col: args[1]}
 }
 
 func (p *Parser) parseColorStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip COLOR
-	fg := p.parseExpression(PREC_LOWEST)
-	var bg, border ast.Expression
-	if p.curTokenIs(lexer.TOKEN_COMMA) {
-		p.nextToken()
-		bg = p.parseExpression(PREC_LOWEST)
-	}
-	if p.curTokenIs(lexer.TOKEN_COMMA) {
-		p.nextToken()
-		border = p.parseExpression(PREC_LOWEST)
-	}
-	return &ast.ColorStatement{BasePos: pos, Foreground: fg, Background: bg, Border: border}
+	args := p.parseOptionalArgs(3)
+	return &ast.ColorStatement{BasePos: pos, Foreground: args[0], Background: args[1], Border: args[2]}
 }
 
 func (p *Parser) parseSoundStatement() ast.Statement {
@@ -439,7 +610,10 @@ func (p *Parser) parsePlayDrawStatement(keyword string) ast.Statement {
 func (p *Parser) parseScreenStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip SCREEN
-	mode := p.parseExpression(PREC_LOWEST)
+	var mode ast.Expression
+	if !p.atStatementEnd() {
+		mode = p.parseExpression(PREC_LOWEST)
+	}
 	var cs, ap, vp ast.Expression
 	if p.curTokenIs(lexer.TOKEN_COMMA) {
 		p.nextToken()
@@ -504,17 +678,44 @@ func (p *Parser) parseScopeStatement() ast.Statement {
 	modifier := strings.ToUpper(p.curToken.Literal)
 	p.nextToken()
 
-	var vars []string
-	for {
-		vars = append(vars, p.curToken.Literal)
+	isShared := false
+	if modifier == "COMMON" && p.curTokenIs(lexer.TOKEN_SHARED) {
+		isShared = true
 		p.nextToken()
+	}
+
+	var vars []string
+	var isArray []bool
+	var decls []ast.DimDecl
+	for {
+		decl := p.parseDeclName()
+		// Empty parentheses mark an array: SHARED A(). Only STATIC creates the
+		// array, STATIC A(5), so only STATIC has bounds.
+		array := p.curTokenIs(lexer.TOKEN_LPAREN) && p.peekTokenIs(lexer.TOKEN_RPAREN)
+		if array {
+			p.nextToken()
+			p.nextToken()
+		} else if modifier == "STATIC" {
+			p.parseBounds(&decl)
+			array = len(decl.Dimensions) > 0
+		}
+		p.parseAsType(&decl)
+		name := decl.Name + decl.TypeSuffix
+		if modifier == "SHARED" && decl.ElementType == "" {
+			p.shareRecord(name)
+		} else {
+			p.declareRecord(name, decl.ElementType, array)
+		}
+		vars = append(vars, name)
+		isArray = append(isArray, array)
+		decls = append(decls, decl)
 		if !p.curTokenIs(lexer.TOKEN_COMMA) {
 			break
 		}
 		p.nextToken()
 	}
 
-	return &ast.ScopeStatement{BasePos: pos, Modifier: modifier, Variables: vars}
+	return &ast.ScopeStatement{BasePos: pos, Modifier: modifier, Variables: vars, IsArray: isArray, IsShared: isShared, Decls: decls}
 }
 
 func (p *Parser) parseCallStatement() ast.Statement {
@@ -533,18 +734,14 @@ func (p *Parser) parseCallStatement() ast.Statement {
 		}
 	}
 
-	return &ast.LetStatement{
-		BasePos: pos,
-		Name:    &ast.Identifier{BasePos: pos, Name: name},
-		Value:   &ast.FunctionCall{BasePos: pos, Name: name, Args: args},
-	}
+	return newCall(pos, name, args)
 }
 
 func (p *Parser) parseRandomizeStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip RANDOMIZE
 	var seed ast.Expression
-	if !p.curTokenIs(lexer.TOKEN_EOL) && !p.curTokenIs(lexer.TOKEN_EOF) && !p.curTokenIs(lexer.TOKEN_COLON) {
+	if !p.atStatementEnd() {
 		seed = p.parseExpression(PREC_LOWEST)
 	}
 	return &ast.RandomizeStatement{
@@ -578,11 +775,7 @@ func (p *Parser) parsePsetStatement() ast.Statement {
 		p.nextToken()
 	}
 
-	var color ast.Expression
-	if p.curTokenIs(lexer.TOKEN_COMMA) {
-		p.nextToken()
-		color = p.parseExpression(PREC_LOWEST)
-	}
+	color := p.parseOptionalGraphicsArg()
 
 	return &ast.PsetStatement{BasePos: pos, X: x, Y: y, Color: color, IsStep: isStep, IsPreset: isPreset}
 }
@@ -591,6 +784,10 @@ func (p *Parser) parseCircleStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip CIRCLE
 
+	isStep := p.curTokenIs(lexer.TOKEN_STEP)
+	if isStep {
+		p.nextToken()
+	}
 	if p.curTokenIs(lexer.TOKEN_LPAREN) {
 		p.nextToken()
 	}
@@ -608,36 +805,21 @@ func (p *Parser) parseCircleStatement() ast.Statement {
 	}
 	radius := p.parseExpression(PREC_LOWEST)
 
-	var color, start, end, aspect ast.Expression
-	if p.curTokenIs(lexer.TOKEN_COMMA) {
-		p.nextToken()
-		if !p.curTokenIs(lexer.TOKEN_COMMA) {
-			color = p.parseExpression(PREC_LOWEST)
-		}
-	}
-	if p.curTokenIs(lexer.TOKEN_COMMA) {
-		p.nextToken()
-		if !p.curTokenIs(lexer.TOKEN_COMMA) {
-			start = p.parseExpression(PREC_LOWEST)
-		}
-	}
-	if p.curTokenIs(lexer.TOKEN_COMMA) {
-		p.nextToken()
-		if !p.curTokenIs(lexer.TOKEN_COMMA) {
-			end = p.parseExpression(PREC_LOWEST)
-		}
-	}
-	if p.curTokenIs(lexer.TOKEN_COMMA) {
-		p.nextToken()
-		aspect = p.parseExpression(PREC_LOWEST)
-	}
+	color := p.parseOptionalGraphicsArg()
+	start := p.parseOptionalGraphicsArg()
+	end := p.parseOptionalGraphicsArg()
+	aspect := p.parseOptionalGraphicsArg()
 
-	return &ast.CircleStmt{BasePos: pos, X: x, Y: y, Radius: radius, Color: color, Start: start, End: end, Aspect: aspect}
+	return &ast.CircleStmt{BasePos: pos, X: x, Y: y, Radius: radius, Color: color, Start: start, End: end, Aspect: aspect, IsStep: isStep}
 }
 
 func (p *Parser) parsePaintStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip PAINT
+	isStep := p.curTokenIs(lexer.TOKEN_STEP)
+	if isStep {
+		p.nextToken()
+	}
 	if p.curTokenIs(lexer.TOKEN_LPAREN) {
 		p.nextToken()
 	}
@@ -649,16 +831,7 @@ func (p *Parser) parsePaintStatement() ast.Statement {
 	if p.curTokenIs(lexer.TOKEN_RPAREN) {
 		p.nextToken()
 	}
-	var fill, border ast.Expression
-	if p.curTokenIs(lexer.TOKEN_COMMA) {
-		p.nextToken()
-		if !p.curTokenIs(lexer.TOKEN_COMMA) {
-			fill = p.parseExpression(PREC_LOWEST)
-		}
-	}
-	if p.curTokenIs(lexer.TOKEN_COMMA) {
-		p.nextToken()
-		border = p.parseExpression(PREC_LOWEST)
-	}
-	return &ast.PaintStmt{BasePos: pos, X: x, Y: y, FillColor: fill, BorderColor: border}
+	fill := p.parseOptionalGraphicsArg()
+	border := p.parseOptionalGraphicsArg()
+	return &ast.PaintStmt{BasePos: pos, X: x, Y: y, FillColor: fill, BorderColor: border, IsStep: isStep}
 }

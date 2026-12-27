@@ -20,7 +20,7 @@ import (
 // statement kind has non-trivial output it delegates to a dedicated emit*()
 // method; trivial cases (END, BEEP, …) are inlined in the switch.
 //
-// Statements that have no meaningful Go equivalent (POKE, CLEAR, ON ERROR,
+// Statements that have no meaningful Go equivalent (POKE, CLEAR,
 // unsupported file I/O) emit a comment or a no-op so the generated file still
 // compiles.  The "default" branch at the bottom is a safety net that emits a
 // TODO comment for any node type that was added to the parser but not yet
@@ -57,7 +57,13 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 	if stmt == nil {
 		return
 	}
+	if g.trapping && g.canTrap(stmt) {
+		g.emitTrap(func() { g.emitStatement(stmt) })
+		return
+	}
 	switch s := stmt.(type) {
+	case *goStatement:
+		g.writeLine(s.code)
 	case *ast.PrintStatement:
 		g.emitPrint(s)
 	case *ast.LetStatement:
@@ -95,12 +101,15 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 		g.emitRestore(s)
 	case *ast.EndStatement:
 		g.imports["os"] = true
+		g.writeLine("rt.RestoreTerminal()")
 		g.writeLine("os.Exit(0)")
 	case *ast.StopStatement:
 		g.imports["os"] = true
+		g.writeLine("rt.RestoreTerminal()")
 		g.writeLine("os.Exit(0) // STOP")
 	case *ast.SystemStatement:
 		g.imports["os"] = true
+		g.writeLine("rt.RestoreTerminal()")
 		g.writeLine("os.Exit(0) // SYSTEM")
 	case *ast.LineNumberStatement:
 		g.emitLineNumber(s)
@@ -112,6 +121,10 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 		g.emitExit(s)
 	case *ast.SwapStatement:
 		g.emitSwap(s)
+	case *ast.MidAssignStatement:
+		g.emitMidAssign(s)
+	case *ast.DelayStatement:
+		g.emitDelay(s)
 	case *ast.IncrStatement:
 		g.emitIncr(s)
 	case *ast.DecrStatement:
@@ -122,6 +135,7 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 		g.writeLinef("// %s (handled at compile time)", s.Type)
 	case *ast.ScopeStatement:
 		g.writeLinef("// %s %s", s.Modifier, strings.Join(s.Variables, ", "))
+		g.emitDim(&ast.DimStatement{BasePos: s.BasePos, Declarations: arrayDecls(s)})
 	case *ast.EraseStatement:
 		g.emitErase(s)
 	case *ast.BeepStatement:
@@ -149,30 +163,29 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 	case *ast.SeekStatement:
 		g.emitSeek(s)
 	case *ast.KillStatement:
-		g.imports["os"] = true
-		g.writeLinef("os.Remove(%s) // KILL", g.emitExpr(s.Filename))
+		g.emitChecked(fmt.Sprintf("rt.Kill(%s)", g.emitExpr(s.Filename)))
 	case *ast.NameStatement:
-		g.imports["os"] = true
-		g.writeLinef("os.Rename(%s, %s) // NAME ... AS ...", g.emitExpr(s.OldName), g.emitExpr(s.NewName))
+		g.emitChecked(fmt.Sprintf("rt.RenameFile(%s, %s)", g.emitExpr(s.OldName), g.emitExpr(s.NewName)))
 	case *ast.ChdirStatement:
 		g.imports["os"] = true
-		g.writeLinef("os.Chdir(%s) // CHDIR", g.emitExpr(s.Path))
+		g.emitChecked(fmt.Sprintf("rt.PathError(os.Chdir(%s))", g.emitExpr(s.Path)))
 	case *ast.MkdirStatement:
 		g.imports["os"] = true
-		g.writeLinef("os.Mkdir(%s, 0755) // MKDIR", g.emitExpr(s.Path))
+		g.emitChecked(fmt.Sprintf("rt.PathError(os.Mkdir(%s, 0755))", g.emitExpr(s.Path)))
 	case *ast.RmdirStatement:
-		g.imports["os"] = true
-		g.writeLinef("os.Remove(%s) // RMDIR", g.emitExpr(s.Path))
+		g.emitChecked(fmt.Sprintf("rt.Rmdir(%s)", g.emitExpr(s.Path)))
 	case *ast.LocateStatement:
 		g.emitLocate(s)
 	case *ast.ClsStatement:
 		if s.Mode != nil {
 			g.writeLinef("rt.Cls(int(%s))", g.emitExpr(s.Mode))
 		} else {
-			g.writeLine("rt.Cls(0)")
+			g.writeLine("rt.Cls(-1)") // not CLS 0: a graphics viewport limits it
 		}
 	case *ast.ScreenStatement:
-		g.writeLinef("rt.ScreenMode(int(%s))", g.emitExpr(s.Mode))
+		if s.Mode != nil { // SCREEN without a mode keeps the current one
+			g.writeLinef("rt.ScreenMode(int(%s))", g.emitExpr(s.Mode))
+		}
 	case *ast.PaletteStatement:
 		g.writeLinef("rt.PaletteRemap(int(%s), int(%s))", g.emitExpr(s.Index), g.emitExpr(s.Color))
 	case *ast.ColorStatement:
@@ -193,16 +206,10 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 		g.emitGraphicsPut(s)
 	case *ast.ViewStatement:
 		g.emitView(s)
+	case *ast.WindowStatement:
+		g.emitWindow(s)
 	case *ast.OnErrorGotoStatement:
-		g.needErrState = true
-		if s.Target == "0" || s.Target == "" {
-			g.writeLine("errState.SetHandler(\"\") // ON ERROR GOTO 0 — disable error trapping")
-			g.onErrorLabel = ""
-		} else {
-			lbl := g.labelName(s.Target)
-			g.writeLinef("errState.SetHandler(\"%s\") // ON ERROR GOTO %s", lbl, s.Target)
-			g.onErrorLabel = lbl
-		}
+		g.emitOnError(s)
 	case *ast.OnComputedGotoStatement:
 		g.emitOnComputedGoto(s)
 	case *ast.OnComputedGosubStatement:
@@ -211,90 +218,55 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 		g.writeLinef("_ = %s; _ = %s // POKE (no-op in transpiled code)", g.emitExpr(s.Address), g.emitExpr(s.Value))
 	case *ast.ConstStatement:
 		name := mangleName(s.Name)
+		if g.gosubs != nil && g.gosubs.consts[name] {
+			g.writeLinef("// CONST %s (declared at the top)", s.Name)
+			return
+		}
 		val := g.emitExpr(s.Value)
 		if g.constNames[name] {
 			// Promoted to package level — use assignment form with type cast.
-			goT := g.goTypeForIdent(s.Name)
+			goT := g.constType(s)
 			if goT == "string" {
 				g.writeLinef("%s = %s // CONST", name, val)
 			} else {
-				g.writeLinef("%s = %s(%s) // CONST", name, goT, val)
+				g.writeLinef("%s = %s // CONST", name, g.convertTo(goT, val, s.Value))
 			}
 		} else {
-			g.writeLinef("%s := %s // CONST", name, val)
+			goT := g.constType(s)
+			g.use(name, goT)
+			if conv := g.convertTo(goT, val, s.Value); strings.HasPrefix(conv, "rt.") {
+				val = conv
+			}
+			g.writeLinef("%s = %s // CONST", name, val)
 		}
 	case *ast.ClearStatement:
-		// CLEAR resets all numeric variables to 0 and string variables to "".
-		// Emit an assignment to the zero value for every hoisted variable.
-		for _, hv := range g.hoistedVars {
-			switch hv.typ {
-			case "string":
-				g.writeLinef("%s = \"\"", hv.name)
-			default:
-				g.writeLinef("%s = 0", hv.name)
-			}
-		}
-		// Also reset any package-level (SHARED) variables.
-		for _, pv := range g.packageVars {
-			switch pv.typ {
-			case "string":
-				g.writeLinef("%s = \"\"", pv.name)
-			default:
-				g.writeLinef("%s = 0", pv.name)
-			}
-		}
-		if len(g.hoistedVars) == 0 && len(g.packageVars) == 0 {
-			g.writeLine("// CLEAR — no variables to reset")
-		}
+		// CLEAR resets all variables, also those that the generator has not
+		// seen yet: bodyCode replaces the mark.
+		g.buf.WriteString(clearMark)
 	case *ast.TypeBlockStatement:
 		g.emitTypeBlock(s)
 	case *ast.FnAssignStatement:
 		if g.inDefFn {
-			g.writeLinef("return %s(%s)", g.defFnReturnType, g.emitExpr(s.Value))
+			g.writeLinef("%s = %s", g.funcRetVar, g.convertTo(g.funcRetType, g.emitExpr(s.Value), s.Value))
 		} else {
 			g.writeLinef("_fn_%s = %s", mangleName(s.Name), g.emitExpr(s.Value))
 		}
 	case *ast.FieldAssignStatement:
 		// Struct/TYPE field assignment: obj.Field = value
-		g.writeLinef("%s.%s = %s", g.emitExpr(s.Object), mangleName(s.Field), g.emitExpr(s.Value))
-	case *ast.ResumeStatement:
-		g.needErrState = true
-		switch s.Type {
-		case "NEXT":
-			g.writeLine("errState.ClearError() // RESUME NEXT — clear error and continue")
-		case "":
-			// RESUME (bare): clear error and jump back to the label saved when the error
-			// was caught. errState.ResumeLabel is set by the ON ERROR GOTO handler.
-			g.writeLine("errState.ClearError()")
-			g.writeLine("if errState.ResumeLabel != \"\" {")
-			g.indent++
-			g.writeLine("panic(\"RESUME: cannot jump to \" + errState.ResumeLabel + \" (runtime goto not supported)\")")
-			g.indent--
-			g.writeLine("}")
-		default:
-			// RESUME <label> — clear error and jump to label
-			g.writeLine("errState.ClearError()")
-			g.writeLinef("goto %s", g.labelName(s.Type))
+		field := &ast.FieldAccessExpression{BasePos: s.BasePos, Object: s.Object, Field: s.Field}
+		target, val, goT := g.emitExpr(field), g.emitExpr(s.Value), g.goTypeForExpr(field)
+		if !g.isRecordCopy(s.BasePos.Line, goT, s.Value) {
+			val = g.convertTo(goT, val, s.Value)
 		}
+		g.writeLinef("%s = %s", target, val)
+	case *ast.ResumeStatement:
+		g.emitResume(s)
 	case *ast.PlayStatement:
 		g.writeLinef("rt.Play(%s)", g.emitExpr(s.CommandString))
 	case *ast.SoundStatement:
 		g.writeLinef("rt.Sound(float64(%s), float64(%s))", g.emitExpr(s.Frequency), g.emitExpr(s.Duration))
 	case *ast.ErrorStatement:
-		// ERROR n simulates a runtime error with code n.
-		// TriggerError panics if no handler is active, or stores the error for
-		// the ON ERROR GOTO handler to examine via ERR/ERL.
-		g.needErrState = true
-		if g.onErrorLabel != "" && g.inGosub() && !g.gosubs.current.hasGoLabel(g, g.onErrorLabel) {
-			// The handler is outside the subroutine: goto cannot leave a closure.
-			g.writeLinef("if _berr := errState.TriggerError(int(%s), 0); _berr != nil { panic(_berr) }",
-				g.emitExpr(s.Code))
-		} else if g.onErrorLabel != "" {
-			g.writeLinef("if _berr := errState.TriggerError(int(%s), 0); _berr != nil { goto %s }",
-				g.emitExpr(s.Code), g.onErrorLabel)
-		} else {
-			g.writeLinef("errState.TriggerError(int(%s), 0)", g.emitExpr(s.Code))
-		}
+		g.emitRaise(fmt.Sprintf("int(%s)", g.emitExpr(s.Code)))
 
 	case *ast.OnEventGosubStatement:
 		g.writeLinef("// ON %s GOSUB %s (event-driven callbacks not yet supported)", s.EventType, s.Target)
@@ -314,108 +286,119 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 }
 
 // ---------------------------------------------------------------------------
-// PRINT — control flow / output mapping from BASIC to Go
+// PRINT — one call of rt.Out, which knows the column, for each item and separator
 //
-// BASIC's PRINT statement is richer than a plain fmt.Println() call because it
-// supports three distinct output modes controlled by the separator characters
-// between expressions:
+//	PRINT A; B      → rt.Out.Item(A), rt.Out.Item(B), rt.Out.Newline()
+//	PRINT A, B      → rt.Out.Comma() between the items: the next print zone
+//	PRINT TAB(n)    → rt.Out.Tab(n)
+//	PRINT USING f$; → rt.Out.Item(rt.PrintUsing(f, values))
+//	PRINT A;        → no rt.Out.Newline()
 //
-//	PRINT A; B      → semicolon: concatenate values with no spacing
-//	                  → fmt.Print(A, B) / fmt.Println(A, B)
-//
-//	PRINT A, B      → comma: "zone" or column-tabbing output.  Each comma
-//	                  advances to the next 14-character print zone.
-//	                  → rt.PrintZone() from the runtime package
-//
-//	PRINT USING f$; → formatted output with a format template.
-//	                  → rt.PrintUsing() from the runtime package
-//
-// A trailing semicolon suppresses the newline (PRINT A;), mapping to
-// fmt.Print() instead of fmt.Println().
-//
-// This illustrates a general challenge in transpilation: a single source
-// keyword may need to be mapped to several different target constructs
-// depending on its runtime-determined arguments.
+// PRINT # makes the same calls on the Printer of the file.
 // ---------------------------------------------------------------------------
 
 func (g *CodeGenerator) emitPrint(s *ast.PrintStatement) {
-	// PRINT USING
-	if s.Format != nil {
-		g.emitPrintUsing(s)
-		return
-	}
-
-	// No expressions: just println.
-	if len(s.Expressions) == 0 {
-		g.writeLine("fmt.Println()")
-		return
-	}
-
-	// Check if we have comma separators (zone printing).
-	hasComma := false
-	for _, sep := range s.Separators {
-		if sep == "," {
-			hasComma = true
-			break
+	if s.IsWrite {
+		args := make([]string, 0, len(s.Expressions))
+		for _, expr := range s.Expressions {
+			args = append(args, g.emitPrintable(expr))
 		}
-	}
-
-	if hasComma {
-		// Zone-based printing: use rt.PrintZone.
-		g.writeLine("{")
-		g.indent++
-		g.writeLine("col_ := 0")
-		g.writeLine("out_ := \"\"")
-		for i, expr := range s.Expressions {
-			val := g.emitExpr(expr)
-			sep := ""
-			if i < len(s.Separators) {
-				sep = s.Separators[i]
-			}
-			if sep == "," {
-				g.writeLinef("{ s_, c_ := rt.PrintZone(col_, fmt.Sprint(%s)); out_ += s_; col_ = c_ }", val)
-			} else {
-				g.writeLinef("{ v_ := fmt.Sprint(%s); out_ += v_; col_ += len(v_) }", val)
-			}
-		}
-		if s.HasTrailingSep {
-			g.writeLine("fmt.Print(out_)")
-		} else {
-			g.writeLine("fmt.Println(out_)")
-		}
-		g.indent--
-		g.writeLine("}")
+		g.writeLinef("rt.Out.Write(%s)", strings.Join(args, ", "))
 		return
 	}
+	g.emitPrintItems("rt.Out", s.Format, s.Expressions, s.Separators, s.HasTrailingSep)
+}
 
-	// Semicolons or no separator: concatenate values.
-	if len(s.Expressions) == 1 && !s.HasTrailingSep {
-		g.writeLinef("fmt.Println(%s)", g.emitExpr(s.Expressions[0]))
-		return
-	}
-
-	parts := make([]string, 0, len(s.Expressions))
-	for _, expr := range s.Expressions {
-		parts = append(parts, g.emitExpr(expr))
-	}
-
-	if s.HasTrailingSep {
-		g.writeLinef("fmt.Print(%s)", strings.Join(parts, ", "))
+// emitPrintItems emits the calls of PRINT and PRINT # on the Printer out.
+func (g *CodeGenerator) emitPrintItems(out string, format ast.Expression, items []ast.Expression, seps []string, trailingSep bool) {
+	if format != nil {
+		args := make([]string, 0, len(items))
+		for _, expr := range items {
+			args = append(args, g.emitExpr(expr))
+		}
+		g.writeLinef("%s.Item(rt.PrintUsing(%s, []interface{}{%s}))", out, g.emitExpr(format), strings.Join(args, ", "))
 	} else {
-		g.writeLinef("fmt.Println(%s)", strings.Join(parts, ", "))
+		for i, expr := range items {
+			g.emitPrintItem(out, expr)
+			if i < len(seps) && seps[i] == "," {
+				g.writeLinef("%s.Comma()", out)
+			}
+		}
+	}
+	if !trailingSep {
+		g.writeLinef("%s.Newline()", out)
 	}
 }
 
-func (g *CodeGenerator) emitPrintUsing(s *ast.PrintStatement) {
-	formatExpr := g.emitExpr(s.Format)
-	args := make([]string, 0, len(s.Expressions))
-	for _, expr := range s.Expressions {
-		args = append(args, g.emitExpr(expr))
+func (g *CodeGenerator) emitPrintItem(out string, expr ast.Expression) {
+	switch e := expr.(type) {
+	case *ast.StringLiteral:
+		if e.Value == "" {
+			return
+		}
+	case *ast.FunctionCall:
+		if len(e.Args) != 1 {
+			break
+		}
+		switch strings.ToUpper(e.Name) {
+		case "TAB":
+			g.writeLinef("%s.Tab(int(%s))", out, g.emitExpr(e.Args[0]))
+			return
+		case "SPC":
+			g.writeLinef("%s.Spc(int(%s))", out, g.emitExpr(e.Args[0]))
+			return
+		}
 	}
-	g.writeLinef("fmt.Print(rt.PrintUsing(%s, []interface{}{%s}))", formatExpr, strings.Join(args, ", "))
-	if !s.HasTrailingSep {
-		g.writeLine("fmt.Println()")
+	g.writeLinef("%s.Item(%s)", out, g.emitPrintable(expr))
+}
+
+// emitPrintable emits expr for the runtime functions that choose the text of a
+// number by its Go type: float32 is SINGLE and float64 is DOUBLE.
+func (g *CodeGenerator) emitPrintable(expr ast.Expression) string {
+	val := g.emitExpr(expr)
+	goType := g.goTypeForExpr(expr)
+	if isRecordType(goType) {
+		g.fail(expr.Pos().Line, "type mismatch: a record cannot be used as a value")
 	}
+	if goType == "float64" && !g.isDouble(expr) {
+		return "float32(" + val + ")"
+	}
+	if onlyLiterals(expr) && (goType == "float32" || goType == "float64") {
+		return goType + "(" + val + ")" // an untyped constant can be an int
+	}
+	return val
+}
+
+// isDouble reports whether BASIC calculates expr as DOUBLE. For goTypeForExpr
+// all results of / and ^ on integers and of the math functions are float64, but
+// in BASIC they are SINGLE if no operand is DOUBLE. LONG counts as DOUBLE here,
+// because a SINGLE cannot hold all its digits.
+func (g *CodeGenerator) isDouble(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.GroupExpr:
+		return g.isDouble(e.Inner)
+	case *ast.UnaryExpr:
+		return g.isDouble(e.Operand)
+	case *ast.BinaryExpr:
+		switch e.Operator {
+		case "+", "-", "*", "/", "^":
+			return g.isDouble(e.Left) || g.isDouble(e.Right)
+		}
+	case *ast.Identifier:
+		if strings.EqualFold(e.Name+e.TypeSuffix, "TIMER") {
+			return false
+		}
+	case *ast.FunctionCall:
+		switch strings.ToUpper(e.Name) {
+		case "TIMER":
+			return false
+		case "ABS", "SGN", "INT", "FIX", "CEIL", "SQR", "EXP", "EXP2", "EXP10",
+			"LOG", "LOG2", "LOG10", "SIN", "COS", "TAN", "ATN":
+			return len(e.Args) > 0 && g.isDouble(e.Args[0])
+		}
+	}
+	t := g.goTypeForExpr(expr)
+	return t == "float64" || t == "int32"
 }
 
 // ---------------------------------------------------------------------------
@@ -425,9 +408,16 @@ func (g *CodeGenerator) emitPrintUsing(s *ast.PrintStatement) {
 func (g *CodeGenerator) emitLet(s *ast.LetStatement) {
 	upperName := strings.ToUpper(s.Name.Name)
 
-	// Inside a multi-line DEF FN, assignments to the function name become return statements.
-	if g.inDefFn && strings.EqualFold(s.Name.Name+s.Name.TypeSuffix, g.defFnName) {
-		g.writeLinef("return %s(%s)", g.defFnReturnType, g.emitExpr(s.Value))
+	// An assignment to the name of the current function sets its result. The
+	// value of a CALL statement (see below) has the position of the name.
+	fc, isCall := s.Value.(*ast.FunctionCall)
+	isCall = isCall && strings.EqualFold(fc.Name, s.Name.Name) && fc.BasePos == s.Name.BasePos
+	if !isCall && g.isResultVar(s.Name) {
+		if g.funcRetType == "string" {
+			g.writeLinef("%s = %s", g.funcRetVar, g.emitExpr(s.Value))
+		} else {
+			g.writeLinef("%s = %s", g.funcRetVar, g.convertTo(g.funcRetType, g.emitExpr(s.Value), s.Value))
+		}
 		return
 	}
 
@@ -441,66 +431,41 @@ func (g *CodeGenerator) emitLet(s *ast.LetStatement) {
 				args = append(args, g.emitExpr(a))
 			}
 			// Apply coercion (including by-ref pointer wrapping) for SUB/FUNCTION calls.
+			var copies []refCopy
 			if g.program != nil && g.subFuncNames[strings.ToUpper(fc.Name)] {
-				args = g.coerceCallArgs(fc, args)
+				args, copies = g.coerceCallArgs(fc, args)
 			}
-			g.writeLinef("%s(%s)", mangleName(fc.Name), strings.Join(args, ", "))
+			g.writeLine(g.wrapCall(fc.Name, args, copies))
 			return
 		}
 	}
 
 	name := mangleName(s.Name.Name + s.Name.TypeSuffix)
-	goT := g.goTypeForIdent(s.Name.Name + s.Name.TypeSuffix)
+	goT := g.scalarType(s.Name.Name + s.Name.TypeSuffix)
 
 	// For string type, don't wrap with a type cast (Go doesn't allow string(expr)
 	// on non-byte-slice values; string concatenation and fmt.Sprint handle coercion).
-	if goT == "string" {
+	// A record is copied: Go copies structs by value, as BASIC does.
+	if g.isRecordCopy(s.BasePos.Line, goT, s.Value) || goT == "string" {
 		val := g.emitExpr(s.Value)
 		if g.paramsByRef[name] {
 			g.writeLinef("*%s = %s", name, val)
 			return
 		}
-		if !g.declared[name] {
-			g.declared[name] = true
-			g.writeLinef("var %s string = %s", name, val)
-		} else {
-			g.writeLinef("%s = %s", name, val)
-		}
+		g.use(name, goT)
+		g.writeLinef("%s = %s", name, val)
 		return
 	}
 
 	val := g.emitExpr(s.Value)
 	if g.paramsByRef[name] {
-		g.writeLinef("*%s = %s(%s)", name, goT, val)
+		g.writeLinef("*%s = %s", name, g.convertTo(goT, val, s.Value))
 		return
 	}
-	if !g.declared[name] {
-		g.declared[name] = true
-		// Cast the value to the variable's type to handle mismatches between
-		// BASIC's implicit coercions and Go's strict typing.
-		g.writeLinef("var %s %s = %s(%s)", name, goT, goT, val)
-	} else {
-		// Use the hoisted/package type if available — it reflects the DIM/AS declaration
-		// and may differ from the suffix-based inference returned by goTypeForIdent.
-		castT := goT
-		if ht, ok := g.hoistedTypes[name]; ok {
-			castT = ht
-		} else if g.sharedVars[name] {
-			// For package-level variables, find the declared type.
-			for _, pv := range g.packageVars {
-				if pv.name == name {
-					// Strip array prefix for assignment cast
-					t := pv.typ
-					for strings.HasPrefix(t, "[]") {
-						t = t[2:]
-					}
-					castT = t
-					break
-				}
-			}
-		}
-		g.writeLinef("%s = %s(%s)", name, castT, val)
-	}
+	g.use(name, goT)
+	// Cast the value to the variable's type to handle mismatches between
+	// BASIC's implicit coercions and Go's strict typing.
+	g.writeLinef("%s = %s", name, g.convertTo(goT, val, s.Value))
 }
 
 // ---------------------------------------------------------------------------
@@ -522,26 +487,14 @@ func (g *CodeGenerator) emitRandomize(s *ast.RandomizeStatement) {
 // ---------------------------------------------------------------------------
 
 func (g *CodeGenerator) emitArrayAssignment(s *ast.ArrayAssignment) {
-	arrName := mangleName(s.Array.Name + s.Array.TypeSuffix)
-	indices := make([]string, 0, len(s.Array.Indices))
-	for _, idx := range s.Array.Indices {
-		indices = append(indices, g.emitExpr(idx))
-	}
-	val := g.emitExpr(s.Value)
-
+	arrName := g.useArray(s.Array.Name+s.Array.TypeSuffix, len(s.Array.Indices))
+	index := g.indexCode(arrName, s.Array.Indices)
 	// Cast value to the array element type to prevent Go type mismatches.
-	elemType := g.goTypeForIdent(s.Array.Name + s.Array.TypeSuffix)
-	if len(indices) == 1 {
-		g.writeLinef("%s[int(%s)] = %s(%s)", arrName, indices[0], elemType, val)
-	} else {
-		// Multi-dimensional: emit chained bracket access for assignment.
-		var accessBuf strings.Builder
-		accessBuf.WriteString(arrName)
-		for _, idx := range indices {
-			accessBuf.WriteString(fmt.Sprintf("[int(%s)]", idx))
-		}
-		g.writeLinef("%s = %s(%s)", accessBuf.String(), elemType, val)
+	elemType, val := g.arrayElemType(s.Array.Name+s.Array.TypeSuffix), g.emitExpr(s.Value)
+	if !g.isRecordCopy(s.BasePos.Line, elemType, s.Value) {
+		val = g.convertTo(elemType, val, s.Value)
 	}
+	g.writeLinef("%s%s = %s", arrName, index, val)
 }
 
 // ---------------------------------------------------------------------------
@@ -554,24 +507,34 @@ func (g *CodeGenerator) emitSwap(s *ast.SwapStatement) {
 	g.writeLinef("%s, %s = %s, %s", a, b, b, a)
 }
 
-func (g *CodeGenerator) emitIncr(s *ast.IncrStatement) {
-	v := g.emitExpr(s.Variable)
-	if s.Amount != nil {
-		amt := g.emitExpr(s.Amount)
-		g.writeLinef("%s += %s", v, amt)
-	} else {
-		g.writeLinef("%s++", v)
+// emitMidAssign emits the MID$ statement.
+func (g *CodeGenerator) emitMidAssign(s *ast.MidAssignStatement) {
+	target := g.emitExpr(s.Target)
+	length := "-1"
+	if s.Length != nil {
+		length = g.bitOperand(s.Length, g.emitExpr(s.Length))
+	}
+	g.writeLinef("%s = rt.MidSet(%s, %s, %s, %s)", target, target, g.bitOperand(s.Start, g.emitExpr(s.Start)), length, g.emitExpr(s.Value))
+}
+
+// emitDelay emits DELAY and SLEEP.
+func (g *CodeGenerator) emitDelay(s *ast.DelayStatement) {
+	switch {
+	case s.Seconds == nil:
+		g.writeLine("rt.SleepKey()")
+	case s.IsSleep:
+		g.writeLinef("rt.Sleep(float64(%s))", g.emitExpr(s.Seconds))
+	default:
+		g.writeLinef("rt.Delay(float64(%s))", g.emitExpr(s.Seconds))
 	}
 }
 
+func (g *CodeGenerator) emitIncr(s *ast.IncrStatement) {
+	g.emitIncrBy(s.Variable, s.Amount, "+")
+}
+
 func (g *CodeGenerator) emitDecr(s *ast.DecrStatement) {
-	v := g.emitExpr(s.Variable)
-	if s.Amount != nil {
-		amt := g.emitExpr(s.Amount)
-		g.writeLinef("%s -= %s", v, amt)
-	} else {
-		g.writeLinef("%s--", v)
-	}
+	g.emitIncrBy(s.Variable, s.Amount, "-")
 }
 
 // ---------------------------------------------------------------------------
@@ -580,8 +543,8 @@ func (g *CodeGenerator) emitDecr(s *ast.DecrStatement) {
 
 func (g *CodeGenerator) emitErase(s *ast.EraseStatement) {
 	for _, name := range s.Names {
-		mn := mangleName(name)
-		g.writeLinef("%s = nil // ERASE", mn)
+		mn := g.useArray(name, 0)
+		g.emitResetArray(mn, "ERASE")
 	}
 }
 
@@ -590,6 +553,9 @@ func (g *CodeGenerator) emitErase(s *ast.EraseStatement) {
 // ---------------------------------------------------------------------------
 
 func (g *CodeGenerator) emitLineNumber(s *ast.LineNumberStatement) {
+	if g.handlers != nil && g.handlers.lines {
+		defer g.writeLinef("errState.Line = %d // for ERL", s.Number)
+	}
 	// Only emit the label if it is the target of a GOTO or GOSUB.
 	// Go treats unused labels as compile errors, so emitting unreferenced
 	// line-number labels (which BASIC programs often have for every line)
@@ -649,8 +615,7 @@ func (g *CodeGenerator) emitRestore(s *ast.RestoreStatement) {
 func (g *CodeGenerator) emitTypeBlock(s *ast.TypeBlockStatement) {
 	// TYPE blocks are emitted as package-level struct definitions.
 	// Since they must be at package level, write to funcBuf.
-	// Use uppercase name to match DIM/param type resolution (parser stores types as uppercase).
-	g.funcWriteLinef(0, "type %s struct {", mangleName(strings.ToUpper(s.Name)))
+	g.funcWriteLinef(0, "type %s struct {", goTypeName(s.Name))
 	for _, f := range s.Fields {
 		goT := g.goTypeForParamType(f.TypeName, f.Name)
 		g.funcWriteLinef(1, "%s %s", mangleName(f.Name), goT)
@@ -662,10 +627,13 @@ func (g *CodeGenerator) emitTypeBlock(s *ast.TypeBlockStatement) {
 // emitOnComputedGoto emits an ON expr GOTO t1, t2, ... as a series of if/goto.
 // The target label names are converted using labelName() to match the emitted labels.
 func (g *CodeGenerator) emitOnComputedGoto(s *ast.OnComputedGotoStatement) {
-	expr := g.emitExpr(s.Expr)
+	idx := "rt.OnIndex(" + g.bitOperand(s.Expr, g.emitExpr(s.Expr)) + ")"
 	g.writeLine("{")
 	g.indent++
-	g.writeLinef("_on_idx := int(%s)", expr)
+	if g.trapping {
+		idx = g.emitTrappedInt(idx)
+	}
+	g.writeLinef("_on_idx := %s", idx)
 	for i, t := range s.Targets {
 		g.writeLinef("if _on_idx == %d { goto %s }", i+1, g.labelName(t))
 	}

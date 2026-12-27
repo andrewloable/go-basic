@@ -308,3 +308,16 @@ func TestAnsiBgToBasic(t *testing.T) {
 		}
 	}
 }
+
+func TestTextWriterCursorColumnAndRow(t *testing.T) {
+	tb := NewTextBuffer(80, 25)
+	tw := &textWriter{buf: tb}
+	tw.Write([]byte("\x1b[3;4H\x1b[10G"))
+	if tb.CursorR != 2 || tb.CursorC != 9 {
+		t.Errorf("after G: cursor (%d, %d), want (2, 9)", tb.CursorR, tb.CursorC)
+	}
+	tw.Write([]byte("\x1b[7d"))
+	if tb.CursorR != 6 || tb.CursorC != 9 {
+		t.Errorf("after d: cursor (%d, %d), want (6, 9)", tb.CursorR, tb.CursorC)
+	}
+}

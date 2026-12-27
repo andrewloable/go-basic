@@ -8,7 +8,10 @@
 
 package runtime
 
-import "sync"
+import (
+	"sync"
+	"sync/atomic"
+)
 
 // TextCell represents a single character cell in the text buffer.
 type TextCell struct {
@@ -29,7 +32,8 @@ type TextBuffer struct {
 
 // TextBuf is the package-level text buffer instance, created when the
 // text writer is installed (any SCREEN mode with the Ebitengine window open).
-var TextBuf *TextBuffer
+// The BASIC goroutine replaces it while the other goroutines use it.
+var TextBuf atomic.Pointer[TextBuffer]
 
 // NewTextBuffer allocates a text buffer of the given dimensions,
 // filled with spaces using fg=7 (light gray) and bg=0 (black).
@@ -155,9 +159,11 @@ func (tb *TextBuffer) putCharLocked(ch byte) {
 // PRINT/INPUT text appears in the Ebitengine window, matching QBasic behavior.
 // No-op in text mode (SCREEN 0) or when no framebuffer is active.
 func (tb *TextBuffer) renderCellToFB(row, col int, ch, fg, bg byte) {
-	if gfxTextMode || !gfxActive {
+	if gfxTextMode.Load() || !gfxActive.Load() {
 		return
 	}
+	gfxMu.Lock()
+	defer gfxMu.Unlock()
 	s := CurrentScreen
 	if s == nil || s.Framebuffer == nil {
 		return
@@ -173,9 +179,7 @@ func (tb *TextBuffer) renderCellToFB(row, col int, ch, fg, bg byte) {
 	px := col * charW
 	py := row * charH
 
-	gfxMu.Lock()
 	DrawCharToFramebuffer(s.Framebuffer, s.Width, s.Height, px, py, charH, ch, fg, bg)
-	gfxMu.Unlock()
 }
 
 // PutString writes a string of characters to the buffer.

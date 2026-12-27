@@ -27,12 +27,16 @@ func (p *Parser) parseDimStatement(isRedim bool) ast.Statement {
 	p.nextToken() // skip DIM/REDIM
 
 	// Check for optional scope modifiers: SHARED, LOCAL, STATIC, COMMON, DYNAMIC
-	isShared := false
+	isShared, isDynamic := false, p.dynamic
 	for p.curTokenIs(lexer.TOKEN_SHARED) || p.curTokenIs(lexer.TOKEN_LOCAL) ||
 		p.curTokenIs(lexer.TOKEN_STATIC) || p.curTokenIs(lexer.TOKEN_COMMON) ||
 		(p.curTokenIs(lexer.TOKEN_IDENTIFIER) && strings.ToUpper(p.curToken.Literal) == "DYNAMIC") {
 		if p.curTokenIs(lexer.TOKEN_SHARED) {
 			isShared = true
+		} else if p.curTokenIs(lexer.TOKEN_STATIC) {
+			isDynamic = false
+		} else if p.curTokenIs(lexer.TOKEN_IDENTIFIER) {
+			isDynamic = true
 		}
 		p.nextToken()
 	}
@@ -41,6 +45,7 @@ func (p *Parser) parseDimStatement(isRedim bool) ast.Statement {
 
 	for {
 		decl := p.parseDimDecl()
+		decl.IsDynamic = isDynamic
 		decls = append(decls, decl)
 		if !p.curTokenIs(lexer.TOKEN_COMMA) {
 			break
@@ -55,6 +60,15 @@ func (p *Parser) parseDimStatement(isRedim bool) ast.Statement {
 }
 
 func (p *Parser) parseDimDecl() ast.DimDecl {
+	decl := p.parseDeclName()
+	p.parseBounds(&decl)
+	p.parseAsType(&decl)
+	p.declareRecord(decl.Name+decl.TypeSuffix, decl.ElementType, len(decl.Dimensions) > 0)
+	return decl
+}
+
+// parseDeclName parses the name of a variable in a declaration.
+func (p *Parser) parseDeclName() ast.DimDecl {
 	decl := ast.DimDecl{BasePos: p.curPos()}
 
 	name := p.curToken.Literal
@@ -68,8 +82,11 @@ func (p *Parser) parseDimDecl() ast.DimDecl {
 	}
 	decl.Name = name
 	p.nextToken()
+	return decl
+}
 
-	// Parse dimensions
+// parseBounds parses the bounds of an array, if there are any.
+func (p *Parser) parseBounds(decl *ast.DimDecl) {
 	if p.curTokenIs(lexer.TOKEN_LPAREN) {
 		p.nextToken() // skip (
 		for {
@@ -92,8 +109,10 @@ func (p *Parser) parseDimDecl() ast.DimDecl {
 			p.nextToken() // skip )
 		}
 	}
+}
 
-	// AS type
+// parseAsType parses the AS clause of a declaration, if there is one.
+func (p *Parser) parseAsType(decl *ast.DimDecl) {
 	if p.curTokenIs(lexer.TOKEN_AS) {
 		p.nextToken() // skip AS
 		if p.curTokenIs(lexer.TOKEN_STRING_KW) {
@@ -108,8 +127,6 @@ func (p *Parser) parseDimDecl() ast.DimDecl {
 			p.nextToken()
 		}
 	}
-
-	return decl
 }
 
 // parseSubDeclaration parses SUB name(params) … END SUB.
@@ -128,24 +145,20 @@ func (p *Parser) parseDimDecl() ast.DimDecl {
 //   4. Consume "END SUB".
 func (p *Parser) parseSubDeclaration() ast.Statement {
 	pos := p.curPos()
+	errs := len(p.errors)
 	p.nextToken() // skip SUB
 	name := p.curToken.Literal
 	p.nextToken() // skip name
 
 	params := p.parseParameterList()
+	defer p.enterProc(params, false)()
 
-	if p.curTokenIs(lexer.TOKEN_EOL) {
-		p.nextToken()
-	}
+	static := p.parseStaticMark()
+	p.expectStatementEnd(errs)
 
-	body := p.parseBlockUntil(lexer.TOKEN_END)
-
-	if p.curTokenIs(lexer.TOKEN_END) {
-		p.nextToken() // skip END
-		if p.curTokenIs(lexer.TOKEN_SUB) {
-			p.nextToken() // skip SUB
-		}
-	}
+	p.openBlock(lexer.TOKEN_SUB)
+	body := append(static, p.parseBlockUntil(lexer.TOKEN_END)...)
+	p.closeBlock(pos, "SUB without END SUB")
 
 	return &ast.SubDeclaration{BasePos: pos, Name: name, Params: params, Body: body}
 }
@@ -164,11 +177,13 @@ func (p *Parser) parseSubDeclaration() ast.Statement {
 // enough to justify the indirection.
 func (p *Parser) parseFunctionDeclaration() ast.Statement {
 	pos := p.curPos()
+	errs := len(p.errors)
 	p.nextToken() // skip FUNCTION
 	name := p.curToken.Literal
 	p.nextToken() // skip name
 
 	params := p.parseParameterList()
+	defer p.enterProc(params, false)()
 
 	retType := ""
 	if p.curTokenIs(lexer.TOKEN_AS) {
@@ -177,18 +192,12 @@ func (p *Parser) parseFunctionDeclaration() ast.Statement {
 		p.nextToken()
 	}
 
-	if p.curTokenIs(lexer.TOKEN_EOL) {
-		p.nextToken()
-	}
+	static := p.parseStaticMark()
+	p.expectStatementEnd(errs)
 
-	body := p.parseBlockUntil(lexer.TOKEN_END)
-
-	if p.curTokenIs(lexer.TOKEN_END) {
-		p.nextToken() // skip END
-		if p.curTokenIs(lexer.TOKEN_FUNCTION) {
-			p.nextToken() // skip FUNCTION
-		}
-	}
+	p.openBlock(lexer.TOKEN_FUNCTION)
+	body := append(static, p.parseBlockUntil(lexer.TOKEN_END)...)
+	p.closeBlock(pos, "FUNCTION without END FUNCTION")
 
 	return &ast.FunctionDeclaration{
 		BasePos: pos, Name: name, Params: params, ReturnType: retType, Body: body,
@@ -303,6 +312,7 @@ func (p *Parser) parseParameterList() []ast.Parameter {
 
 func (p *Parser) parseDefStatement() ast.Statement {
 	pos := p.curPos()
+	errs := len(p.errors)
 	p.nextToken() // skip DEF
 
 	if !p.curTokenIs(lexer.TOKEN_FN) && !p.curTokenIs(lexer.TOKEN_IDENTIFIER) {
@@ -322,14 +332,17 @@ func (p *Parser) parseDefStatement() ast.Statement {
 	}
 
 	// DEF FN
+	var name string
 	if p.curTokenIs(lexer.TOKEN_FN) {
-		p.nextToken() // skip FN
+		base, suffix := p.parseFnName()
+		name = base + suffix
+	} else {
+		name = p.curToken.Literal
+		p.nextToken()
 	}
 
-	name := p.curToken.Literal
-	p.nextToken()
-
 	params := p.parseParameterList()
+	defer p.enterProc(params, true)()
 
 	// Single-line form: DEF FNname(x) = expression
 	if p.curTokenIs(lexer.TOKEN_EQ) {
@@ -339,16 +352,11 @@ func (p *Parser) parseDefStatement() ast.Statement {
 	}
 
 	// Multi-line form
-	if p.curTokenIs(lexer.TOKEN_EOL) {
-		p.nextToken()
-	}
-	body := p.parseBlockUntil(lexer.TOKEN_END)
-	if p.curTokenIs(lexer.TOKEN_END) {
-		p.nextToken()
-		if p.curTokenIs(lexer.TOKEN_DEF) {
-			p.nextToken()
-		}
-	}
+	static := p.parseStaticMark()
+	p.expectStatementEnd(errs)
+	p.openBlock(lexer.TOKEN_DEF)
+	body := append(static, p.parseBlockUntil(lexer.TOKEN_END)...)
+	p.closeBlock(pos, "DEF FN without END DEF")
 
 	return &ast.DefFnDeclaration{BasePos: pos, Name: name, Params: params, Body: body}
 }
@@ -358,24 +366,30 @@ func (p *Parser) parseDataStatement() ast.Statement {
 	p.nextToken() // skip DATA
 
 	var values []ast.Expression
-	for !p.curTokenIs(lexer.TOKEN_EOL) && !p.curTokenIs(lexer.TOKEN_EOF) {
-		val := p.parseDataValue()
-		if val != nil {
+	for more := !p.atDataEnd(); more; {
+		if p.curTokenIs(lexer.TOKEN_COMMA) || p.atDataEnd() {
+			// An empty item, as in DATA A,,B or after a last comma.
+			values = append(values, &ast.StringLiteral{BasePos: p.curPos()})
+		} else if val := p.parseDataValue(); val != nil {
 			values = append(values, val)
 		}
-		if p.curTokenIs(lexer.TOKEN_COMMA) {
+		if more = p.curTokenIs(lexer.TOKEN_COMMA); more {
 			p.nextToken()
-		} else {
-			break
 		}
 	}
 
 	return &ast.DataStatement{BasePos: pos, Values: values}
 }
 
+// atDataEnd is atStatementEnd for DATA: ELSE and comments do not end it,
+// because in unquoted DATA text they are ordinary characters.
+func (p *Parser) atDataEnd() bool {
+	return p.curTokenIs(lexer.TOKEN_EOL) || p.curTokenIs(lexer.TOKEN_EOF) || p.curTokenIs(lexer.TOKEN_COLON)
+}
+
 // parseDataValue reads a single DATA item. Quoted strings and numeric literals
 // are parsed normally. Unquoted strings (identifiers, operators, etc.) are
-// collected as a raw string value up to the next comma or end of line.
+// collected as a raw string value up to the next comma, colon or end of line.
 func (p *Parser) parseDataValue() ast.Expression {
 	valPos := p.curPos()
 	switch p.curToken.Type {
@@ -398,8 +412,7 @@ func (p *Parser) parseDataValue() ast.Expression {
 	default:
 		// Unquoted DATA value: collect all tokens up to comma/EOL as a raw string
 		var sb strings.Builder
-		for !p.curTokenIs(lexer.TOKEN_EOL) && !p.curTokenIs(lexer.TOKEN_EOF) &&
-			!p.curTokenIs(lexer.TOKEN_COMMA) {
+		for !p.atDataEnd() && !p.curTokenIs(lexer.TOKEN_COMMA) {
 			if sb.Len() > 0 {
 				sb.WriteByte(' ')
 			}
@@ -487,11 +500,19 @@ func (p *Parser) parseEraseStatement() ast.Statement {
 func (p *Parser) parseConstStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip CONST
-	name := p.curToken.Literal
+	name, raw := p.curToken.Literal, p.curRaw
 	p.nextToken() // skip name
 	if p.curTokenIs(lexer.TOKEN_EQ) {
 		p.nextToken() // skip =
 	}
-	val := p.parseExpression(PREC_LOWEST)
+	val := withTypeOf(raw, name, p.parseExpression(PREC_LOWEST))
+	if p.curTokenIs(lexer.TOKEN_COMMA) {
+		// CONST A = 1, B = 2 is read as CONST A = 1: CONST B = 2.
+		next := p.peekToken
+		next.Literal = p.peekRaw
+		p.injected = append([]lexer.Token{next}, p.injected...)
+		p.curToken.Type = lexer.TOKEN_COLON
+		p.peekToken = lexer.Token{Type: lexer.TOKEN_CONST, Literal: "CONST", Line: next.Line, Column: next.Column}
+	}
 	return &ast.ConstStatement{BasePos: pos, Name: name, Value: val}
 }

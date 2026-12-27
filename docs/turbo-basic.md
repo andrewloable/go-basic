@@ -83,9 +83,10 @@ Name$    ' STRING
 42&            ' long integer
 3.14           ' single float
 3.14159265#    ' double float
+3.14159265     ' double float: more than 7 digits
 2.5E-3         ' scientific notation
 "Hello"        ' string
-&H1A           ' hexadecimal
+&H1A           ' hexadecimal; &HFFFF is the integer -1, &HFFFF& is 65535
 &O77           ' octal
 &B1010         ' binary (Turbo BASIC extension)
 ```
@@ -99,6 +100,10 @@ DEFSNG A-Z     ' all undeclared vars are SINGLE
 DEFDBL A-Z     ' all undeclared vars are DOUBLE
 DEFSTR A-Z     ' all undeclared vars are STRING
 ```
+
+These statements hold for the whole program. A name without a suffix is the same
+variable as the name with the suffix of its default type: `A` and `A!`, or `A`
+and `A%` after `DEFINT A-Z`.
 
 ---
 
@@ -573,10 +578,10 @@ LOCATE [row] [, col] [, cursor] [, start] [, stop]
 ### CLS
 
 ```basic
-CLS      ' clear screen
-CLS 0    ' clear both text and graphics viewport
-CLS 1    ' clear text viewport
-CLS 2    ' clear graphics viewport
+CLS      ' clear the graphics viewport if VIEW is active, else the screen
+CLS 0    ' clear the whole screen
+CLS 1    ' clear graphics viewport
+CLS 2    ' clear text viewport
 ```
 
 ### WRITE

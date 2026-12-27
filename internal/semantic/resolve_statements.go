@@ -31,7 +31,27 @@ import (
 // method that follows the same pattern as the existing ones.
 // ---------------------------------------------------------------------------
 
+// resolveSubCall handles a SUB call, with or without CALL. The parser stores it
+// as an assignment of a FunctionCall to its own name; in a real assignment the
+// value never has the position of the name. It returns false if s is not a call.
+func (r *Resolver) resolveSubCall(s *ast.LetStatement) bool {
+	fc, ok := s.Value.(*ast.FunctionCall)
+	if !ok || s.Name.TypeSuffix != "" || fc.Name != s.Name.Name || fc.BasePos != s.Name.BasePos {
+		return false
+	}
+	r.resolveFunctionCall(fc)
+	sym := r.Table.GlobalScope.Symbols[strings.ToUpper(fc.Name)]
+	if sym == nil || (sym.Type != SymSub && sym.Type != SymFunction && sym.Type != SymDefFn) {
+		r.addError(s.Pos().Line, s.Pos().Column, "undefined SUB %s", fc.Name)
+	}
+	return true
+}
+
 func (r *Resolver) resolveLet(s *ast.LetStatement) {
+	if r.resolveSubCall(s) {
+		return
+	}
+
 	// Resolve the right-hand side first.
 	r.resolveExpression(s.Value)
 
@@ -232,6 +252,8 @@ func (r *Resolver) resolveSubDecl(s *ast.SubDeclaration) {
 	//
 	// Parameters are explicitly defined in the new scope before the body is
 	// walked, so that they are visible as local variables inside the SUB.
+	r.labelScope = s
+	defer func() { r.labelScope = nil }()
 	r.Table.EnterScope(s.Name)
 	// Register parameters as local variables.
 	for _, p := range s.Params {
@@ -257,6 +279,8 @@ func (r *Resolver) resolveFunctionDecl(s *ast.FunctionDeclaration) {
 	if s.IsForward {
 		return
 	}
+	r.labelScope = s
+	defer func() { r.labelScope = nil }()
 	r.Table.EnterScope(s.Name)
 	for _, p := range s.Params {
 		dt := paramDataType(p.Type, p.Name, r.Table)
@@ -304,6 +328,8 @@ func (r *Resolver) resolveFunctionDecl(s *ast.FunctionDeclaration) {
 }
 
 func (r *Resolver) resolveDefFn(s *ast.DefFnDeclaration) {
+	r.labelScope = s
+	defer func() { r.labelScope = nil }()
 	r.Table.EnterScope(s.Name)
 	for _, p := range s.Params {
 		dt := paramDataType(p.Type, p.Name, r.Table)
@@ -334,39 +360,23 @@ func (r *Resolver) resolveGoto(s *ast.GotoStatement) {
 	// Pass 2 completes (in the post-pass of Resolve()). This is a standard
 	// technique called "fixup" or "deferred resolution": collect references now,
 	// validate them later when you are certain all definitions are known.
-	r.labelRefs = append(r.labelRefs, labelRef{
-		name:   s.Target,
-		line:   s.Pos().Line,
-		column: s.Pos().Column,
-	})
+	r.addLabelRefs(s.Pos(), s.Target)
 }
 
 func (r *Resolver) resolveGosub(s *ast.GosubStatement) {
-	r.labelRefs = append(r.labelRefs, labelRef{
-		name:   s.Target,
-		line:   s.Pos().Line,
-		column: s.Pos().Column,
-	})
+	r.addLabelRefs(s.Pos(), s.Target)
 }
 
 func (r *Resolver) resolveOnErrorGoto(s *ast.OnErrorGotoStatement) {
 	if s.Target != "0" {
-		r.labelRefs = append(r.labelRefs, labelRef{
-			name:   s.Target,
-			line:   s.Pos().Line,
-			column: s.Pos().Column,
-		})
+		r.addMainLabelRef(s.Pos(), s.Target)
 	}
 }
 
 func (r *Resolver) resolveOnEventGosub(s *ast.OnEventGosubStatement) {
 	r.resolveExpressionIfNotNil(s.EventParam)
 	if s.Target != "" {
-		r.labelRefs = append(r.labelRefs, labelRef{
-			name:   s.Target,
-			line:   s.Pos().Line,
-			column: s.Pos().Column,
-		})
+		r.addMainLabelRef(s.Pos(), s.Target)
 	}
 }
 
@@ -401,8 +411,20 @@ func (r *Resolver) resolveOptionBase(s *ast.OptionBaseStatement) {
 
 func (r *Resolver) resolveScopeStmt(s *ast.ScopeStatement) {
 	mod := strings.ToUpper(s.Modifier)
-	for _, varName := range s.Variables {
+	for i, varName := range s.Variables {
 		key := strings.ToUpper(varName)
+		dt := r.Table.ResolveType(varName)
+		if i < len(s.Decls) {
+			d := s.Decls[i]
+			if len(d.Dimensions) > 0 { // STATIC A(5)
+				r.resolveDim(&ast.DimStatement{BasePos: s.BasePos, Declarations: []ast.DimDecl{d}})
+				if sym := r.Table.LookupLocal(varName); sym != nil {
+					sym.IsStatic = true
+				}
+				continue
+			}
+			dt = r.resolveElementType(d.ElementType, d.TypeSuffix, d.Name)
+		}
 		switch mod {
 		case "SHARED":
 			// SHARED inside a SUB/FUNCTION makes a global variable visible.
@@ -412,7 +434,6 @@ func (r *Resolver) resolveScopeStmt(s *ast.ScopeStatement) {
 				r.Table.CurrentScope.Symbols[key] = gsym
 			} else {
 				// Implicit global declaration.
-				dt := r.Table.ResolveType(varName)
 				sym := &Symbol{
 					Name:     varName,
 					Type:     SymVariable,
@@ -425,12 +446,12 @@ func (r *Resolver) resolveScopeStmt(s *ast.ScopeStatement) {
 				}
 				r.Table.GlobalScope.Symbols[key] = sym
 				r.Table.CurrentScope.Symbols[key] = sym
+				r.markShared(varName)
 			}
 		case "STATIC":
 			if sym := r.Table.LookupLocal(varName); sym != nil {
 				sym.IsStatic = true
 			} else {
-				dt := r.Table.ResolveType(varName)
 				_ = r.Table.Define(varName, &Symbol{
 					Name:     varName,
 					Type:     SymVariable,
@@ -445,7 +466,6 @@ func (r *Resolver) resolveScopeStmt(s *ast.ScopeStatement) {
 		default:
 			// LOCAL, COMMON – just ensure a symbol exists.
 			if r.Table.LookupLocal(varName) == nil {
-				dt := r.Table.ResolveType(varName)
 				_ = r.Table.Define(varName, &Symbol{
 					Name:     varName,
 					Type:     SymVariable,
@@ -455,6 +475,11 @@ func (r *Resolver) resolveScopeStmt(s *ast.ScopeStatement) {
 					Line:     s.Pos().Line,
 					Column:   s.Pos().Column,
 				})
+			}
+			if mod == "COMMON" {
+				// The DIM of a COMMON variable may follow the COMMON.
+				r.dims[r.dimKeyFor(varName, true, nil)] = false
+				r.dims[r.dimKeyFor(varName, false, nil)] = false
 			}
 		}
 	}

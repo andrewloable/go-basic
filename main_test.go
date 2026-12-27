@@ -82,10 +82,6 @@ func TestTranspileExamples(t *testing.T) {
 	}
 	for _, f := range files {
 		t.Run(filepath.Base(f), func(t *testing.T) {
-			// The MID$ statement (MID$(A$, 1, 2) = B$) is not supported yet.
-			if filepath.Base(f) == "mid_func.bas" {
-				t.Skip("MID$ statement is not supported")
-			}
 			if _, err := transpile(f); err != nil {
 				t.Error(err)
 			}

@@ -164,3 +164,41 @@ PRINT -x
 		t.Errorf("-x where x=3.5: expected '-3.5', got %q", out)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Test: conversion to INTEGER and LONG, array bounds
+// ---------------------------------------------------------------------------
+
+func TestVMIntegerConversionAndBounds(t *testing.T) {
+	for _, tc := range []struct{ name, src, want string }{
+		{"conv_literal", "A% = 2.7\nPRINT A%", "3"},
+		{"conv_round", "X = 2.7\nA% = X\nPRINT A%\nPRINT 7.6 \\ 2; 7.6 MOD 3; 2.5 AND 1; NOT 2.7\n" +
+			"FOR I% = 32766 TO 32767\nC% = C% + 1\nNEXT I%\nPRINT C%", "3 4 2 0 -4 2"},
+		{"for_down_long", "DIM I AS LONG\nFOR I = -2147483647 TO -2147483648 STEP -1\nC = C + 1\nNEXT\nPRINT C", "2"},
+		{"neg_lower", "DIM A(-5 TO 5)\nA(-3) = 9\nPRINT A(-3); LBOUND(A); UBOUND(A)", "9 -5 5"},
+		{"lower_2d", "DIM G(1 TO 2, 3 TO 4)\nG(2,3) = 8\nPRINT G(2,3); UBOUND(G,2)", "8 4"},
+		{"option_base", "OPTION BASE 1\nDIM A(3)\nPRINT LBOUND(A); UBOUND(A)", "1 3"},
+		{"ubound_default", "DIM A(7)\nPRINT UBOUND(A)", "7"},
+		{"lower_param", "DIM A(2 TO 4)\nA(2) = 6\nCALL S(A())\nSUB S(M())\nPRINT M(2); LBOUND(M()); UBOUND(M)\nEND SUB", "6 2 4"},
+		{"clear_array", "DIM A(3)\nA(1) = 5\nCLEAR\nPRINT A(1)", "0"},
+	} {
+		if got := strings.Join(strings.Fields(compileAndRun(t, tc.src)), " "); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestVMIntegerErrors(t *testing.T) {
+	for _, tc := range []struct{ name, src, want string }{
+		{"store", "A% = 40000", "overflow"},
+		{"and", "PRINT 1E10 AND 1", "overflow"},
+		{"idiv", "PRINT 1 \\ 0.4", "division by zero"},
+		{"below_lower", "DIM A(2 TO 4)\nPRINT A(1)", "bounds 2 to 4"},
+		{"dimension", "DIM A(2)\nPRINT UBOUND(A, 2)", "subscript out of range"},
+	} {
+		err := NewVM(mustParse(t, tc.src)).Run()
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got error %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}

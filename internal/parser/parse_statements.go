@@ -1,6 +1,8 @@
 package parser
 
 import (
+	"strings"
+
 	"github.com/loabletech/go-basic/internal/ast"
 	"github.com/loabletech/go-basic/internal/lexer"
 )
@@ -39,6 +41,10 @@ func (p *Parser) parseLabel() ast.Statement {
 	pos := p.curPos()
 	name := p.curToken.Literal
 	p.nextToken()
+	if strings.EqualFold(strings.TrimSuffix(name, ":"), "SLEEP") {
+		// "SLEEP: CLS" is the statement and a separator, not a label.
+		return &ast.DelayStatement{BasePos: pos, IsSleep: true}
+	}
 	return &ast.LabelStatement{BasePos: pos, Name: name}
 }
 
@@ -53,6 +59,7 @@ func (p *Parser) parsePrintStatement() ast.Statement {
 		if p.curTokenIs(lexer.TOKEN_COMMA) {
 			p.nextToken()
 		}
+		format := p.parsePrintUsing()
 		exprs := p.parsePrintExprList()
 		hasSep := false
 		if len(exprs.Separators) > 0 && len(exprs.Separators) >= len(exprs.Expressions) {
@@ -63,21 +70,14 @@ func (p *Parser) parsePrintStatement() ast.Statement {
 			FileNum:        fileNum,
 			Expressions:    exprs.Expressions,
 			Separators:     exprs.Separators,
+			Format:         format,
 			HasTrailingSep: hasSep,
 		}
 	}
 
 	stmt := &ast.PrintStatement{BasePos: pos}
 
-	// Check for PRINT USING
-	if p.curTokenIs(lexer.TOKEN_USING) {
-		p.nextToken() // skip USING
-		stmt.Format = p.parseExpression(PREC_LOWEST)
-		if p.curTokenIs(lexer.TOKEN_SEMICOLON) {
-			p.nextToken() // skip ; after format string
-		}
-	}
-
+	stmt.Format = p.parsePrintUsing()
 	exprs := p.parsePrintExprList()
 	stmt.Expressions = exprs.Expressions
 	stmt.Separators = exprs.Separators
@@ -88,6 +88,19 @@ func (p *Parser) parsePrintStatement() ast.Statement {
 	}
 
 	return stmt
+}
+
+// parsePrintUsing parses USING format; and returns nil if there is no USING.
+func (p *Parser) parsePrintUsing() ast.Expression {
+	if !p.curTokenIs(lexer.TOKEN_USING) {
+		return nil
+	}
+	p.nextToken() // skip USING
+	format := p.parseExpression(PREC_LOWEST)
+	if p.curTokenIs(lexer.TOKEN_SEMICOLON) {
+		p.nextToken() // skip ; after format string
+	}
+	return format
 }
 
 // printExprResult holds the parsed expressions and separators for a PRINT statement.
@@ -111,10 +124,14 @@ type printExprResult struct {
 // indicating that the cursor should stay on the same line (no newline output).
 func (p *Parser) parsePrintExprList() printExprResult {
 	var r printExprResult
-	for !p.curTokenIs(lexer.TOKEN_EOL) && !p.curTokenIs(lexer.TOKEN_EOF) &&
-		!p.curTokenIs(lexer.TOKEN_COLON) && !p.curTokenIs(lexer.TOKEN_COMMENT) &&
-		!p.curTokenIs(lexer.TOKEN_ELSE) {
-		expr := p.parseExpression(PREC_LOWEST)
+	for !p.atStatementEnd() {
+		var expr ast.Expression
+		if p.curTokenIs(lexer.TOKEN_COMMA) || p.curTokenIs(lexer.TOKEN_SEMICOLON) {
+			// PRINT , A and PRINT A,, B: a separator without an item before it.
+			expr = &ast.StringLiteral{BasePos: p.curPos()}
+		} else {
+			expr = p.parseExpression(PREC_LOWEST)
+		}
 		if expr != nil {
 			r.Expressions = append(r.Expressions, expr)
 		}
@@ -144,7 +161,7 @@ func canStartExpression(t lexer.TokenType) bool {
 		lexer.TOKEN_LEN_KW, lexer.TOKEN_EOF_KW, lexer.TOKEN_TAB, lexer.TOKEN_SPC,
 		lexer.TOKEN_PEEK, lexer.TOKEN_INP, lexer.TOKEN_TIMER, lexer.TOKEN_INSTAT,
 		lexer.TOKEN_LBOUND, lexer.TOKEN_UBOUND, lexer.TOKEN_SCREEN,
-		lexer.TOKEN_VARPTR, lexer.TOKEN_VARSEG, lexer.TOKEN_FN:
+		lexer.TOKEN_VARPTR, lexer.TOKEN_VARSEG, lexer.TOKEN_FN, lexer.TOKEN_PERCENT:
 		return true
 	}
 	return false
@@ -176,8 +193,11 @@ func (p *Parser) parseAssignment(pos ast.Position) ast.Statement {
 		return nil
 	}
 
-	nameExpr := p.parseIdentifierExpression()
+	return p.parseAssignmentTo(pos, p.parseIdentifierExpression())
+}
 
+// parseAssignmentTo parses the "= expr" that follows the target nameExpr.
+func (p *Parser) parseAssignmentTo(pos ast.Position, nameExpr ast.Expression) ast.Statement {
 	if !p.curTokenIs(lexer.TOKEN_EQ) {
 		p.addError("expected = in assignment, got %s", lexer.TokenName(p.curToken.Type))
 		p.skipToEndOfLine()
@@ -197,6 +217,17 @@ func (p *Parser) parseAssignment(pos ast.Position) ast.Statement {
 	// Struct/TYPE field assignment: expr.field = value
 	if fa, ok := nameExpr.(*ast.FieldAccessExpression); ok {
 		return &ast.FieldAssignStatement{BasePos: pos, Object: fa.Object, Field: fa.Field, Value: value}
+	}
+	// MID$(target, start[, length]) = value
+	if fc, ok := nameExpr.(*ast.FunctionCall); ok && fc.Name == "MID$" && (len(fc.Args) == 2 || len(fc.Args) == 3) {
+		switch fc.Args[0].(type) {
+		case *ast.Identifier, *ast.ArrayAccess, *ast.FieldAccessExpression:
+			stmt := &ast.MidAssignStatement{BasePos: pos, Target: fc.Args[0], Start: fc.Args[1], Value: value}
+			if len(fc.Args) == 3 {
+				stmt.Length = fc.Args[2]
+			}
+			return stmt
+		}
 	}
 
 	p.addError("invalid assignment target")
@@ -307,15 +338,16 @@ func (p *Parser) parseStatement() ast.Statement {
 		return p.parseConstStatement()
 	case lexer.TOKEN_FN:
 		return p.parseFnAssign()
-	case lexer.TOKEN_DOLLAR, lexer.TOKEN_PERCENT,
+	case lexer.TOKEN_PERCENT:
+		p.parseNamedConst()
+		return nil
+	case lexer.TOKEN_DOLLAR,
 		lexer.TOKEN_META_DYNAMIC, lexer.TOKEN_META_STATIC, lexer.TOKEN_META_INCLUDE,
 		lexer.TOKEN_META_IF, lexer.TOKEN_META_ELSEIF, lexer.TOKEN_META_ELSE,
 		lexer.TOKEN_META_ENDIF, lexer.TOKEN_META_COM, lexer.TOKEN_META_SOUND,
 		lexer.TOKEN_META_STACK, lexer.TOKEN_META_SEGMENT, lexer.TOKEN_META_INLINE,
 		lexer.TOKEN_META_EVENT:
-		// Metacompiler directives ($IF, $DYNAMIC, %DEFINE, etc.) — skip line.
-		// These are compile-time conditionals with no runtime equivalent.
-		p.skipToEndOfLine()
+		p.parseMeta()
 		return nil
 	case lexer.TOKEN_LOCATE:
 		return p.parseLocateStatement()

@@ -1,0 +1,214 @@
+package codegen
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/loabletech/go-basic/internal/ast"
+)
+
+// ---------------------------------------------------------------------------
+// By-reference arguments
+//
+// BASIC passes variables by reference. A parameter becomes a Go pointer only if
+// the procedure can store into it: with a statement, or by passing it on to a
+// by-reference parameter. The table is made before any code is generated, so
+// that declarations and calls agree.
+//
+// The argument must have the Go type of the parameter to be passed by address.
+// Another numeric type goes through a copy, which is written back after the
+// call; see wrapCall.
+// ---------------------------------------------------------------------------
+
+// collectByRef fills g.byRef for all SUBs and FUNCTIONs of the program.
+func (g *CodeGenerator) collectByRef(program *ast.Program) {
+	type procedure struct {
+		params []ast.Parameter
+		body   []ast.Statement
+		own    map[string]bool // parameters that can be by reference
+	}
+	procs := make(map[string]*procedure)
+	add := func(name string, params []ast.Parameter, body []ast.Statement) {
+		p := &procedure{params, body, make(map[string]bool)}
+		for _, param := range params {
+			if !param.IsByVal && !param.IsArray {
+				p.own[mangleName(param.Name)] = true
+			}
+		}
+		procs[strings.ToUpper(name)] = p
+	}
+	for _, stmt := range program.Statements {
+		switch s := stmt.(type) {
+		case *ast.SubDeclaration:
+			if !s.IsForward {
+				add(s.Name, s.Params, s.Body)
+			}
+		case *ast.FunctionDeclaration:
+			if !s.IsForward {
+				add(s.Name, s.Params, s.Body)
+			}
+		}
+	}
+
+	g.byRef = make(map[string]map[string]bool)
+	for name, p := range procs {
+		byRef := make(map[string]bool)
+		g.byRef[name] = byRef
+		walkNodes(p.body, func(n any) bool {
+			for _, target := range storeTargets(n) {
+				if id := rootVar(target); id != nil && p.own[mangleName(id.Name+id.TypeSuffix)] {
+					byRef[mangleName(id.Name+id.TypeSuffix)] = true
+				}
+			}
+			return true
+		})
+	}
+
+	// A parameter that is passed on to a by-reference parameter is one too.
+	for changed := true; changed; {
+		changed = false
+		for name, p := range procs {
+			walkNodes(p.body, func(n any) bool {
+				callee, args := callOf(n)
+				target := procs[strings.ToUpper(callee)]
+				if target == nil {
+					return true
+				}
+				for i, arg := range args {
+					id := rootVar(arg)
+					if id == nil || i >= len(target.params) || !g.byRef[strings.ToUpper(callee)][mangleName(target.params[i].Name)] {
+						continue
+					}
+					if own := mangleName(id.Name + id.TypeSuffix); p.own[own] && !g.byRef[name][own] {
+						g.byRef[name][own] = true
+						changed = true
+					}
+				}
+				return true
+			})
+		}
+	}
+}
+
+// callOf returns the name and the arguments if n can be a call. The parser
+// makes an ArrayAccess of a call F(X) if it does not know F.
+func callOf(n any) (name string, args []ast.Expression) {
+	switch n := n.(type) {
+	case *ast.FunctionCall:
+		return n.Name, n.Args
+	case *ast.ArrayAccess:
+		return n.Name + n.TypeSuffix, n.Indices
+	}
+	return "", nil
+}
+
+// storeTargets returns the variables, array elements and fields that the
+// statement n stores into. A statement that stores into a variable must be
+// listed here.
+func storeTargets(n any) []ast.Expression {
+	switch s := n.(type) {
+	case *ast.LetStatement:
+		return []ast.Expression{s.Name}
+	case *ast.FieldAssignStatement:
+		return []ast.Expression{s.Object}
+	case *ast.ForStatement:
+		return []ast.Expression{s.Counter}
+	case *ast.ReadStatement: // also INPUT and LINE INPUT
+		return s.Variables
+	case *ast.FileInputStatement:
+		return s.Variables
+	case *ast.GetStatement:
+		return []ast.Expression{s.Variable}
+	case *ast.FieldStatement:
+		var targets []ast.Expression
+		for _, f := range s.Fields {
+			targets = append(targets, targetOr(f.Target, f.VarName))
+		}
+		return targets
+	case *ast.LsetStatement:
+		return []ast.Expression{targetOr(s.Target, s.Variable)}
+	case *ast.RsetStatement:
+		return []ast.Expression{targetOr(s.Target, s.Variable)}
+	case *ast.MidAssignStatement:
+		return []ast.Expression{s.Target}
+	case *ast.SwapStatement:
+		return []ast.Expression{s.Var1, s.Var2}
+	case *ast.IncrStatement:
+		return []ast.Expression{s.Variable}
+	case *ast.DecrStatement:
+		return []ast.Expression{s.Variable}
+	}
+	return nil
+}
+
+// isVariable reports whether e names a variable, an array element or a field:
+// something that a procedure can change. Go can take its address.
+func (g *CodeGenerator) isVariable(e ast.Expression) bool {
+	switch e := e.(type) {
+	case *ast.Identifier:
+		if g.isResultVar(e) {
+			return true
+		}
+		name := mangleName(e.Name + e.TypeSuffix)
+		if g.paramsByRef[name] {
+			return true
+		}
+		isConst := g.constNames[name] && !g.hidden(name) || g.gosubs != nil && g.gosubs.consts[name]
+		upper := strings.ToUpper(e.Name + e.TypeSuffix)
+		return !isConst && !g.subFuncNames[upper] && !isBuiltinIdent(upper)
+	case *ast.ArrayAccess:
+		return len(e.Indices) > 0 && !g.isFuncName(e.Name+e.TypeSuffix)
+	case *ast.FieldAccessExpression:
+		return true
+	}
+	return false
+}
+
+// refCopy is a by-reference argument whose Go type differs from that of the
+// parameter. The procedure gets the address of a copy.
+type refCopy struct {
+	index          int    // of the argument
+	arg            string // the variable in Go
+	argType, param string // Go types
+}
+
+// name returns the Go name of the copy.
+func (c refCopy) name() string { return fmt.Sprintf("p%d_", c.index) }
+
+// wrapCall returns the Go call of a SUB or FUNCTION. With copies it becomes a
+// closure that writes each copy back after the call. A copy that the procedure
+// did not change is not written back: the conversion can lose digits, and the
+// variable can have been changed in another way, such as SHARED.
+func (g *CodeGenerator) wrapCall(name string, args []string, copies []refCopy) string {
+	call := fmt.Sprintf("%s(%s)", mangleName(name), strings.Join(args, ", "))
+	if len(copies) == 0 {
+		return call
+	}
+	var before, after strings.Builder
+	for _, c := range copies {
+		p, i := c.name(), c.index
+		fmt.Fprintf(&before, "r%d_ := &%s; %s := %s; o%d_ := %s; ", i, c.arg, p, convertNumber(c.param, c.argType, fmt.Sprintf("*r%d_", i)), i, p)
+		fmt.Fprintf(&after, "; if %s != o%d_ { *r%d_ = %s }", p, i, i, convertNumber(c.argType, c.param, p))
+	}
+	for _, stmt := range g.program.Statements {
+		if f, ok := stmt.(*ast.FunctionDeclaration); ok && strings.EqualFold(f.Name, name) {
+			return fmt.Sprintf("func() %s { %sret_ := %s%s; return ret_ }()",
+				g.goTypeForReturnType(f.ReturnType, f.Name), before.String(), call, after.String())
+		}
+	}
+	return fmt.Sprintf("func() { %s%s%s }()", before.String(), call, after.String())
+}
+
+// convertNumber converts the Go value val as a BASIC assignment does: it rounds
+// to an integer type, and a value that does not fit is an Overflow.
+func convertNumber(to, from, val string) string {
+	switch {
+	case to == from:
+		return val
+	case to == "int16":
+		return "rt.Must(rt.Cint(float64(" + val + ")))"
+	case to == "int32" && from != "int16":
+		return "rt.Must(rt.Clng(float64(" + val + ")))"
+	}
+	return to + "(" + val + ")"
+}

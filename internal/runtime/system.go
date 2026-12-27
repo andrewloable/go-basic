@@ -30,7 +30,20 @@ import (
 	"os/exec"
 	goruntime "runtime"
 	"strings"
+	"sync/atomic"
 	"time"
+)
+
+// timerPollGap is the longest time between two calls of Timer that counts as
+// polling.
+const timerPollGap = 50 * time.Microsecond
+
+// lastTimerCall is the time of the last call of Timer, in nanoseconds after
+// programStart. That clock is monotonic: setting the system clock does not
+// disturb it.
+var (
+	programStart  = time.Now()
+	lastTimerCall atomic.Int64
 )
 
 // Timer returns the number of seconds elapsed since midnight as a float64.
@@ -38,8 +51,16 @@ import (
 // and divided by 18.2. Here we use Go's time package for exact sub-second
 // resolution. Programs that poll TIMER for timing loops or random seeds work
 // correctly with this implementation.
+//
+// A call that follows the previous one within timerPollGap comes from a loop
+// that waits for the clock; it pauses first, so that the loop does not use a
+// whole processor core.
 func Timer() float64 {
+	if time.Since(programStart)-time.Duration(lastTimerCall.Load()) < timerPollGap {
+		LoopYield()
+	}
 	now := time.Now()
+	lastTimerCall.Store(int64(now.Sub(programStart)))
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	return now.Sub(midnight).Seconds()
 }
@@ -52,11 +73,37 @@ func Delay(seconds float64) {
 	time.Sleep(time.Duration(seconds * float64(time.Second)))
 }
 
-// LoopYield inserts a 1ms pause in tight loops (DO/LOOP, WHILE/WEND).
-// Compiled Go runs orders of magnitude faster than interpreted BASIC, so
-// busy-wait loops that calibrate timing (like GORILLA.BAS's CalcDelay)
-// would produce absurdly large values without this throttle. The 1ms
-// sleep also prevents tight loops from consuming 100% CPU.
+// Sleep implements SLEEP seconds. SLEEP 0 waits for a key, like SLEEP alone.
+func Sleep(seconds float64) {
+	if seconds == 0 {
+		SleepKey()
+		return
+	}
+	Delay(seconds)
+}
+
+// SleepKey implements SLEEP without an argument: it waits for a key. It returns
+// at once if no key can come: no window is open and stdin is not a terminal.
+func SleepKey() {
+	if IsGraphicsMode() {
+		if !IsGraphicsWindowOpen() {
+			return
+		}
+	} else {
+		if !openKeyboard() {
+			return
+		}
+		// Give the terminal back, for an INPUT after the SLEEP.
+		defer RestoreTerminal()
+	}
+	for Inkey() == "" {
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// LoopYield pauses for 1 ms, to keep a loop that only waits from using a whole
+// processor core. Inkey and Timer call it when a program polls them, and the
+// generator puts it into an empty DO/LOOP. Loops that compute must not call it.
 func LoopYield() {
 	time.Sleep(time.Millisecond)
 }

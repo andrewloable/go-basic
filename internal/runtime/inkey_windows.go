@@ -46,6 +46,8 @@ type inputRecord struct {
 
 // initConsole switches stdin to raw mode for non-blocking key reads.
 func initConsole() bool {
+	termMu.Lock()
+	defer termMu.Unlock()
 	if consoleSetup {
 		return true
 	}
@@ -70,8 +72,14 @@ func initConsole() bool {
 	return true
 }
 
+// openKeyboard prepares stdin for pollKey. It returns false if stdin is not a
+// console.
+func openKeyboard() bool { return initConsole() }
+
 // RestoreTerminal restores the original console mode.
 func RestoreTerminal() {
+	termMu.Lock()
+	defer termMu.Unlock()
 	if !consoleSetup {
 		return
 	}
@@ -79,18 +87,16 @@ func RestoreTerminal() {
 	consoleSetup = false
 }
 
-// Inkey returns the next character from the keyboard buffer without waiting.
+// pollKey returns the next character from the keyboard buffer without waiting.
 // Returns "" if no key is available.
-func Inkey() string {
+func pollKey() string {
 	// When the Ebitengine graphics window is active, read keys from it.
 	if IsGraphicsMode() {
 		return InkeyFromGraphics()
 	}
 
-	if !consoleSetup {
-		if !initConsole() {
-			return ""
-		}
+	if !initConsole() {
+		return ""
 	}
 
 	// Check if there are pending input events.

@@ -11,6 +11,7 @@ type PrintStatement struct {
 	Separators     []string // each is ",", ";", or ""
 	HasTrailingSep bool
 	Format         Expression // non-nil when PRINT USING
+	IsWrite        bool       // WRITE: commas between the values and quoted strings
 }
 
 func (n *PrintStatement) statementNode()      {}
@@ -36,6 +37,7 @@ type ReadStatement struct {
 	IsInput     bool   // true for INPUT/LINE INPUT, false for DATA READ
 	Prompt      string // prompt string for INPUT (if any), already decoded
 	IsLineInput bool   // true for LINE INPUT (read whole line)
+	NoQuestion  bool   // INPUT "prompt", x: no "? " after the prompt
 }
 
 func (n *ReadStatement) statementNode()      {}
@@ -164,13 +166,15 @@ func (n *FieldStatement) Pos() Position        { return n.BasePos }
 type FieldDef struct {
 	BasePos Position
 	Length  Expression
-	VarName string
+	VarName string     // name with suffix, without subscripts
+	Target  Expression // the whole variable; nil means the scalar VarName
 }
 
 // LsetStatement represents LSET.
 type LsetStatement struct {
 	BasePos  Position
-	Variable string
+	Variable string     // name with suffix, without subscripts
+	Target   Expression // the whole variable; nil means the scalar Variable
 	Value    Expression
 }
 
@@ -181,7 +185,8 @@ func (n *LsetStatement) Pos() Position        { return n.BasePos }
 // RsetStatement represents RSET.
 type RsetStatement struct {
 	BasePos  Position
-	Variable string
+	Variable string     // name with suffix, without subscripts
+	Target   Expression // the whole variable; nil means the scalar Variable
 	Value    Expression
 }
 

@@ -127,10 +127,36 @@ func mangleName(name string) string {
 		"continue", "for", "import", "return", "var",
 		"int", "string", "float64", "float32", "bool",
 		"true", "false", "nil":
-		result = "b_" + result
+		return "b_" + result
 	}
-
+	if isGeneratorName(result) {
+		return "b_" + result
+	}
 	return result
+}
+
+// isGeneratorName reports whether the generated code uses the Go name itself:
+// a variable with that name would hide it.
+func isGeneratorName(name string) bool {
+	switch name {
+	// Predeclared names of Go.
+	case "make", "len", "cap", "append", "copy", "delete", "close", "min", "max",
+		"clear", "new", "panic", "recover", "print", "any", "error", "iota",
+		"byte", "rune", "uint8", "int8", "int16", "int32", "int64",
+		// Imports.
+		"rt", "fmt", "math", "os", "strconv", "strings",
+		// Package-level names, and variables of the generated functions.
+		"init", "main", "basicMain", "rng", "errState", "fm", "dataPool", "dataIdx",
+		"gosubExit", "_on_idx", "_berr":
+		return true
+	}
+	for _, prefix := range []string{"gosub_", "errh_", "ret_", "exit_", "end_", "step_", "sel_", "static_", "line_", "label_"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	// Temporary variables, such as v_ and err_.
+	return len(name) > 1 && strings.HasSuffix(name, "_")
 }
 
 // sanitizeGoIdent replaces characters invalid in Go identifiers.
@@ -253,7 +279,7 @@ func (g *CodeGenerator) goTypeForDecl(d ast.DimDecl) string {
 			return "string"
 		default:
 			// User-defined TYPE (struct)
-			return mangleName(d.ElementType)
+			return goTypeName(d.ElementType)
 		}
 	}
 	return g.goTypeForIdent(d.Name + d.TypeSuffix)
@@ -292,8 +318,8 @@ func (g *CodeGenerator) goTypeForParamType(typeStr string, name string) string {
 	case "":
 		return g.goTypeForIdent(name)
 	default:
-		// User-defined TYPE (struct) — use the mangled TYPE name.
-		return mangleName(typeStr)
+		// User-defined TYPE (struct)
+		return goTypeName(typeStr)
 	}
 }
 
@@ -334,12 +360,15 @@ func goTypeFromSuffix(name string) string {
 //     needed (e.g., for return statements in DEF FN functions).
 //  2. When emitting CLEAR statement logic to reset all variables.
 //
-// In a language with a richer type system (structs, slices, pointers), the
-// zero-value function would need to handle more cases. For this transpiler,
-// the BASIC type set is small enough that a two-branch function suffices.
+// Arrays (slices) and records of a TYPE (structs) have their own zero values.
 func zeroValueForType(goT string) string {
-	if goT == "string" {
+	switch {
+	case goT == "string":
 		return `""`
+	case strings.HasPrefix(goT, "[]"):
+		return "nil"
+	case isRecordType(goT):
+		return goT + "{}"
 	}
 	return "0"
 }
@@ -383,7 +412,7 @@ func widenType(a, b string) string {
 	if wa < 0 || wb < 0 {
 		return "float64"
 	}
-	if wa >= wb {
+	if wa > wb || wa == wb && a == "int" { // int holds every LONG
 		return a
 	}
 	return b
@@ -400,10 +429,15 @@ func (g *CodeGenerator) goTypeForExpr(expr ast.Expression) string {
 	case *ast.NumberLiteral:
 		// Use the NumType annotation set by the parser/lexer.
 		switch e.NumType {
-		case ast.NumInt:
+		case ast.NumInt, ast.NumLong:
+			// The value decides: 100000 without a suffix is a LONG.
+			switch size := math.Abs(e.Value); {
+			case size > math.MaxInt32:
+				return "float64"
+			case size > math.MaxInt16 || e.NumType == ast.NumLong:
+				return "int32"
+			}
 			return "int16"
-		case ast.NumLong:
-			return "int32"
 		case ast.NumSingle:
 			return "float32"
 		case ast.NumDouble:
@@ -421,34 +455,76 @@ func (g *CodeGenerator) goTypeForExpr(expr ast.Expression) string {
 		switch strings.ToUpper(e.Name + e.TypeSuffix) {
 		case "RND":
 			return "float32" // emitted as float32(rng.Rnd(1))
-		case "TIMER":
+		case "TIMER", "FREEFILE", "ERR", "ERL", "ERADR":
 			return "float64"
 		}
-		// Check hoisted type first — DIM AS declarations override suffix inference.
-		mn := mangleName(e.Name + e.TypeSuffix)
-		if ht, ok := g.hoistedTypes[mn]; ok {
-			return ht
+		if g.isResultVar(e) {
+			return g.funcRetType
 		}
-		return g.goTypeForIdent(e.Name + e.TypeSuffix)
+		if t := g.callType(e.Name + e.TypeSuffix); t != "" {
+			return t
+		}
+		// Check hoisted type first — DIM AS declarations override suffix inference.
+		return g.scalarType(e.Name + e.TypeSuffix)
 	case *ast.ArrayAccess:
-		return g.goTypeForIdent(e.Name + e.TypeSuffix)
+		if t := g.callType(e.Name + e.TypeSuffix); t != "" {
+			return t
+		}
+		return g.arrayElemType(e.Name + e.TypeSuffix)
 	case *ast.GroupExpr:
 		return g.goTypeForExpr(e.Inner)
 	case *ast.UnaryExpr:
-		return g.goTypeForExpr(e.Operand)
+		if strings.EqualFold(e.Operator, "NOT") {
+			return "int"
+		}
+		if t := g.goTypeForExpr(e.Operand); !isIntType(t) || e.Operator != "-" || onlyLiterals(e) {
+			return t
+		}
+		return "int" // -A% does not fit in an INTEGER for -32768
 	case *ast.BinaryExpr:
 		op := strings.ToUpper(e.Operator)
-		// Integer division (\) and MOD emit int(...) casts, producing Go int.
+		// rt.IDiv and rt.Mod return a Go int.
 		if op == "\\" || op == "MOD" {
 			return "int"
 		}
+		if goComparison(op) != "" {
+			return "int" // rt.BoolInt
+		}
+		switch op {
+		case "AND", "OR", "XOR", "EQV", "IMP":
+			return "int"
+		case "^":
+			return "float64"
+		}
 		lt := g.goTypeForExpr(e.Left)
 		rt := g.goTypeForExpr(e.Right)
+		if op == "/" {
+			// SINGLE only if an operand is SINGLE and none is LONG or DOUBLE.
+			if lt == "float64" || rt == "float64" || g.hasLong(e.Left) || g.hasLong(e.Right) {
+				return "float64"
+			}
+			if lt == "float32" || rt == "float32" {
+				return "float32"
+			}
+			return "float64"
+		}
+		if op == "+" && lt == "string" {
+			return "string" // concatenation
+		}
+		if g.isIntArithmetic(e) {
+			if g.intBits(e) > maxIntBits {
+				return "float64"
+			}
+			return "int"
+		}
 		return widenType(lt, rt)
 	case *ast.FunctionCall:
 		builtinType := goTypeForBuiltin(strings.ToUpper(e.Name))
 		if builtinType != "float64" {
 			return builtinType // known built-in with specific type
+		}
+		if t := g.callType(e.Name); t != "" {
+			return t
 		}
 		// For user-defined functions, infer from the function name's suffix/symbol table.
 		if g.subFuncNames[strings.ToUpper(e.Name)] {
@@ -459,7 +535,10 @@ func (g *CodeGenerator) goTypeForExpr(expr ast.Expression) string {
 		// DEF FN functions: infer from suffix of function name.
 		return g.goTypeForIdent(e.Name)
 	case *ast.FieldAccessExpression:
-		// Struct field: infer from the field name's suffix.
+		if f := g.recordField(e); f != nil {
+			return g.goTypeForParamType(f.TypeName, f.Name)
+		}
+		// Not a known record: infer from the field name's suffix.
 		return g.goTypeForIdent(e.Field)
 	default:
 		return "float64"
@@ -470,7 +549,7 @@ func (g *CodeGenerator) goTypeForExpr(expr ast.Expression) string {
 func goTypeForBuiltin(name string) string {
 	switch name {
 	// Integer-returning functions.
-	case "LEN", "INSTR", "ASC", "PEEK":
+	case "LEN", "INSTR", "ASC", "SGN", "LBOUND", "UBOUND":
 		return "int"
 	// int16-returning conversion functions.
 	case "CINT", "CVI":

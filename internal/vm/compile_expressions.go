@@ -1,10 +1,13 @@
 package vm
 
 import (
+	"errors"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/loabletech/go-basic/internal/runtime"
 )
 
 // ---------------------------------------------------------------------------
@@ -45,6 +48,10 @@ import (
 // instructions.  On completion, exactly one Value will have been added to the
 // VM's operand stack (the expression's result).
 func (c *Compiler) compileExpression(expr ast.Expression) {
+	if rec := c.recordOf(expr); rec != "" {
+		c.addError("type mismatch: a %s record cannot be used as a value at line %d", rec, expr.Pos().Line)
+		return
+	}
 	if expr == nil {
 		return
 	}
@@ -61,6 +68,16 @@ func (c *Compiler) compileExpression(expr ast.Expression) {
 		if v, ok := c.constMap[strings.ToUpper(name)]; ok {
 			idx := c.addConstant(v)
 			c.emit(OpPush, idx, e.Pos().Line)
+			return
+		}
+		// RND, TIMER, DATE$, ... need no parentheses.
+		if id, ok := bareBuiltin(name); ok {
+			c.compileBuiltin(id, strings.ToUpper(name), nil, e.Pos().Line)
+			return
+		}
+		// A function without parameters is called without parentheses.
+		if p := c.findBareProc(name); p != nil {
+			c.compileCall(p, name, nil, e.Pos().Line)
 			return
 		}
 		idx := c.getVarIndex(name)
@@ -247,6 +264,85 @@ var builtinMap = map[string]BuiltinID{
 	"CVD":     BuiltinCvd,
 	"TAB":     BuiltinTab,
 	"SPC":     BuiltinSpc,
+
+	"TIMER":    BuiltinTimer,
+	"DATE$":    BuiltinDate,
+	"TIME$":    BuiltinTime,
+	"INKEY$":   BuiltinInkey,
+	"COMMAND$": BuiltinCommand,
+	"ENVIRON$": BuiltinEnviron,
+	"ERR":      BuiltinErr,
+	"ERL":      BuiltinErl,
+	"EOF":      BuiltinEOF,
+	"LOF":      BuiltinLof,
+	"POINT":    BuiltinPoint,
+	"FRE":      BuiltinFre,
+	"PEEK":     BuiltinPeek,
+	"FREEFILE": BuiltinFreefile,
+	"LOC":      BuiltinLoc,
+	"SEEK":     BuiltinSeek,
+}
+
+// builtinArgs holds the minimum and maximum argument count of the built-in
+// functions that do not take exactly one argument.
+var builtinArgs = map[BuiltinID][2]int{
+	BuiltinRnd:     {0, 1},
+	BuiltinLeft:    {2, 2},
+	BuiltinRight:   {2, 2},
+	BuiltinMid:     {2, 3},
+	BuiltinInstr:   {2, 3},
+	BuiltinString:  {2, 2},
+	BuiltinTimer:   {0, 0},
+	BuiltinDate:    {0, 0},
+	BuiltinTime:    {0, 0},
+	BuiltinInkey:   {0, 0},
+	BuiltinCommand: {0, 0},
+	BuiltinErr:     {0, 0},
+	BuiltinErl:     {0, 0},
+	BuiltinPoint:   {2, 2},
+
+	BuiltinFreefile: {0, 0},
+}
+
+// bareBuiltin finds a built-in function that can be used without arguments.
+func bareBuiltin(name string) (BuiltinID, bool) {
+	id, ok := builtinMap[strings.ToUpper(name)]
+	if !ok {
+		return 0, false
+	}
+	n, ok := builtinArgs[id]
+	return id, ok && n[0] == 0
+}
+
+// compileBuiltin emits a call of a built-in function.  execBuiltin always pops the
+// maximum number of arguments, so defaults are pushed for the missing ones.
+func (c *Compiler) compileBuiltin(id BuiltinID, name string, args []ast.Expression, line int) {
+	n, ok := builtinArgs[id]
+	if !ok {
+		n = [2]int{1, 1}
+	}
+	if len(args) < n[0] || len(args) > n[1] {
+		want := strconv.Itoa(n[0])
+		if n[1] > n[0] {
+			want += " to " + strconv.Itoa(n[1])
+		}
+		c.addError("%s expects %s argument(s), got %d at line %d", name, want, len(args), line)
+		return
+	}
+	// The optional argument of INSTR is the first one.
+	if id == BuiltinInstr && len(args) == 2 {
+		c.emit(OpPush, c.addConstant(IntVal(1)), line)
+	}
+	for _, arg := range args {
+		c.compileExpression(arg)
+	}
+	switch {
+	case id == BuiltinMid && len(args) == 2:
+		c.emit(OpPush, c.addConstant(IntVal(runtime.ToEnd)), line) // to the end of the string
+	case id == BuiltinRnd && len(args) == 0:
+		c.emit(OpPush, c.addConstant(IntVal(1)), line)
+	}
+	c.emit(OpBuiltin, int32(id), line)
 }
 
 // compileFunctionCall compiles a function-call expression.
@@ -262,79 +358,95 @@ var builtinMap = map[string]BuiltinID{
 //    an O(1) integer switch — no hash lookups during execution.
 //
 // 2. DEF FN functions (names starting with "FN"):
-//    Resolved via defFnMap (populated when a DEF FN declaration is compiled).
-//    Instead of emitting OpCall, the function body is inlined at the call site
-//    by inlineDefFn().  This eliminates call-frame overhead entirely.
+//    Compiled once, like a FUNCTION, and called with OpCall.  They differ in
+//    scope: the body sees the global variables, only the parameters are local.
 //
 // 3. User-defined SUBs and FUNCTIONs:
 //    Compiled to OpCall <addr>, where <addr> is the instruction index of the
-//    function body.  If the function has not yet been declared (forward
-//    reference), addr is left as 0 and the instruction index is appended to
-//    subPatches so it can be backpatched after the full program is compiled.
+//    function body.  If the body has not yet been compiled (forward reference),
+//    addr is left as 0 and the instruction index is appended to subPatches so
+//    it can be backpatched after the full program is compiled.
+//    See compileCall for the passing of arguments.
 func (c *Compiler) compileFunctionCall(fc *ast.FunctionCall) {
 	line := fc.Pos().Line
 	name := strings.ToUpper(fc.Name)
 
 	// Check if this is a built-in function.
 	if id, ok := builtinMap[name]; ok {
-		// INSTR can take 2 or 3 args: INSTR(s$, find$) or INSTR(start%, s$, find$).
-		// The VM always pops 3, so push a default start=1 when only 2 args given.
-		if id == BuiltinInstr && len(fc.Args) == 2 {
-			c.emit(OpPush, c.addConstant(IntVal(1)), line)
-		}
-		for _, arg := range fc.Args {
-			c.compileExpression(arg)
-		}
-		c.emit(OpBuiltin, int32(id), line)
+		c.compileBuiltin(id, name, fc.Args, line)
 		return
 	}
 
-	// DEF FN functions (names starting with "FN") are inlined if defined.
-	if defn, ok := c.defFnMap[name]; ok {
-		c.inlineDefFn(defn, fc.Args, line)
+	if name == "LBOUND" || name == "UBOUND" {
+		c.compileBounds(name, fc.Args, line)
 		return
 	}
 
-	// User-defined FUNCTION or SUB call.
-	for _, arg := range fc.Args {
-		c.compileExpression(arg)
+	p := lookupProc(c.defFns, name)
+	if p == nil {
+		p = lookupProc(c.procs, name)
 	}
+	c.compileCall(p, fc.Name, fc.Args, line)
+}
 
-	if addr, ok := c.subAddrs[name]; ok {
-		c.emit(OpCall, int32(addr), line)
+// compileBounds compiles LBOUND(array[, dimension]) and UBOUND.
+func (c *Compiler) compileBounds(name string, args []ast.Expression, line int) {
+	if len(args) < 1 || len(args) > 2 {
+		c.addError("%s expects 1 to 2 argument(s), got %d at line %d", name, len(args), line)
+		return
+	}
+	if len(args) == 2 {
+		c.compileExpression(args[1])
 	} else {
-		idx := c.emitJump(OpCall, line)
-		c.subPatches = append(c.subPatches, subPatch{
-			instrIndex: idx,
-			name:       fc.Name,
-		})
+		c.emit(OpPush, c.addConstant(IntVal(1)), line)
 	}
+	// An array of records is one array for each field; all have the same bounds.
+	var param ast.Parameter
+	var fields []ast.TypeField
+	if rec := c.recVars[c.boundsArray(args[0])]; rec != "" {
+		param.Type, fields = rec, c.flatFields(rec)[:1]
+	}
+	c.compileArrayArg(args[0], param, fields, name, line)
+	id := builtinLBound
+	if name == "UBOUND" {
+		id = builtinUBound
+	}
+	c.emit(OpBuiltin, int32(id), line)
+}
+
+// boundsArray returns the variable index of the array in LBOUND or UBOUND, or -1.
+func (c *Compiler) boundsArray(arg ast.Expression) int32 {
+	switch a := arg.(type) {
+	case *ast.Identifier:
+		return c.getVarIndex(a.Name + a.TypeSuffix)
+	case *ast.ArrayAccess:
+		return c.getVarIndex(a.Name + a.TypeSuffix)
+	}
+	return -1
+}
+
+// isProcCall reports whether fc calls a SUB or FUNCTION, and not a built-in or a
+// DEF FN function.
+func (c *Compiler) isProcCall(fc *ast.FunctionCall) bool {
+	name := strings.ToUpper(fc.Name)
+	_, isBuiltin := builtinMap[name]
+	return !isBuiltin && lookupProc(c.defFns, name) == nil && lookupProc(c.procs, name) != nil
 }
 
 func (c *Compiler) compileArrayAccess(aa *ast.ArrayAccess) {
 	line := aa.Pos().Line
 	name := aa.Name + aa.TypeSuffix
-	upper := strings.ToUpper(name)
 
 	// The parser emits *ast.ArrayAccess for any identifier-with-parentheses that
 	// it does not recognise as a builtin or FN-prefixed function.  This means
-	// user-defined SUBs and FUNCTIONs (e.g. Factorial(n)) are initially parsed
-	// as array accesses.  Detect this case and compile as a function call instead.
-	_, isKnownFunc := c.subAddrs[upper]
-	if c.declaredFuncs[upper] || isKnownFunc {
-		// Treat as a user-defined function call: push args then OpCall.
-		for _, idx := range aa.Indices {
-			c.compileExpression(idx)
-		}
-		if addr, ok := c.subAddrs[upper]; ok {
-			c.emit(OpCall, int32(addr), line)
-		} else {
-			patchIdx := c.emitJump(OpCall, line)
-			c.subPatches = append(c.subPatches, subPatch{
-				instrIndex: patchIdx,
-				name:       aa.Name,
-			})
-		}
+	// user-defined FUNCTIONs (e.g. Factorial(n)) are initially parsed as array
+	// accesses.  Detect this case and compile as a function call instead.
+	if p := c.findArrayProc(name); p != nil {
+		c.compileCall(p, name, aa.Indices, line)
+		return
+	}
+	if len(aa.Indices) == 0 {
+		c.addError("array %s() used without an index at line %d", name, line)
 		return
 	}
 
@@ -342,6 +454,7 @@ func (c *Compiler) compileArrayAccess(aa *ast.ArrayAccess) {
 	for _, idx := range aa.Indices {
 		c.compileExpression(idx)
 	}
+	c.markDims(nameIdx, len(aa.Indices))
 	c.emit(OpLoadArray, nameIdx, line)
 }
 
@@ -350,95 +463,15 @@ func (c *Compiler) compileArrayAccess(aa *ast.ArrayAccess) {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// DEF FN call — inline expansion
+// DEF FN call
 // ---------------------------------------------------------------------------
 
-// compileFnCallExpr inlines a DEF FN call (FN name(args) syntax).
+// compileFnCallExpr compiles a DEF FN call (FN name(args) syntax).
 func (c *Compiler) compileFnCallExpr(e *ast.FnCallExpression) {
 	line := e.Pos().Line
 	name := strings.ToUpper(e.Name)
 
-	defn, ok := c.defFnMap[name]
-	if !ok {
-		// Unknown DEF FN — push zero as placeholder.
-		idx := c.addConstant(FloatVal(0))
-		c.emit(OpPush, idx, line)
-		return
-	}
-	c.inlineDefFn(defn, e.Args, line)
-}
-
-// inlineDefFn performs inline expansion of a DEF FN function call.
-//
-// "Inline expansion" means that instead of emitting an OpCall instruction and
-// setting up a call frame, the compiler emits the function's body bytecode
-// directly at the call site — as if the programmer had copy-pasted the body.
-// This is the simplest form of inlining and avoids all call overhead.
-//
-// The challenge with inlining is parameter passing: the function's parameter
-// variables (e.g., X in DEF FN SQUARE(X) = X*X) might already have a value
-// from the surrounding scope.  We must temporarily bind the argument values
-// to the parameter names without permanently overwriting the caller's state.
-//
-// Inline expansion protocol:
-//   Step 1 — compile all argument expressions (push left-to-right onto stack).
-//   Step 2 — bind parameters right-to-left (last param is at TOS):
-//             a. Save the parameter's current value into a hidden temp variable
-//                named __fnsave_FNNAME_PARAMNAME (preserves caller's value).
-//             b. Pop the argument from the stack into the parameter variable.
-//   Step 3 — compile the function body in-place (single-line expression or
-//             multi-line block).  Body uses the parameter variable normally.
-//   Step 4 — save the body's result into a hidden result variable.
-//   Step 5 — restore each parameter from its temp save slot (in forward order).
-//   Step 6 — push the result variable back onto the stack (leave result at TOS).
-//
-// This keeps DEF FN calls pure (no lasting side effects on caller variables)
-// while completely avoiding call frame allocation or jump overhead.
-func (c *Compiler) inlineDefFn(defn *ast.DefFnDeclaration, args []ast.Expression, line int) {
-	name := strings.ToUpper(defn.Name)
-
-	// Compile all argument expressions (pushed L-to-R onto the stack).
-	for _, arg := range args {
-		c.compileExpression(arg)
-	}
-
-	// Bind parameters R-to-L (last param at top of stack).
-	for i := len(defn.Params) - 1; i >= 0; i-- {
-		paramName := defn.Params[i].Name
-		paramIdx := c.getVarIndex(paramName)
-		saveIdx := c.getVarIndex("__fnsave_" + name + "_" + paramName)
-
-		// Save current param value to a temp slot, then store arg into param.
-		c.emit(OpLoad, paramIdx, line)
-		c.emit(OpStore, saveIdx, line)
-		c.emit(OpStore, paramIdx, line) // pops argument from stack
-	}
-
-	// Compile the body inline.
-	var resultIdx int32
-	if defn.SingleLineExpr != nil {
-		c.compileExpression(defn.SingleLineExpr)
-		resultIdx = c.getVarIndex("__fnresult_" + name)
-		c.emit(OpStore, resultIdx, line)
-	} else {
-		// Multi-line body: FnAssignStatement will store to the function's name var.
-		for _, stmt := range defn.Body {
-			c.compileStatement(stmt)
-		}
-		resultIdx = c.getVarIndex(defn.Name)
-	}
-
-	// Restore params in forward order.
-	for _, param := range defn.Params {
-		paramName := param.Name
-		paramIdx := c.getVarIndex(paramName)
-		saveIdx := c.getVarIndex("__fnsave_" + name + "_" + paramName)
-		c.emit(OpLoad, saveIdx, line)
-		c.emit(OpStore, paramIdx, line)
-	}
-
-	// Leave result on stack.
-	c.emit(OpLoad, resultIdx, line)
+	c.compileCall(lookupProc(c.defFns, name), name, e.Args, line)
 }
 
 // ---------------------------------------------------------------------------
@@ -446,21 +479,18 @@ func (c *Compiler) inlineDefFn(defn *ast.DefFnDeclaration, args []ast.Expression
 // ---------------------------------------------------------------------------
 
 // compileFieldAccessExpr compiles a TYPE record field read using flat variable
-// mangling: "var.field" is stored as a separate VM global "var_field".
-// This handles the common case where the object is a simple Identifier.
+// mangling: "var.field" is stored as a separate VM global "var.field".
+// The fields of an array of records are arrays; see compile_records.go.
 func (c *Compiler) compileFieldAccessExpr(e *ast.FieldAccessExpression) {
 	line := e.Pos().Line
-	id, ok := e.Object.(*ast.Identifier)
+	ref, ok := c.fieldRef(e)
 	if !ok {
-		// Complex object (array element, etc.) — push zero as placeholder.
-		idx := c.addConstant(FloatVal(0))
-		c.emit(OpPush, idx, line)
-		return
+		return // fieldRef has reported it
 	}
-	// Mangle "varname.field" into a single flat variable "varname_field".
-	flatName := (id.Name + id.TypeSuffix) + "_" + e.Field
-	flatIdx := c.getVarIndex(flatName)
-	c.emit(OpLoad, flatIdx, line)
+	for _, idx := range ref.indices {
+		c.compileExpression(idx)
+	}
+	c.emit(ref.op(OpLoad, OpLoadArray), ref.idx, line)
 }
 
 // isWholeNumber reports whether f has no fractional part.
@@ -468,50 +498,18 @@ func isWholeNumber(f float64) bool {
 	return f == math.Trunc(f) && !math.IsInf(f, 0) && !math.IsNaN(f)
 }
 
-// evalConstExpr evaluates a constant expression at compile time and returns a
-// Value. If the expression is not a simple literal or arithmetic on literals, it
-// falls back to FloatVal(0). This is used by CONST statement compilation.
-func (c *Compiler) evalConstExpr(expr ast.Expression) Value {
-	switch e := expr.(type) {
-	case *ast.NumberLiteral:
-		switch e.NumType {
-		case ast.NumInt, ast.NumLong:
-			return IntVal(int64(e.Value))
-		default:
-			return FloatVal(e.Value)
-		}
-	case *ast.StringLiteral:
-		return StringVal(e.Value)
-	case *ast.GroupExpr:
-		return c.evalConstExpr(e.Inner)
-	case *ast.UnaryExpr:
-		v := c.evalConstExpr(e.Operand)
-		if e.Operator == "-" {
-			switch v.Type {
-			case ValInt:
-				return IntVal(-v.asInt())
-			default:
-				return FloatVal(-v.asFloat())
-			}
-		}
-		return v
-	case *ast.BinaryExpr:
-		l := c.evalConstExpr(e.Left)
-		r := c.evalConstExpr(e.Right)
-		lf, rf := l.asFloat(), r.asFloat()
-		switch e.Operator {
-		case "+":
-			return FloatVal(lf + rf)
-		case "-":
-			return FloatVal(lf - rf)
-		case "*":
-			return FloatVal(lf * rf)
-		case "/":
-			if rf != 0 {
-				return FloatVal(lf / rf)
-			}
-		}
-		return FloatVal(lf)
+// evalConstExpr evaluates the value of a CONST at compile time: it compiles the
+// expression, which may use earlier constants, into a chunk of its own and runs it.
+func (c *Compiler) evalConstExpr(expr ast.Expression) (Value, error) {
+	sub := NewCompiler(nil)
+	sub.constMap = c.constMap
+	sub.compileExpression(expr)
+	if len(sub.errors) > 0 {
+		return Value{}, errors.New(sub.errors[0])
 	}
-	return FloatVal(0)
+	machine := NewVM(sub.chunk)
+	if err := machine.Run(); err != nil {
+		return Value{}, err
+	}
+	return machine.pop(), nil
 }

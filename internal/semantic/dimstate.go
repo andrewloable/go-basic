@@ -48,10 +48,20 @@ func (r *Resolver) markDim(name string, array bool, existing *Symbol) bool {
 			if !array && !seen {
 				return false
 			}
+			// In a procedure, SHARED has already declared the scalar.
+			if !array && r.Table.CurrentScope != r.Table.GlobalScope && existing.Scope == r.Table.GlobalScope.Name {
+				return false
+			}
 		}
 	}
 	r.dims[key] = true
 	return true
+}
+
+// markShared allows a DIM of the scalar name in the main program after a SHARED
+// in a procedure that stands before it.
+func (r *Resolver) markShared(name string) {
+	r.dims[dimKey{r.Table.GlobalScope, strings.ToUpper(name), false}] = false
 }
 
 // markErased allows a new DIM of the array name.
@@ -87,12 +97,5 @@ func (r *Resolver) resolveBranch(body []ast.Statement, before, after map[dimKey]
 		} else {
 			after[key] = after[key] || active
 		}
-	}
-}
-
-// addLabelRefs records jump targets, which Resolve checks after the full walk.
-func (r *Resolver) addLabelRefs(pos ast.Position, targets ...string) {
-	for _, target := range targets {
-		r.labelRefs = append(r.labelRefs, labelRef{name: target, line: pos.Line, column: pos.Column})
 	}
 }

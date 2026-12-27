@@ -69,6 +69,7 @@ type Lexer struct {
 	col          int  // current column number (1-based)
 	atLineStart  bool // true if we're at the beginning of a line (for line number/label detection)
 	prevTokenEOL bool // true if previous token was EOL or start of input
+	inData       bool // true between DATA and the end of its statement
 }
 
 // New creates a new Lexer for the given input source code.
@@ -184,6 +185,16 @@ func (l *Lexer) NextToken() Token {
 
 	tok := Token{Line: l.line, Column: l.col}
 
+	if l.inData {
+		if l.ch == 0 || l.ch == '\r' || l.ch == '\n' || l.ch == ':' {
+			l.inData = false
+		} else if text, ok := l.readDataText(); ok {
+			tok.Type = TOKEN_STRING
+			tok.Literal = text
+			return tok
+		}
+	}
+
 	switch {
 	case l.ch == 0:
 		tok.Type = TOKEN_EOF
@@ -226,8 +237,8 @@ func (l *Lexer) NextToken() Token {
 
 	case isDigit(l.ch) || (l.ch == '.' && isDigit(l.peekChar())):
 		tok = l.readNumber()
+		l.prevTokenEOL = l.atLineStart // a metacommand may follow a line number
 		l.atLineStart = false
-		l.prevTokenEOL = false
 		return tok
 
 	case isLetter(l.ch) || l.ch == '_':
@@ -236,6 +247,7 @@ func (l *Lexer) NextToken() Token {
 			// REM keyword: rest of line is a comment
 			tok = l.readRemComment(tok)
 		}
+		l.inData = tok.Type == TOKEN_DATA && !l.afterPercent(tok)
 		l.atLineStart = false
 		l.prevTokenEOL = false
 		return tok
@@ -435,7 +447,9 @@ func (l *Lexer) readNumber() Token {
 
 	tok.Literal = l.input[start:l.pos]
 
-	if hasDecimal || hasExponent {
+	if (hasDecimal || hasExponent) && significantDigits(tok.Literal) > 7 {
+		tok.Type = TOKEN_DOUBLE // a SINGLE would lose digits
+	} else if hasDecimal || hasExponent {
 		tok.Type = TOKEN_SINGLE
 	} else {
 		tok.Type = TOKEN_INTEGER
@@ -488,8 +502,20 @@ func (l *Lexer) readSpecialRadix() Token {
 	if tok.Literal == "" {
 		tok.Type = TOKEN_ILLEGAL
 		tok.Literal = string([]byte{'&', radixChar})
+	} else if l.ch == '&' || l.ch == '%' { // &HFFFF& is a LONG
+		tok.Literal += string([]byte{l.ch})
+		l.readChar()
 	}
 	return tok
+}
+
+// significantDigits returns the number of digits of a decimal literal without
+// leading zeros and without its exponent.
+func significantDigits(lit string) int {
+	if i := strings.IndexAny(lit, "Ee"); i >= 0 {
+		lit = lit[:i]
+	}
+	return len(strings.TrimLeft(strings.Replace(lit, ".", "", 1), "0"))
 }
 
 // readIdentOrKeyword performs keyword disambiguation – the process of deciding

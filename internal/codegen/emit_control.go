@@ -15,12 +15,9 @@ import (
 // any non-zero numeric value is true (0 is false), whereas Go requires an
 // explicit bool in a condition expression.
 //
-// The helper toBoolExpr() bridges this gap.  It inspects the emitted
-// expression string: if it already contains a comparison operator it is
-// already a Go bool; otherwise it appends "!= 0" to coerce the numeric value.
-// This heuristic works well in practice because BASIC conditions are almost
-// always either comparisons or the results of logical operators (AND/OR/NOT),
-// which are themselves emitted as bitwise operations on integers.
+// The helper toBoolExprFromNode() bridges this gap.  It inspects the AST node:
+// a comparison becomes a Go comparison; any other expression, including the
+// logical operators (AND/OR/NOT), is a number and gets "!= 0".
 //
 // ELSEIF clauses are unrolled into the natural Go "} else if … {" pattern
 // by iterating s.ElseIfClauses.  The recursive body walks emit nested
@@ -37,19 +34,16 @@ import (
 //
 // Go requires conditions to be explicitly boolean; "if 5 {}" is a compile error.
 //
-// When transpiling, we must bridge this semantic gap. The toBoolExpr() helper
-// uses a text-level heuristic: if the emitted condition string already contains
-// a comparison operator (==, !=, <, >, etc.), it is already boolean. Otherwise,
-// it wraps the expression with "!= 0":
+// When transpiling, we must bridge this semantic gap. The
+// toBoolExprFromNode() helper uses a comparison as it is and wraps any other
+// expression with "!= 0":
 //
 //   IF X > 3 → if (x > 3) {          (already boolean, no wrapping)
 //   IF X     → if (x) != 0 {         (numeric, needs != 0)
 //   IF X AND Y → if (int(x) & int(y)) != 0 {   (bitwise AND, numeric result)
 //
-// This heuristic is imperfect (it can be confused by complex strings) but
-// handles the vast majority of real BASIC programs correctly. A more robust
-// approach would use the type system to determine at AST level whether an
-// expression is boolean or numeric — that is what a full type-checker would do.
+// Outside a condition a comparison is a number: rt.BoolInt() gives -1 for true
+// and 0 for false.
 //
 // TUTORIAL — Single-line vs. block IF
 //
@@ -68,6 +62,9 @@ import (
 // ---------------------------------------------------------------------------
 
 func (g *CodeGenerator) emitIf(s *ast.IfStatement) {
+	if g.trapping && g.emitTrappedIf(s) {
+		return
+	}
 	g.writeLinef("if %s {", g.toBoolExprFromNode(s.Condition))
 	g.indent++
 	for _, stmt := range s.ThenBlock {
@@ -154,19 +151,20 @@ func (g *CodeGenerator) emitIf(s *ast.IfStatement) {
 
 func (g *CodeGenerator) emitFor(s *ast.ForStatement) {
 	counter := mangleName(s.Counter.Name + s.Counter.TypeSuffix)
+	if g.isResultVar(s.Counter) {
+		counter = g.funcRetVar
+		g.declared[counter] = true
+	}
+	target := counter
+	if g.paramsByRef[counter] {
+		target = "(*" + counter + ")"
+	}
 	startExpr := g.emitExpr(s.Start)
 	endExpr := g.emitExpr(s.End)
 
 	stepExpr := "1"
 	if s.Step != nil {
 		stepExpr = g.emitExpr(s.Step)
-	}
-
-	// Declare counter if first use.
-	if !g.declared[counter] {
-		g.declared[counter] = true
-		goT := g.goTypeForIdent(s.Counter.Name + s.Counter.TypeSuffix)
-		g.writeLinef("var %s %s", counter, goT)
 	}
 
 	// Use a helper temp for end and step so they are evaluated once.
@@ -179,28 +177,56 @@ func (g *CodeGenerator) emitFor(s *ast.ForStatement) {
 	// Prefer the hoisted/declared type for the counter — it reflects
 	// DIM AS declarations (e.g., DIM i AS SINGLE → float32) which override
 	// the suffix-based inference from goTypeForIdent.
-	counterType := g.goTypeForIdent(s.Counter.Name + s.Counter.TypeSuffix)
-	if ht, ok := g.hoistedTypes[counter]; ok {
-		counterType = ht
+	counterType := g.scalarType(s.Counter.Name + s.Counter.TypeSuffix)
+	if counter == g.funcRetVar {
+		counterType = g.funcRetType
+	} else {
+		g.use(counter, counterType)
 	}
 	// The braces keep these declarations out of the surrounding block: Go does
 	// not allow a goto over a declaration in its own block.
 	g.writeLine("{")
 	g.indent++
-	g.writeLinef("%s := %s(%s)", endVar, counterType, endExpr)
-	g.writeLinef("%s := %s(%s)", stepVar, counterType, stepExpr)
-	g.writeLinef("for %s = %s(%s); (%s > 0 && %s <= %s) || (%s < 0 && %s >= %s) || (%s == 0); %s += %s {",
-		counter, counterType, startExpr,
-		stepVar, counter, endVar,
-		stepVar, counter, endVar,
-		stepVar,
-		counter, stepVar)
+	step := s.Step
+	if step == nil {
+		step = &ast.NumberLiteral{Value: 1}
+	}
+	endExpr = g.convertTo(counterType, endExpr, s.End)
+	stepExpr = g.convertTo(counterType, stepExpr, step)
+	init := fmt.Sprintf("%s = %s", target, g.convertTo(counterType, startExpr, s.Start))
+	cond := fmt.Sprintf("(%s > 0 && %s <= %s) || (%s < 0 && %s >= %s) || (%s == 0)",
+		stepVar, target, endVar,
+		stepVar, target, endVar,
+		stepVar)
+	// The conversion to an INTEGER counter can raise "Overflow".
+	converts := strings.Contains(init+endExpr+stepExpr, "rt.ToInt")
+	if g.trapping && (converts || !g.cannotFail(s.Start, s.End, s.Step)) {
+		start := g.emitTrappedFor(counterType, endVar+", "+stepVar, []string{
+			endVar + " = " + endExpr,
+			stepVar + " = " + stepExpr,
+			init,
+		})
+		init, cond = "", start+" && ("+cond+")"
+	} else {
+		g.writeLinef("%s := %s", endVar, endExpr)
+		g.writeLinef("%s := %s", stepVar, stepExpr)
+	}
+	g.writeLinef("for %s; %s; %s += %s {", init, cond, target, stepVar)
 	g.indent++
+	g.pushLoop("FOR")
 	for _, stmt := range s.Body {
 		g.emitStatement(stmt)
 	}
+	// The last value may be the largest one of the type: do not wrap around.
+	switch counterType {
+	case "int16":
+		g.writeLinef("if n_ := int64(%s) + int64(%s); n_ > 32767 || n_ < -32768 { break }", target, stepVar)
+	case "int32":
+		g.writeLinef("if n_ := int64(%s) + int64(%s); n_ > 2147483647 || n_ < -2147483648 { break }", target, stepVar)
+	}
 	g.indent--
 	g.writeLine("}")
+	g.popLoop()
 	g.indent--
 	g.writeLine("}")
 }
@@ -210,12 +236,17 @@ func (g *CodeGenerator) emitFor(s *ast.ForStatement) {
 // ---------------------------------------------------------------------------
 
 func (g *CodeGenerator) emitWhile(s *ast.WhileStatement) {
-	g.writeLinef("for %s {", g.toBoolExprFromNode(s.Condition))
+	// Braces for the exit label, as in emitFor.
+	g.writeLine("{")
 	g.indent++
-	g.writeLine("rt.LoopYield()")
+	g.emitLoopStart(s.Condition, g.toBoolExprFromNode(s.Condition))
+	g.pushLoop("WHILE")
 	for _, stmt := range s.Body {
 		g.emitStatement(stmt)
 	}
+	g.indent--
+	g.writeLine("}")
+	g.popLoop()
 	g.indent--
 	g.writeLine("}")
 }
@@ -224,12 +255,36 @@ func (g *CodeGenerator) emitWhile(s *ast.WhileStatement) {
 // DO / LOOP
 // ---------------------------------------------------------------------------
 
+// onlyComments reports whether body has no statement that does something.
+func onlyComments(body []ast.Statement) bool {
+	for _, stmt := range body {
+		if _, ok := stmt.(*ast.RemStatement); !ok {
+			return false
+		}
+	}
+	return true
+}
+
 func (g *CodeGenerator) emitDoLoop(s *ast.DoLoopStatement) {
+	// Braces for the exit label, as in emitFor.
+	g.writeLine("{")
+	g.indent++
+	g.pushLoop("DO")
+	g.emitDoLoopFor(s)
+	g.popLoop()
+	g.indent--
+	g.writeLine("}")
+}
+
+// emitDoLoopFor emits the Go loop of a DO statement.
+func (g *CodeGenerator) emitDoLoopFor(s *ast.DoLoopStatement) {
 	if s.Condition == nil {
 		// Infinite loop: DO ... LOOP
 		g.writeLine("for {")
 		g.indent++
-		g.writeLine("rt.LoopYield()")
+		if onlyComments(s.Body) {
+			g.writeLine("rt.LoopYield()") // do not use a whole core
+		}
 		for _, stmt := range s.Body {
 			g.emitStatement(stmt)
 		}
@@ -242,12 +297,9 @@ func (g *CodeGenerator) emitDoLoop(s *ast.DoLoopStatement) {
 
 	if s.TestAtTop {
 		if s.IsUntil {
-			g.writeLinef("for !(%s) {", boolCond)
-		} else {
-			g.writeLinef("for %s {", boolCond)
+			boolCond = "!(" + boolCond + ")"
 		}
-		g.indent++
-		g.writeLine("rt.LoopYield()")
+		g.emitLoopStart(s.Condition, boolCond)
 		for _, stmt := range s.Body {
 			g.emitStatement(stmt)
 		}
@@ -257,11 +309,15 @@ func (g *CodeGenerator) emitDoLoop(s *ast.DoLoopStatement) {
 		// Test at bottom.
 		g.writeLine("for {")
 		g.indent++
-		g.writeLine("rt.LoopYield()")
 		for _, stmt := range s.Body {
 			g.emitStatement(stmt)
 		}
-		if s.IsUntil {
+		if g.trapping && !g.cannotFail(s.Condition) {
+			if s.IsUntil {
+				boolCond = "!(" + boolCond + ")"
+			}
+			g.emitTrappedLoopTest(boolCond)
+		} else if s.IsUntil {
 			g.writeLinef("if %s { break }", boolCond)
 		} else {
 			g.writeLinef("if !(%s) { break }", boolCond)
@@ -275,8 +331,33 @@ func (g *CodeGenerator) emitDoLoop(s *ast.DoLoopStatement) {
 // SELECT CASE
 // ---------------------------------------------------------------------------
 
+// emitSelectTest returns the Go code of the tested expression, and a node with
+// the type of that code for promoteNumericPair. A constant has no type of its
+// own in Go, so it becomes a float64.
+func (g *CodeGenerator) emitSelectTest(test ast.Expression) (string, ast.Expression) {
+	val := g.emitExpr(test)
+	constant := true
+	walkNodes(test, func(n any) bool {
+		switch n.(type) {
+		case *ast.NumberLiteral, *ast.UnaryExpr, *ast.BinaryExpr, *ast.GroupExpr:
+		default:
+			constant = false
+		}
+		return constant
+	})
+	if constant {
+		val = "float64(" + val + ")"
+		test = &ast.NumberLiteral{NumType: ast.NumDouble}
+	}
+	return val, &ast.GroupExpr{Inner: test} // the group hides a literal
+}
+
 func (g *CodeGenerator) emitSelectCase(s *ast.SelectCaseStatement) {
-	testExpr := g.emitExpr(s.TestExpr)
+	if g.trapping {
+		g.emitTrappedSelect(s)
+		return
+	}
+	testExpr, testNode := g.emitSelectTest(s.TestExpr)
 	testVar := fmt.Sprintf("sel_%d", g.tempCount)
 	g.tempCount++
 	// Braces for the same reason as in emitFor.
@@ -288,27 +369,29 @@ func (g *CodeGenerator) emitSelectCase(s *ast.SelectCaseStatement) {
 	}
 
 	// Emit as a Go "switch {}" (tagless switch on boolean conditions) rather
-	// than an if/else chain.  This is important because GO requires "break"
-	// statements to be inside a for/switch/select — and BASIC's EXIT FOR/
-	// EXIT LOOP inside a CASE body should break out of the surrounding switch.
+	// than an if/else chain.  EXIT inside a CASE body leaves the loop around
+	// the switch with a goto; see emitExit.
 	hasSwitch := len(s.Cases) > 0 || len(s.ElseBlock) > 0
 	if hasSwitch {
 		g.writeLine("switch {")
+	}
+	// compare returns (test op value), with both sides cast to the wider type.
+	compare := func(op string, value ast.Expression) string {
+		if goOp := goComparison(op); goOp != "" {
+			op = goOp // = and <> of CASE IS
+		}
+		l, r := g.promoteNumericPair(testNode, value, testVar, g.emitExpr(value))
+		return fmt.Sprintf("%s %s %s", l, op, r)
 	}
 	for _, c := range s.Cases {
 		condParts := make([]string, 0, len(c.Values))
 		for _, cv := range c.Values {
 			if cv.IsRange {
-				low := g.emitExpr(cv.Value)
-				high := g.emitExpr(cv.EndValue)
-				condParts = append(condParts, fmt.Sprintf("(%s >= %s && %s <= %s)", testVar, low, testVar, high))
+				condParts = append(condParts, fmt.Sprintf("(%s && %s)", compare(">=", cv.Value), compare("<=", cv.EndValue)))
 			} else if cv.IsComparison {
-				val := g.emitExpr(cv.Value)
-				op := cv.Comparison
-				condParts = append(condParts, fmt.Sprintf("(%s %s %s)", testVar, op, val))
+				condParts = append(condParts, "("+compare(cv.Comparison, cv.Value)+")")
 			} else {
-				val := g.emitExpr(cv.Value)
-				condParts = append(condParts, fmt.Sprintf("(%s == %s)", testVar, val))
+				condParts = append(condParts, "("+compare("==", cv.Value)+")")
 			}
 		}
 		cond := strings.Join(condParts, " || ")
@@ -380,10 +463,44 @@ func (g *CodeGenerator) emitGoto(s *ast.GotoStatement) {
 // EXIT
 // ---------------------------------------------------------------------------
 
+// loopCtx is one loop around the statement being emitted.
+type loopCtx struct {
+	kind  string // FOR, WHILE or DO
+	label string // Go label after the loop; "" until an EXIT needs it
+}
+
+func (g *CodeGenerator) pushLoop(kind string) {
+	g.loops = append(g.loops, loopCtx{kind: kind})
+}
+
+// popLoop ends the innermost loop. It must be called right after the closing
+// brace of the Go loop, because it writes the label that EXIT jumps to.
+func (g *CodeGenerator) popLoop() {
+	last := len(g.loops) - 1
+	if label := g.loops[last].label; label != "" { // Go rejects unused labels
+		g.writeLinef("%s:", label)
+	}
+	g.loops = g.loops[:last]
+}
+
 func (g *CodeGenerator) emitExit(s *ast.ExitStatement) {
-	switch strings.ToUpper(s.ExitType) {
+	exitType := strings.ToUpper(s.ExitType)
+	switch exitType {
 	case "FOR", "DO", "WHILE", "LOOP":
-		// LOOP is an alias for DO in Turbo BASIC (EXIT LOOP = exit DO loop)
+		// A Go break would leave the innermost loop or switch of any kind.
+		for i := len(g.loops) - 1; i >= 0; i-- {
+			loop := &g.loops[i]
+			// EXIT LOOP leaves the innermost DO or WHILE, as in the VM.
+			if loop.kind != exitType && (exitType != "LOOP" || loop.kind == "FOR") {
+				continue
+			}
+			if loop.label == "" {
+				loop.label = fmt.Sprintf("exit_%d", g.tempCount)
+				g.tempCount++
+			}
+			g.writeLinef("goto %s", loop.label)
+			return
+		}
 		g.writeLine("break")
 	case "SUB", "FUNCTION":
 		if g.inGosub() {
@@ -392,11 +509,20 @@ func (g *CodeGenerator) emitExit(s *ast.ExitStatement) {
 			g.writeLine("return")
 			return
 		}
+		if g.funcRetVar != "" {
+			g.writeLinef("return %s", g.funcRetVar)
+			return
+		}
 		g.writeLine("return")
 	case "DEF":
+		if g.inGosub() {
+			g.writeLine("gosubExit = true")
+			g.writeLine("return")
+			return
+		}
 		// EXIT DEF exits a DEF FN multi-line function (equivalent to return)
 		if g.inDefFn {
-			g.writeLinef("return %s", zeroValueForType(g.defFnReturnType))
+			g.writeLinef("return %s", g.funcRetVar)
 		} else {
 			g.writeLine("return")
 		}

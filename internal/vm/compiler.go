@@ -53,6 +53,7 @@ package vm
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/loabletech/go-basic/internal/ast"
@@ -81,13 +82,13 @@ import (
 //                  patched at the end of compilation
 //   dataPool    — literal values from all DATA statements, collected in pass 1;
 //                 READ instructions index into this pool at runtime
-//   subAddrs    — maps SUB/FUNCTION names to their first instruction index
+//   procs       — SUBs and FUNCTIONs by name, collected before pass 2
+//   defFns      — DEF FN functions by name; compiled and called like FUNCTIONs
+//   proc        — the procedure being compiled; nil at module level
 //   subPatches  — forward-reference table for function calls (same idea as
 //                 labelPatches but for user-defined SUBs/FUNCTIONs)
 //   constMap    — BASIC CONST values resolved at compile time; no variable
 //                 slot is allocated; the value is inlined as a constant push
-//   defFnMap    — DEF FN declarations stored for inline expansion (no OpCall
-//                 overhead; the body is emitted directly at each call site)
 //   typeDefMap  — TYPE block definitions stored for field-access mangling
 //   defTypeMap  — per-letter default type suffix from DEFINT/DEFSNG/etc.
 // ---------------------------------------------------------------------------
@@ -106,18 +107,30 @@ type Compiler struct {
 
 	// DATA pool collected during compilation
 	dataPool []Value
+	// dataLabels maps a label (see labelKey) to the index of the DATA item that
+	// follows it, for RESTORE.
+	dataLabels map[string]int
 
-	// SUB/FUNCTION declarations: name -> instruction index of body start
-	subAddrs   map[string]int
+	// Procedures (see compile_calls.go).
+	procs      map[string]*procInfo // SUB and FUNCTION, by upper-case name with suffix
+	defFns     map[string]*procInfo // DEF FN, by upper-case name with suffix
+	proc       *procInfo            // procedure being compiled, nil at module level
 	subPatches []subPatch
+
+	// Variable scope.
+	isLocal    map[int32]bool   // constant pool indexes of local names (procInfo.locals)
+	shared     map[string]bool  // names that every SUB/FUNCTION shares (DIM SHARED)
+	arrayNames map[string]bool  // names declared as arrays anywhere
+	refTemps   int              // counter for by-reference temporaries
+	temps      int              // counter for the temporaries of newTemp
+
+	// Declared types, by the constant pool index of the variable (see compile_types.go).
+	varTypes map[int32]byte   // type suffix from an AS clause
+	recVars  map[int32]string // name of the TYPE of a record variable
 
 	// constMap holds compile-time constants from CONST statements.
 	// Values are pushed directly onto the stack (no variable slot needed).
 	constMap map[string]Value
-
-	// defFnMap holds DEF FN declarations for inline expansion at call sites.
-	// The body is inlined instead of emitting a separate subroutine.
-	defFnMap map[string]*ast.DefFnDeclaration
 
 	// typeDefMap holds TYPE block field definitions for compile-time validation.
 	// Key is the upper-cased type name; value is the list of fields.
@@ -128,13 +141,8 @@ type Compiler struct {
 	// Index 0 = 'A', index 25 = 'Z'.  Empty string means use default (float).
 	defTypeMap [26]string
 
-	// declaredFuncs records names that are known to be user-defined SUBs or
-	// FUNCTIONs — populated from DECLARE SUB/FUNCTION (forward declarations)
-	// and from the actual body declarations.  Used by compileArrayAccess to
-	// distinguish a user-function call like Factorial(n) (parsed by the parser
-	// as *ast.ArrayAccess because it is an unknown identifier) from a genuine
-	// array element access.
-	declaredFuncs map[string]bool
+	// optionBase is the lower bound of array dimensions without TO.
+	optionBase int
 }
 
 // loopInfo tracks a loop context for EXIT/break handling.
@@ -156,14 +164,15 @@ type loopInfo struct {
 type labelPatch struct {
 	instrIndex int    // index in chunk.Code to patch
 	labelName  string // the label being referenced
+	key        string // labelKey of the label in the scope of the jump
 }
 
 // subPatch records a forward reference to a SUB/FUNCTION.
 // Identical mechanism to labelPatch but used for user-defined functions called
 // before their declaration appears in the source.
 type subPatch struct {
-	instrIndex int    // index in chunk.Code to patch
-	name       string // SUB/FUNCTION name
+	instrIndex int       // index in chunk.Code to patch
+	proc       *procInfo // the procedure that is called
 }
 
 // NewCompiler creates a new bytecode compiler.  If table is nil, the compiler
@@ -174,11 +183,16 @@ func NewCompiler(table *semantic.SymbolTable) *Compiler {
 		table:         table,
 		varIndex:      make(map[string]int32),
 		labelAddrs:    make(map[string]int),
-		subAddrs:      make(map[string]int),
+		procs:         make(map[string]*procInfo),
+		defFns:        make(map[string]*procInfo),
+		dataLabels:    make(map[string]int),
+		varTypes:      make(map[int32]byte),
+		recVars:       make(map[int32]string),
+		isLocal:       make(map[int32]bool),
+		shared:        make(map[string]bool),
+		arrayNames:    make(map[string]bool),
 		constMap:      make(map[string]Value),
-		defFnMap:      make(map[string]*ast.DefFnDeclaration),
 		typeDefMap:    make(map[string][]ast.TypeField),
-		declaredFuncs: make(map[string]bool),
 	}
 }
 
@@ -207,7 +221,7 @@ func NewCompiler(table *semantic.SymbolTable) *Compiler {
 //
 // Post-pass — backpatch forward references:
 //   After all bytecode is emitted, every recorded forward-jump placeholder is
-//   resolved: the compiler looks up the target name in labelAddrs / subAddrs
+//   resolved: the compiler looks up the target name in labelAddrs / procs
 //   (populated when the target label/SUB was compiled) and writes the real
 //   instruction index into the placeholder operand.
 func (c *Compiler) Compile(program *ast.Program) (*Chunk, error) {
@@ -221,7 +235,11 @@ func (c *Compiler) Compile(program *ast.Program) (*Chunk, error) {
 	}
 
 	// Pass 1: collect DATA values.
-	c.collectData(program.Statements)
+	c.collectData(program.Statements, "")
+
+	// Collect procedures and shared names, so that calls can precede definitions.
+	c.collectDefTypes(program.Statements)
+	c.collectDecls(program.Statements)
 
 	// Pass 2: emit bytecode.
 	for _, stmt := range program.Statements {
@@ -233,7 +251,7 @@ func (c *Compiler) Compile(program *ast.Program) (*Chunk, error) {
 
 	// Patch all forward label references.
 	for _, lp := range c.labelPatches {
-		addr, ok := c.labelAddrs[strings.ToUpper(lp.labelName)]
+		addr, ok := c.labelAddrs[lp.key]
 		if !ok {
 			c.addError("undefined label %q", lp.labelName)
 			continue
@@ -243,12 +261,11 @@ func (c *Compiler) Compile(program *ast.Program) (*Chunk, error) {
 
 	// Patch all forward SUB/FUNCTION references.
 	for _, sp := range c.subPatches {
-		addr, ok := c.subAddrs[strings.ToUpper(sp.name)]
-		if !ok {
-			c.addError("undefined SUB/FUNCTION %q", sp.name)
+		if sp.proc.addr < 0 {
+			c.addError("undefined SUB/FUNCTION %q", sp.proc.name)
 			continue
 		}
-		c.chunk.Code[sp.instrIndex].Operand = int32(addr)
+		c.chunk.Code[sp.instrIndex].Operand = int32(sp.proc.addr)
 	}
 
 	if len(c.errors) > 0 {
@@ -268,9 +285,38 @@ func (c *Compiler) DataPool() []Value {
 // Pass 1: collect DATA statements
 // ---------------------------------------------------------------------------
 
-func (c *Compiler) collectData(stmts []ast.Statement) {
+// collectData walks all blocks and procedures in source order.  proc is the name
+// of the procedure that contains stmts, "" at module level.
+func (c *Compiler) collectData(stmts []ast.Statement, proc string) {
 	for _, stmt := range stmts {
 		switch s := stmt.(type) {
+		case *ast.LabelStatement:
+			c.dataLabels[labelKey(proc, s.Name)] = len(c.dataPool)
+		case *ast.LineNumberStatement:
+			c.dataLabels[labelKey(proc, strconv.Itoa(s.Number))] = len(c.dataPool)
+		case *ast.IfStatement:
+			c.collectData(s.ThenBlock, proc)
+			for _, clause := range s.ElseIfClauses {
+				c.collectData(clause.Body, proc)
+			}
+			c.collectData(s.ElseBlock, proc)
+		case *ast.ForStatement:
+			c.collectData(s.Body, proc)
+		case *ast.WhileStatement:
+			c.collectData(s.Body, proc)
+		case *ast.DoLoopStatement:
+			c.collectData(s.Body, proc)
+		case *ast.SelectCaseStatement:
+			for _, cas := range s.Cases {
+				c.collectData(cas.Body, proc)
+			}
+			c.collectData(s.ElseBlock, proc)
+		case *ast.SubDeclaration:
+			c.collectData(s.Body, strings.ToUpper(s.Name))
+		case *ast.FunctionDeclaration:
+			c.collectData(s.Body, strings.ToUpper(s.Name))
+		case *ast.DefFnDeclaration:
+			c.collectData(s.Body, strings.ToUpper(s.Name))
 		case *ast.DataStatement:
 			for _, expr := range s.Values {
 				switch v := expr.(type) {
@@ -332,8 +378,60 @@ func (c *Compiler) collectData(stmts []ast.Statement) {
 // location is emitted.
 // ---------------------------------------------------------------------------
 
+// emit appends an instruction.  When the operand is a local variable (see
+// localIndex), a variable opcode is replaced by its call-frame form, so the
+// callers do not need to know the scope of the variable.  In the same way a value
+// is converted before it is stored in a variable that has a type.
 func (c *Compiler) emit(op Opcode, operand int32, line int) int {
+	switch op {
+	case OpStore, OpStoreArray, OpStoreParam:
+		c.emitConvert(operand, line)
+	case OpLoad:
+		if c.typeOf(operand) == '$' {
+			c.chunk.markString(operand)
+		}
+	}
+	if local, ok := localOps[op]; ok && c.isLocal[operand] {
+		op = local
+	}
 	return c.chunk.Emit(op, operand, line)
+}
+
+// labelKey returns the key of a label in labelAddrs and dataLabels.  Labels are
+// local to the procedure that contains them.
+func labelKey(proc, label string) string {
+	if proc == "" {
+		return strings.ToUpper(label)
+	}
+	return proc + ":" + strings.ToUpper(label)
+}
+
+// labelKey returns the key of a label of the procedure being compiled.
+func (c *Compiler) labelKey(label string) string {
+	if c.proc == nil {
+		return labelKey("", label)
+	}
+	return labelKey(c.proc.name, label)
+}
+
+// emitBranch emits a jump (OpJmp or OpGosub) to a label.
+func (c *Compiler) emitBranch(op Opcode, label string, line int) {
+	key := c.labelKey(label)
+	if addr, ok := c.labelAddrs[key]; ok {
+		c.emit(op, int32(addr), line)
+		return
+	}
+	c.labelPatches = append(c.labelPatches, labelPatch{
+		instrIndex: c.emitJump(op, line),
+		labelName:  label,
+		key:        key,
+	})
+}
+
+// newTemp returns a hidden variable that no other statement uses.
+func (c *Compiler) newTemp(kind string) int32 {
+	c.temps++
+	return c.getVarIndex(fmt.Sprintf("__%s_%d", kind, c.temps))
 }
 
 func (c *Compiler) emitJump(op Opcode, line int) int {
@@ -369,14 +467,18 @@ func (c *Compiler) addConstant(v Value) int32 {
 // source the reference appears.  This avoids re-scanning the pool on every
 // reference and guarantees O(1) variable lookup both at compile time and
 // at runtime.
+//
+// Inside a SUB, FUNCTION or DEF FN the result depends on the scope of the
+// variable there; see scopedIndex.
 func (c *Compiler) getVarIndex(name string) int32 {
 	key := strings.ToUpper(name)
-	if idx, ok := c.varIndex[key]; ok {
-		return idx
+	// The lexer accepts "rec.field" as one identifier.
+	if dot := strings.IndexByte(key, '.'); dot > 0 {
+		if owner := key[:dot]; c.recVars[c.scopedIndex(owner, owner)] != "" {
+			return c.fieldIndex(owner, key[dot+1:])
+		}
 	}
-	idx := c.addConstant(StringVal(key))
-	c.varIndex[key] = idx
-	return idx
+	return c.scopedIndex(key, key)
 }
 
 func (c *Compiler) addError(format string, args ...interface{}) {

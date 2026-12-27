@@ -166,7 +166,7 @@ func generateFromSource(t *testing.T, src string) string {
 }
 
 // ---------------------------------------------------------------------------
-// Tests for scanAssignedParams — indirect via full pipeline SUB generation
+// Tests for collectByRef — indirect via full pipeline SUB generation
 // ---------------------------------------------------------------------------
 
 func TestScanAssignedParamsLet(t *testing.T) {

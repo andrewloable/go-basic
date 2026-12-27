@@ -30,18 +30,24 @@ func basicMain() {
 				sel_1 := i
 				switch {
 				case (sel_1 == 1):
-					fmt.Println("one")
+					rt.Out.Item("one")
+					rt.Out.Newline()
 				case (sel_1 == 2) || (sel_1 == 3):
-					fmt.Println("two or three")
+					rt.Out.Item("two or three")
+					rt.Out.Newline()
 				case (sel_1 >= 4 && sel_1 <= 6):
-					fmt.Println("four to six")
+					rt.Out.Item("four to six")
+					rt.Out.Newline()
 				case (sel_1 > 8):
-					fmt.Println("greater than eight")
+					rt.Out.Item("greater than eight")
+					rt.Out.Newline()
 				default:
-					fmt.Println("seven or eight")
+					rt.Out.Item("seven or eight")
+					rt.Out.Newline()
 				}
 			}
 		}
 	}
+	rt.RestoreTerminal()
 	os.Exit(0)
 }

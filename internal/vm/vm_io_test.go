@@ -57,7 +57,7 @@ func TestPrintTabAndSemicolon(t *testing.T) {
 		},
 	)
 	_, output := runVM(t, chunk)
-	expected := "A\tB"
+	expected := "A" + strings.Repeat(" ", 13) + "B" // the next print zone
 	if output != expected {
 		t.Fatalf("expected %q, got %q", expected, output)
 	}

@@ -10,11 +10,13 @@ import (
 
 // termState stores the original terminal attributes so they can be restored.
 var termState *syscall.Termios
-var termRaw bool
+var termRaw bool // protected by termMu, as termState
 
 // initRawTerminal switches stdin to raw mode (no echo, no line buffering).
 // Returns false if stdin is not a terminal or if raw mode setup fails.
 func initRawTerminal() bool {
+	termMu.Lock()
+	defer termMu.Unlock()
 	if termRaw {
 		return true
 	}
@@ -46,9 +48,15 @@ func initRawTerminal() bool {
 	return true
 }
 
+// openKeyboard prepares stdin for pollKey. It returns false if stdin is not a
+// terminal.
+func openKeyboard() bool { return initRawTerminal() }
+
 // RestoreTerminal restores the original terminal settings. Call this on program
 // exit or when done using INKEY$. It is safe to call if raw mode was never set.
 func RestoreTerminal() {
+	termMu.Lock()
+	defer termMu.Unlock()
 	if !termRaw || termState == nil {
 		return
 	}
@@ -60,23 +68,21 @@ func RestoreTerminal() {
 	termState = nil
 }
 
-// Inkey returns the next character from stdin without waiting. Returns "" if no
+// pollKey returns the next character from stdin without waiting. Returns "" if no
 // key is available. Special keys (arrows, function keys, etc.) return a two-byte
 // string matching QBasic scan-code convention: chr(0) + chr(scanCode).
 //
 // On first call it switches stdin to raw mode. If stdin is not a tty (piped),
 // it always returns "".
-func Inkey() string {
+func pollKey() string {
 	// When the Ebitengine graphics window is active, read keys from it
 	// instead of the terminal.
 	if IsGraphicsMode() {
 		return InkeyFromGraphics()
 	}
 
-	if !termRaw {
-		if !initRawTerminal() {
-			return "" // not a terminal — degrade gracefully
-		}
+	if !initRawTerminal() {
+		return "" // not a terminal — degrade gracefully
 	}
 
 	buf := make([]byte, 8)

@@ -2,7 +2,11 @@ package vm
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
+
+	"github.com/loabletech/go-basic/internal/runtime"
 )
 
 // ---------------------------------------------------------------------------
@@ -110,6 +114,19 @@ func (v Value) asInt() int64 {
 	}
 }
 
+// toLong is asInt for an operand that BASIC rounds to a LONG first.  Run turns
+// the panic into a runtime error.
+func (v Value) toLong() int64 {
+	if v.Type != ValFloat {
+		return v.asInt()
+	}
+	n, err := runtime.Clng(v.Float)
+	if err != nil {
+		panic("overflow")
+	}
+	return int64(n)
+}
+
 // isTruthy returns true if the value is considered "true" in BASIC
 // (non-zero for numbers, non-empty for strings).
 func (v Value) isTruthy() bool {
@@ -125,23 +142,34 @@ func (v Value) isTruthy() bool {
 	}
 }
 
-// asString returns a string representation suitable for PRINT.
+// asString returns the text that PRINT shows.
 func (v Value) asString() string {
 	switch v.Type {
-	case ValInt:
-		if v.Int >= 0 {
-			return fmt.Sprintf(" %d ", v.Int)
-		}
-		return fmt.Sprintf("%d ", v.Int)
-	case ValFloat:
-		if v.Float >= 0 {
-			return fmt.Sprintf(" %g ", v.Float)
-		}
-		return fmt.Sprintf("%g ", v.Float)
+	case ValInt, ValFloat:
+		return runtime.NumStr(v.printable()) + " "
 	case ValString:
 		return v.Str
 	default:
 		return ""
+	}
+}
+
+// printable returns v with a Go type that gives it the right text. The VM does
+// not know SINGLE: a number is one unless it needs more than 7 digits.
+func (v Value) printable() any {
+	switch v.Type {
+	case ValInt:
+		return v.Int
+	case ValFloat:
+		single := float32(v.Float)
+		short, _ := strconv.ParseFloat(strconv.FormatFloat(v.Float, 'e', 6, 64), 64)
+		if single != 0 && !math.IsInf(float64(single), 0) &&
+			(short == v.Float || float64(single) == v.Float && float32(short) == single) {
+			return single
+		}
+		return v.Float
+	default:
+		return v.Str
 	}
 }
 
@@ -190,6 +218,29 @@ type Chunk struct {
 	Code      []Instruction // the instruction stream
 	Constants []Value       // constant pool
 	Lines     []int         // source line number for each instruction (for error messages)
+
+	// StringVars holds the constant indexes of the names of string variables.  They
+	// are "" and not 0 before the first assignment.
+	StringVars map[int32]bool
+
+	// ArrayDims holds the number of indexes of arrays, by the constant index of
+	// the name.  An array that is used without DIM gets the bound 10 for each.
+	ArrayDims map[int32]int
+}
+
+func (c *Chunk) markString(idx int32) {
+	if c.StringVars == nil {
+		c.StringVars = make(map[int32]bool)
+	}
+	c.StringVars[idx] = true
+}
+
+// zeroValue returns the value of a variable that was never assigned.
+func (c *Chunk) zeroValue(idx int32) Value {
+	if c.StringVars[idx] || strings.HasSuffix(c.Constants[idx].Str, "$") {
+		return StringVal("")
+	}
+	return IntVal(0)
 }
 
 // AddConstant appends a value to the constant pool and returns its index.
@@ -227,8 +278,24 @@ func (c *Chunk) Disassemble() string {
 // CallFrame stores the return context for GOSUB/RETURN and SUB/FUNCTION calls.
 type CallFrame struct {
 	ReturnAddr int // instruction pointer to resume at after return
-	LocalBase  int // base index in the locals slice for this frame
+	LocalBase  int // operand stack height that OpRet restores before the result
+
+	// Variables of the procedure.  A GOSUB frame shares the maps of its caller;
+	// they are nil for a GOSUB at module level.
+	locals  map[string]Value
+	arrays  map[string]*arrayValue
+	params  []paramValue // by-reference parameters as they were passed
+	isGosub bool
 }
+
+// paramValue is the value with which a by-reference parameter was passed.
+type paramValue struct {
+	name int32 // constant-pool index of the parameter name
+	val  Value
+}
+
+// maxCallDepth limits nested calls and GOSUBs.
+const maxCallDepth = 10000
 
 // ---------------------------------------------------------------------------
 // Array storage
@@ -236,6 +303,7 @@ type CallFrame struct {
 
 // arrayValue stores a BASIC array with its dimensions and flat data.
 type arrayValue struct {
-	dims []int   // size of each dimension
-	data []Value // flat storage, row-major order
+	dims  []int   // size of each dimension
+	lower []int   // lower bound of each dimension
+	data  []Value // flat storage, row-major order
 }

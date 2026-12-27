@@ -484,3 +484,43 @@ func TestRandomizeZeroUsesTime(t *testing.T) {
 		t.Errorf("after Randomize(0), Rnd(1) = %g out of range", v)
 	}
 }
+
+// panicCode returns the code of the BASIC error that f raises, or 0.
+func panicCode(f func()) (code int) {
+	defer func() {
+		if e, ok := recover().(*BasicError); ok {
+			code = e.Code
+		}
+	}()
+	f()
+	return 0
+}
+
+func TestIntegerConversion(t *testing.T) {
+	if ToInt16(2.5) != 2 || ToInt16(-32768.4) != -32768 || ToInt32(3.5) != 4 {
+		t.Error("ToInt16 or ToInt32 does not round half to even")
+	}
+	if got := Mod(-7, 3); got != -1 {
+		t.Errorf("Mod(-7, 3) = %d, want -1", got)
+	}
+	if got := IDiv(7.6, 2); got != 4 {
+		t.Errorf("IDiv(7.6, 2) = %d, want 4", got)
+	}
+	n := int16(32767)
+	for _, tc := range []struct {
+		name string
+		f    func()
+		want int
+	}{
+		{"ToInt16(32768)", func() { ToInt16(32768) }, 6},
+		{"ToInt16(NaN)", func() { ToInt16(math.NaN()) }, 6},
+		{"ToInt32(1e10)", func() { ToInt32(1e10) }, 6},
+		{"Incr", func() { Incr(&n, 1) }, 6},
+		{"IDiv(1, 0.4)", func() { IDiv(1, 0.4) }, 11},
+		{"Mod(1, 0)", func() { Mod(1, 0) }, 11},
+	} {
+		if got := panicCode(tc.f); got != tc.want {
+			t.Errorf("%s: error %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}

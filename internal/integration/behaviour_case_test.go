@@ -12,7 +12,7 @@ func TestBehaviourCase(t *testing.T) {
 		{name: "case_dotted", src: "P.X = 5\np.x = P.x + 1\nPRINT p.X\n", want: "6"},
 		{name: "case_data_word", src: "Foo = 1\nREAD w$\nPRINT W$; FOO\nDATA foo\n", want: "foo 1"},
 		{name: "case_function", src: "PRINT twice(4)\nFUNCTION Twice(N)\nTWICE = n * 2\nEND FUNCTION\n", want: "8"},
-		{name: "case_type_field_suffix", src: "xcoor = 1\nTYPE Pt\nXCoor AS INTEGER\nEND TYPE\nDIM A(3) AS PT\na(1).XCOOR% = 4\nPRINT A(1).XCoor%; XCOOR\n", want: "4 1"},
+		{name: "case_type_field_suffix", vmSkip: vmNoRecordArrays, src: "xcoor = 1\nTYPE Pt\nXCoor AS INTEGER\nEND TYPE\nDIM A(3) AS PT\na(1).XCOOR% = 4\nPRINT A(1).XCoor%; XCOOR\n", want: "4 1"},
 		{name: "case_def_fn", src: "DEF FNdbl(X) = x * 2\nPRINT fnDBL(4)\n", want: "8"},
 		{name: "case_array", src: "DIM Arr(3)\narr(1) = 7\nPRINT ARR(1)\n", want: "7"},
 	})

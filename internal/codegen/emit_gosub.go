@@ -24,11 +24,12 @@ import (
 
 // gosubRegion is the part of a body that runs when a label is called.
 type gosubRegion struct {
-	target     string          // label as written in the source
-	fn         string          // name of the Go closure
-	stmts      []ast.Statement // reachable top-level statements, in source order
-	labels     map[string]bool // upper-cased labels defined in stmts
-	errorLabel string          // ON ERROR handler that is active at the label
+	target    string          // label as written in the source
+	fn        string          // name of the Go closure
+	stmts     []ast.Statement // reachable top-level statements, in source order
+	labels    map[string]bool // upper-cased labels defined in stmts
+	runsOff   bool            // the flow can pass the last statement of the body
+	isHandler bool            // an ON ERROR GOTO handler; see emit_onerror.go
 }
 
 // gosubScope holds the GOSUB state of the Go function being generated.
@@ -36,7 +37,8 @@ type gosubScope struct {
 	regions  []*gosubRegion
 	byTarget map[string]*gosubRegion // by upper-cased label
 	current  *gosubRegion            // closure being emitted; nil in the normal flow
-	exitType string                  // "SUB" or "FUNCTION" when a closure contains EXIT SUB/FUNCTION
+	exitType string                  // "SUB", "FUNCTION" or "DEF" when a closure can end the procedure
+	consts   map[string]bool         // mangled CONST names declared at the top of the procedure
 }
 
 // childBlocks returns the statement lists nested directly in stmt.
@@ -90,15 +92,38 @@ func labelKey(stmt ast.Statement) string {
 // endsFlow reports whether control never passes from stmt to the next statement.
 func endsFlow(stmt ast.Statement) bool {
 	switch s := stmt.(type) {
-	case *ast.ReturnStatement, *ast.GotoStatement, *ast.EndStatement, *ast.StopStatement, *ast.SystemStatement:
+	case *ast.ReturnStatement, *ast.GotoStatement, *ast.EndStatement, *ast.StopStatement, *ast.SystemStatement,
+		*ast.ResumeStatement:
 		return true
-	case *ast.ResumeStatement:
-		return s.Type != "" && s.Type != "NEXT"
 	case *ast.ExitStatement:
 		t := strings.ToUpper(s.ExitType)
 		return t == "SUB" || t == "FUNCTION" || t == "DEF"
+	case *ast.IfStatement, *ast.SelectCaseStatement:
+		// Without ELSE the last block is empty, so the flow can pass.
+		for _, block := range childBlocks(stmt) {
+			if !blockEndsFlow(block) {
+				return false
+			}
+		}
+		return true
+	case *ast.DoLoopStatement:
+		if s.Condition != nil {
+			return false
+		}
+		endless := true
+		walkStatement(stmt, func(s ast.Statement) {
+			if _, ok := s.(*ast.ExitStatement); ok && !endsFlow(s) {
+				endless = false
+			}
+		})
+		return endless
 	}
 	return false
+}
+
+// blockEndsFlow reports whether control never passes the end of block.
+func blockEndsFlow(block []ast.Statement) bool {
+	return len(block) > 0 && endsFlow(block[len(block)-1])
 }
 
 // fail records the first error of the generation; Generate returns it.
@@ -108,11 +133,9 @@ func (g *CodeGenerator) fail(line int, format string, args ...any) {
 	}
 }
 
-// newGosubScope finds the GOSUB targets of one function body and their regions.
-func (g *CodeGenerator) newGosubScope(body []ast.Statement) *gosubScope {
-	scope := &gosubScope{byTarget: make(map[string]*gosubRegion)}
-
-	// labelAt maps each label to the top-level statement that is or contains it.
+// labelPositions maps each label to the index of the top-level statement that is
+// or contains it.
+func labelPositions(body []ast.Statement) map[string]int {
 	labelAt := make(map[string]int)
 	for i, stmt := range body {
 		walkStatement(stmt, func(s ast.Statement) {
@@ -121,7 +144,24 @@ func (g *CodeGenerator) newGosubScope(body []ast.Statement) *gosubScope {
 			}
 		})
 	}
+	return labelAt
+}
 
+// closureName returns the name of the Go closure for a label. Label names
+// cannot start with a digit, so names and line numbers stay distinct.
+func (g *CodeGenerator) closureName(prefix, target string) string {
+	name := g.labelName(target)
+	if n, isLabel := strings.CutPrefix(name, "label_"); isLabel {
+		return prefix + n
+	}
+	return prefix + strings.TrimPrefix(name, "line_")
+}
+
+// newGosubScope finds the GOSUB targets of one function body and their regions.
+func (g *CodeGenerator) newGosubScope(body []ast.Statement) *gosubScope {
+	scope := &gosubScope{byTarget: make(map[string]*gosubRegion)}
+
+	labelAt := labelPositions(body)
 	addTarget := func(line int, target string) {
 		key := strings.ToUpper(target)
 		if scope.byTarget[key] != nil {
@@ -132,14 +172,7 @@ func (g *CodeGenerator) newGosubScope(body []ast.Statement) *gosubScope {
 			g.fail(line, "GOSUB %s: no such label at the top level of this program part", target)
 			return
 		}
-		// Label names cannot start with a digit, so the two kinds stay distinct.
-		name := g.labelName(target)
-		if n, isLabel := strings.CutPrefix(name, "label_"); isLabel {
-			name = n
-		} else {
-			name = strings.TrimPrefix(name, "line_")
-		}
-		r := &gosubRegion{target: target, fn: "gosub_" + name, labels: make(map[string]bool)}
+		r := &gosubRegion{target: target, fn: g.closureName("gosub_", target), labels: make(map[string]bool)}
 		g.fillRegion(r, body, start, labelAt)
 		scope.byTarget[key] = r
 		scope.regions = append(scope.regions, r)
@@ -164,49 +197,66 @@ func (g *CodeGenerator) newGosubScope(body []ast.Statement) *gosubScope {
 					r.labels[key] = true
 				}
 				if e, ok := s.(*ast.ExitStatement); ok {
-					if t := strings.ToUpper(e.ExitType); t == "SUB" || t == "FUNCTION" {
+					if t := strings.ToUpper(e.ExitType); t == "SUB" || t == "FUNCTION" || t == "DEF" {
 						scope.exitType = t
 					}
 				}
 			})
 		}
+		if r.runsOff && scope.exitType == "" {
+			scope.exitType = g.procedureKind()
+		}
 	}
 	return scope
 }
 
+// procedureKind returns the EXIT type of the procedure that is being emitted,
+// or "" in the main program.
+func (g *CodeGenerator) procedureKind() string {
+	switch {
+	case g.inDefFn:
+		return "DEF"
+	case g.funcRetVar != "":
+		return "FUNCTION"
+	case g.inSubOrFunc:
+		return "SUB"
+	}
+	return ""
+}
+
 // fillRegion sets r.stmts to the top-level statements that can run after a
 // GOSUB to body[start]: it follows the flow to the first top-level RETURN and
-// every GOTO on the way. A GOTO to a label before start cannot be translated.
+// every GOTO on the way, also to a label before start. RESUME ends the flow: it
+// leaves the closure of a handler, and is an error elsewhere. Regions can share
+// statements. r.runsOff is set if the flow can pass the end of body.
 func (g *CodeGenerator) fillRegion(r *gosubRegion, body []ast.Statement, start int, labelAt map[string]int) {
 	reached := make([]bool, len(body))
 	todo := []int{start}
-	jump := func(line int, kind, target string) {
-		i, ok := labelAt[strings.ToUpper(target)]
-		if !ok {
-			return // undefined label: reported by the semantic phase
+	jump := func(target string) {
+		// An undefined label is reported by the semantic phase.
+		if i, ok := labelAt[strings.ToUpper(target)]; ok {
+			todo = append(todo, i)
 		}
-		if i < start {
-			g.fail(line, "%s %s leaves GOSUB %s: not supported", kind, target, r.target)
-			return
-		}
-		todo = append(todo, i)
 	}
 	for len(todo) > 0 {
 		i := todo[len(todo)-1]
 		todo = todo[:len(todo)-1]
-		for ; i < len(body) && !reached[i]; i++ {
+		for ; ; i++ {
+			if i == len(body) {
+				r.runsOff = true
+				break
+			}
+			if reached[i] {
+				break
+			}
 			reached[i] = true
 			walkStatement(body[i], func(s ast.Statement) {
 				switch s := s.(type) {
 				case *ast.GotoStatement:
-					jump(s.BasePos.Line, "GOTO", s.Target)
+					jump(s.Target)
 				case *ast.OnComputedGotoStatement:
 					for _, t := range s.Targets {
-						jump(s.BasePos.Line, "GOTO", t)
-					}
-				case *ast.ResumeStatement:
-					if s.Type != "" && s.Type != "NEXT" {
-						jump(s.BasePos.Line, "RESUME", s.Type)
+						jump(t)
 					}
 				}
 			})
@@ -220,17 +270,131 @@ func (g *CodeGenerator) fillRegion(r *gosubRegion, body []ast.Statement, start i
 			r.stmts = append(r.stmts, stmt)
 		}
 	}
+	if labelKey(r.stmts[0]) != strings.ToUpper(r.target) {
+		g.referencedLabels[strings.ToUpper(r.target)] = true // the closure starts with a goto
+	}
+}
+
+// blockRef is one statement block of a FOR, IF, DO, WHILE or SELECT; nil is
+// the top level of a body.
+type blockRef struct {
+	name   string // with article, for the error message
+	parent *blockRef
+}
+
+// checkJumps reports jumps into a block. Go has no such goto. A jump inside
+// one block, or out of a block, is valid.
+func (g *CodeGenerator) checkJumps(body []ast.Statement) {
+	type jump struct {
+		line         int
+		kind, target string
+		from         *blockRef
+	}
+	var jumps []jump
+	labels := make(map[string]*blockRef)
+
+	var walk func(stmts []ast.Statement, in *blockRef)
+	walk = func(stmts []ast.Statement, in *blockRef) {
+		for _, stmt := range stmts {
+			if key := labelKey(stmt); key != "" {
+				labels[key] = in
+			}
+			name := ""
+			switch s := stmt.(type) {
+			case *ast.GotoStatement:
+				jumps = append(jumps, jump{s.BasePos.Line, "GOTO", s.Target, in})
+			case *ast.OnComputedGotoStatement:
+				for _, t := range s.Targets {
+					jumps = append(jumps, jump{s.BasePos.Line, "GOTO", t, in})
+				}
+			case *ast.OnErrorGotoStatement:
+				jumps = append(jumps, jump{s.BasePos.Line, "ON ERROR GOTO", s.Target, in})
+			case *ast.ResumeStatement:
+				jumps = append(jumps, jump{s.BasePos.Line, "RESUME", s.Type, in})
+			case *ast.IfStatement:
+				name = "an IF"
+			case *ast.ForStatement:
+				name = "a FOR"
+			case *ast.WhileStatement:
+				name = "a WHILE"
+			case *ast.DoLoopStatement:
+				name = "a DO"
+			case *ast.SelectCaseStatement:
+				name = "a SELECT"
+			}
+			for _, block := range childBlocks(stmt) {
+				walk(block, &blockRef{name, in})
+			}
+		}
+	}
+	walk(body, nil)
+
+	for _, j := range jumps {
+		around := map[*blockRef]bool{nil: true} // the blocks that contain the jump
+		for b := j.from; b != nil; b = b.parent {
+			around[b] = true
+		}
+		entered := "" // the outermost block that the jump enters
+		for b := labels[strings.ToUpper(j.target)]; !around[b]; b = b.parent {
+			entered = b.name
+		}
+		if entered != "" {
+			g.fail(j.line, "%s %s jumps into %s block: not supported", j.kind, j.target, entered)
+		}
+	}
+}
+
+// reserveConsts keeps the constants of a procedure out of the hoisted
+// variables; emitConsts declares them.
+func (g *CodeGenerator) reserveConsts(body []ast.Statement) {
+	for _, stmt := range body {
+		walkStatement(stmt, func(s ast.Statement) {
+			if c, ok := s.(*ast.ConstStatement); ok {
+				g.hoistedSet[mangleName(c.Name)] = true
+			}
+		})
+	}
+}
+
+// emitConsts declares the constants of a procedure at its top, where the GOSUB
+// closures can see them and no goto jumps over them.
+func (g *CodeGenerator) emitConsts(body []ast.Statement) {
+	g.gosubs.consts = make(map[string]bool)
+	for _, stmt := range body {
+		walkStatement(stmt, func(s ast.Statement) {
+			c, ok := s.(*ast.ConstStatement)
+			if !ok {
+				return
+			}
+			name, val := mangleName(c.Name), g.emitExpr(c.Value)
+			if g.gosubs.consts[name] {
+				return
+			}
+			g.gosubs.consts[name] = true
+			g.declared[name] = true
+			goT := g.constType(c)
+			g.hoistedTypes[name] = goT
+			if goT != "string" {
+				val = g.convertTo(goT, val, c.Value)
+			}
+			g.writeLinef("var %s = %s // CONST", name, val)
+			g.writeLinef("_ = %s", name)
+		})
+	}
 }
 
 // emitBody emits the statements of one Go function, preceded by the closures
 // for its GOSUB targets. Procedure declarations go to funcBuf.
 func (g *CodeGenerator) emitBody(body []ast.Statement) {
-	outer := g.gosubs
-	g.gosubs = g.newGosubScope(body)
-	defer func() { g.gosubs = outer }()
+	outer, outerLoops := g.gosubs, g.loops
+	g.gosubs, g.loops = g.newGosubScope(body), nil // no goto out of a Go function
+	defer func() { g.gosubs, g.loops = outer, outerLoops }()
+	g.checkJumps(body)
+	if g.procedureKind() != "" {
+		g.emitConsts(body)
+	}
 
-	// The normal flow is generated first, so that the state that depends on
-	// the source order (FIELD definitions, active error handler) is known.
+	isMain := g.procedureKind() == ""
 	before := g.buf
 	g.buf = bytes.Buffer{}
 	for _, stmt := range body {
@@ -239,15 +403,17 @@ func (g *CodeGenerator) emitBody(body []ast.Statement) {
 			g.emitTopLevelDecl(stmt)
 			continue
 		}
-		if r := g.gosubs.byTarget[labelKey(stmt)]; r != nil {
-			r.errorLabel = g.onErrorLabel
-		}
 		g.emitStatement(stmt)
 	}
 	flow := g.buf
 	g.buf = before
 
 	g.emitGosubClosures()
+	if isMain {
+		g.emitHandlers()
+		g.emitMainFlow(flow.Bytes())
+		return
+	}
 	g.buf.Write(flow.Bytes())
 }
 
@@ -262,29 +428,41 @@ func (g *CodeGenerator) emitGosubClosures() {
 	}
 	g.writeLinef("var %s func()", strings.Join(names, ", "))
 	if g.gosubs.exitType != "" {
-		g.writeLinef("var gosubExit bool // set by EXIT %s in a subroutine", g.gosubs.exitType)
+		g.writeLinef("var gosubExit bool // set when a subroutine ends the %s", g.gosubs.exitType)
 	}
-	savedErrorLabel, savedFields := g.onErrorLabel, g.fieldDefs
 	for _, r := range regions {
-		g.gosubs.current = r
-		g.onErrorLabel = r.errorLabel
 		g.writeLinef("%s = func() {", r.fn)
-		g.indent++
-		for _, stmt := range r.stmts {
-			if _, isType := stmt.(*ast.TypeBlockStatement); isType {
-				continue // package level; already emitted by the normal flow
-			}
-			g.emitStatement(stmt)
-		}
-		g.indent--
+		g.emitRegion(r)
 		g.writeLine("}")
-		g.fieldDefs = savedFields // the normal flow registered these already
 	}
-	g.gosubs.current = nil
-	g.onErrorLabel = savedErrorLabel
 	for _, name := range names {
 		g.writeLinef("_ = %s", name)
 	}
+}
+
+// emitRegion emits the statements of the closure of r.
+func (g *CodeGenerator) emitRegion(r *gosubRegion) {
+	g.gosubs.current = r
+	g.indent++
+	if labelKey(r.stmts[0]) != strings.ToUpper(r.target) {
+		g.writeLinef("goto %s", g.labelName(r.target))
+	}
+	for _, stmt := range r.stmts {
+		if _, isType := stmt.(*ast.TypeBlockStatement); isType {
+			continue // package level; already emitted by the normal flow
+		}
+		g.emitStatement(stmt)
+	}
+	if r.runsOff {
+		// The end of the program or of the procedure, not a RETURN.
+		if kind := g.procedureKind(); kind != "" {
+			g.emitExit(&ast.ExitStatement{ExitType: kind})
+		} else {
+			g.emitStatement(&ast.EndStatement{})
+		}
+	}
+	g.indent--
+	g.gosubs.current = nil
 }
 
 // inGosub reports whether a GOSUB closure is being emitted.
@@ -292,25 +470,31 @@ func (g *CodeGenerator) inGosub() bool {
 	return g.gosubs != nil && g.gosubs.current != nil
 }
 
-// hasGoLabel reports whether the closure of r contains the Go label name.
-func (r *gosubRegion) hasGoLabel(g *CodeGenerator, name string) bool {
-	for key := range r.labels {
-		if strings.EqualFold(g.labelName(key), name) {
-			return true
-		}
+// emitGosubCall emits the Go call for a GOSUB target. Inside a subroutine that
+// contains a label of RESUME label, the jump can end here; see emit_onerror.go.
+// In the normal flow rt.RunResumable catches it.
+func (g *CodeGenerator) emitGosubCall(target string) {
+	r := g.gosubs.byTarget[strings.ToUpper(target)]
+	if r == nil {
+		g.writeLine("// GOSUB " + target + ": unknown label") // Generate returns an error
+		return
 	}
-	return false
+	args, cases := "", []string(nil)
+	if g.inGosub() {
+		args, cases = g.resumeCases()
+	}
+	if len(cases) == 0 {
+		g.writeLine(r.fn + "()")
+		return
+	}
+	g.writeLinef("switch rt.Gosub(%s%s) {", r.fn, args)
+	for _, c := range cases {
+		g.writeLine(c)
+	}
+	g.writeLine("}")
 }
 
-// gosubCall returns the Go call for a GOSUB target.
-func (g *CodeGenerator) gosubCall(target string) string {
-	if r := g.gosubs.byTarget[strings.ToUpper(target)]; r != nil {
-		return r.fn + "()"
-	}
-	return "// GOSUB " + target + ": unknown label" // Generate returns an error
-}
-
-// emitGosubExitCheck passes an EXIT SUB/FUNCTION that ran inside a subroutine
+// emitGosubExitCheck passes the end of the procedure inside a subroutine
 // on to the caller of that subroutine.
 func (g *CodeGenerator) emitGosubExitCheck() {
 	if g.gosubs.exitType == "" {
@@ -324,18 +508,24 @@ func (g *CodeGenerator) emitGosubExitCheck() {
 }
 
 func (g *CodeGenerator) emitGosub(s *ast.GosubStatement) {
-	g.writeLine(g.gosubCall(s.Target))
+	g.emitGosubCall(s.Target)
 	g.emitGosubExitCheck()
 }
 
 // emitOnComputedGosub emits ON expr GOSUB t1, t2, ... as a switch with one
 // call per target. A value without a target does nothing.
 func (g *CodeGenerator) emitOnComputedGosub(s *ast.OnComputedGosubStatement) {
-	g.writeLinef("switch _on_idx := int(%s); _on_idx {", g.emitExpr(s.Expr))
+	idx := "rt.OnIndex(" + g.bitOperand(s.Expr, g.emitExpr(s.Expr)) + ")"
+	if g.trapping {
+		g.writeLine("{")
+		defer g.writeLine("}")
+		idx = g.emitTrappedInt(idx)
+	}
+	g.writeLinef("switch _on_idx := %s; _on_idx {", idx)
 	for i, t := range s.Targets {
 		g.writeLinef("case %d:", i+1)
 		g.indent++
-		g.writeLine(g.gosubCall(t))
+		g.emitGosubCall(t)
 		g.indent--
 	}
 	g.writeLine("}")
@@ -343,9 +533,13 @@ func (g *CodeGenerator) emitOnComputedGosub(s *ast.OnComputedGosubStatement) {
 }
 
 func (g *CodeGenerator) emitReturn(_ *ast.ReturnStatement) {
+	if g.inHandler() {
+		g.writeLine("return rt.ResumeReturn // RETURN")
+		return
+	}
 	if g.inGosub() {
 		g.writeLine("return // RETURN")
 		return
 	}
-	g.writeLine("panic(\"RETURN without GOSUB\")")
+	g.emitRaise("3") // RETURN without GOSUB
 }

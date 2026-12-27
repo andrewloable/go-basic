@@ -2,6 +2,7 @@ package vm
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/loabletech/go-basic/internal/ast"
@@ -29,9 +30,9 @@ import (
 //      always leaves exactly one result).
 //
 // Statements that produce no runtime behaviour (REM, DATA, TYPE blocks) emit
-// no instructions at all.  Unrecognised statement types fall through to OpNop
-// so the instruction stream stays contiguous and line-number tracking remains
-// accurate.
+// no instructions at all.  Screen and sound statements, which have no effect in
+// the VM, become OpNop.  Any other statement is a compile error, because a
+// program with a missing statement would give wrong output.
 // ---------------------------------------------------------------------------
 
 // compileStatement dispatches an AST statement node to the appropriate
@@ -71,10 +72,10 @@ func (c *Compiler) compileStatement(stmt ast.Statement) {
 	case *ast.SystemStatement:
 		c.emit(OpHalt, 0, line)
 	case *ast.LabelStatement:
-		c.labelAddrs[strings.ToUpper(s.Name)] = c.currentAddr()
+		c.labelAddrs[c.labelKey(s.Name)] = c.currentAddr()
 	case *ast.LineNumberStatement:
 		label := fmt.Sprintf("%d", s.Number)
-		c.labelAddrs[strings.ToUpper(label)] = c.currentAddr()
+		c.labelAddrs[c.labelKey(label)] = c.currentAddr()
 		c.emit(OpLine, int32(s.Number), line)
 	case *ast.RemStatement:
 		// Comments produce no bytecode.
@@ -96,6 +97,10 @@ func (c *Compiler) compileStatement(stmt ast.Statement) {
 		c.compileDefFn(s)
 	case *ast.ExitStatement:
 		c.compileExit(s)
+	case *ast.MidAssignStatement, *ast.DelayStatement:
+		c.compileMidOrDelay(s)
+	case *ast.EraseStatement:
+		c.compileErase(s)
 	case *ast.SwapStatement:
 		c.compileSwap(s)
 	case *ast.IncrStatement:
@@ -104,11 +109,14 @@ func (c *Compiler) compileStatement(stmt ast.Statement) {
 		c.compileDecr(s)
 	case *ast.RedimStatement:
 		for _, d := range s.Declarations {
-			c.compileDimDecl(d, line)
+			c.compileDimDecl(d, false, line)
 		}
 	case *ast.ConstStatement:
-		// Evaluate the constant value at compile time if possible.
-		v := c.evalConstExpr(s.Value)
+		v, err := c.evalConstExpr(s.Value)
+		if err != nil {
+			c.addError("CONST %s at line %d: %s", s.Name, line, err)
+			return
+		}
 		c.constMap[strings.ToUpper(s.Name)] = v
 		// No opcodes emitted — constants are inlined at use sites.
 	case *ast.PokeStatement:
@@ -128,7 +136,11 @@ func (c *Compiler) compileStatement(stmt ast.Statement) {
 		// FN name = expr inside a multi-line DEF FN body.
 		// Store the expression result in the function's result variable.
 		c.compileExpression(s.Value)
-		fnVarIdx := c.getVarIndex(s.Name)
+		name := s.Name // without FN and suffix
+		if c.proc != nil && c.proc.kind == procDefFn {
+			name = c.proc.name
+		}
+		fnVarIdx := c.getVarIndex(name)
 		c.emit(OpStore, fnVarIdx, line)
 	case *ast.TypeBlockStatement:
 		// Store field definitions for compile-time use (validation, DIM init).
@@ -137,20 +149,45 @@ func (c *Compiler) compileStatement(stmt ast.Statement) {
 	case *ast.FieldAssignStatement:
 		c.compileFieldAssign(s)
 	case *ast.DefTypeStatement:
-		// Record default type per letter range (e.g. DEFINT A-Z).
-		// The VM is dynamically typed, but we store this for future use.
-		c.compileDefType(s)
+		// Applied before the compilation, see collectDefTypes.
 	case *ast.ScopeStatement:
-		// SHARED/STATIC/LOCAL/COMMON — the VM uses a flat global namespace,
-		// so scope modifiers are accepted but require no bytecode.
+		// SHARED/STATIC/LOCAL/COMMON — decide at compile time which variables
+		// of a procedure are local; no bytecode.
+		c.compileScope(s)
 	case *ast.OptionBaseStatement:
-		// OPTION BASE — affects array indexing; not enforced in VM.
-		// Accepted without error.
-	default:
-		// Emit NOP for unimplemented statement types so the instruction
-		// stream keeps correct position information.
+		c.optionBase = s.Value
+	case *ast.RandomizeStatement:
+		if s.Seed != nil {
+			c.compileExpression(s.Seed)
+		} else {
+			c.emit(OpBuiltin, int32(BuiltinTimer), line)
+		}
+		c.emit(OpRandomize, 0, line)
+	case *ast.OpenStatement:
+		c.compileOpen(s)
+	case *ast.CloseStatement:
+		c.compileClose(s)
+	case *ast.FilePrintStatement:
+		c.compileFilePrint(s)
+	case *ast.FileWriteStatement:
+		c.compileFileWrite(s)
+	case *ast.SeekStatement:
+		c.compileExpression(s.FileNum)
+		c.compileExpression(s.Position)
+		c.emit(OpBuiltin, int32(builtinFileSeek), line)
+	case *ast.FileInputStatement:
+		c.compileFileInput(s)
+	case *ast.ClsStatement, *ast.ColorStatement, *ast.LocateStatement, *ast.ScreenStatement,
+		*ast.BeepStatement, *ast.SoundStatement, *ast.PlayStatement:
+		// No effect in the VM.
 		c.emit(OpNop, 0, line)
+	default:
+		c.unsupported(stmt.TokenLiteral(), line)
 	}
+}
+
+func (c *Compiler) unsupported(what string, line int) {
+	c.addError("statement %s is not supported by the VM at line %d", what, line)
 }
 
 // ---------------------------------------------------------------------------
@@ -183,8 +220,48 @@ func (c *Compiler) compileStatement(stmt ast.Statement) {
 //   OpPrintNewline        → ends the line
 // ---------------------------------------------------------------------------
 
+// compilePrintItem compiles the value of an item, or the argument of TAB or SPC,
+// and returns its kind.
+func (c *Compiler) compilePrintItem(expr ast.Expression) byte {
+	if fc, ok := expr.(*ast.FunctionCall); ok && len(fc.Args) == 1 {
+		kind := byte(printValue)
+		switch strings.ToUpper(fc.Name) {
+		case "TAB":
+			kind = printTab
+		case "SPC":
+			kind = printSpc
+		}
+		if kind != printValue {
+			c.compileExpression(fc.Args[0])
+			return kind
+		}
+	}
+	c.compileExpression(expr)
+	return printValue
+}
+
 func (c *Compiler) compilePrint(s *ast.PrintStatement) {
 	line := s.Pos().Line
+
+	if s.IsWrite {
+		for _, expr := range s.Expressions {
+			c.compileExpression(expr)
+		}
+		c.emit(OpWrite, int32(len(s.Expressions)), line)
+		return
+	}
+
+	if s.Format != nil {
+		c.compileExpression(s.Format)
+		for _, expr := range s.Expressions {
+			c.compileExpression(expr)
+		}
+		c.emit(OpPrintUsing, int32(len(s.Expressions)), line)
+		if !s.HasTrailingSep {
+			c.emit(OpPrintNewline, 0, line)
+		}
+		return
+	}
 
 	if len(s.Expressions) == 0 {
 		// Bare PRINT emits just a newline.
@@ -193,8 +270,7 @@ func (c *Compiler) compilePrint(s *ast.PrintStatement) {
 	}
 
 	for i, expr := range s.Expressions {
-		c.compileExpression(expr)
-		c.emit(OpPrint, 0, line)
+		c.emit(OpPrint, int32(c.compilePrintItem(expr)), line)
 
 		if i < len(s.Separators) {
 			switch s.Separators[i] {
@@ -217,7 +293,16 @@ func (c *Compiler) compilePrint(s *ast.PrintStatement) {
 
 func (c *Compiler) compileLet(s *ast.LetStatement) {
 	line := s.Pos().Line
+	if c.compileRecordCopy(s.Name, s.Value, line) {
+		return
+	}
 	c.compileExpression(s.Value)
+	// CALL foo(...) is parsed as "foo = foo(...)" with a FunctionCall node, which
+	// the parser does not use for FUNCTIONs in expressions.  Drop the result.
+	if fc, ok := s.Value.(*ast.FunctionCall); ok && fc.Name == s.Name.Name && c.isProcCall(fc) {
+		c.emit(OpPop, 0, line)
+		return
+	}
 	name := s.Name.Name + s.Name.TypeSuffix
 	idx := c.getVarIndex(name)
 	c.emit(OpStore, idx, line)
@@ -315,19 +400,20 @@ func (c *Compiler) compileIf(s *ast.IfStatement) {
 // Emitted bytecode structure:
 //
 //   [counter = start]
-//   [__step_var = step]
+//   [__end = end]                          ← evaluated once, before the loop
+//   [__step = step]
 //   <loopStart: instruction index recorded here>
-//   OpLoad __step_var; OpPush 0; OpGe      ← is step >= 0?
+//   OpLoad __step; OpPush 0; OpGe          ← is step >= 0?
 //   OpJmpFalse → negJump                   ← if negative step, go to negBranch
-//   OpLoad counter; [compile end]; OpGt    ← positive branch: exit if counter > end
+//   OpLoad counter; OpLoad __end; OpGt     ← positive branch: exit if counter > end
 //   OpJmpTrue → exitPosJump                ← placeholder
 //   OpJmp → bodyJump                       ← placeholder: jump past neg branch
 //   <negJump patched here>
-//   OpLoad counter; [compile end]; OpLt    ← negative branch: exit if counter < end
+//   OpLoad counter; OpLoad __end; OpLt     ← negative branch: exit if counter < end
 //   OpJmpTrue → exitNegJump                ← placeholder
 //   <bodyJump patched here>
 //   [body statements]
-//   OpLoad counter; OpLoad __step_var; OpAdd; OpStore counter  ← counter += step
+//   OpLoad counter; OpLoad __step; OpAdd; OpStore counter      ← counter += step
 //   OpJmp → loopStart                      ← back-edge (no patch needed; address known)
 //   <loopEnd: exitPosJump, exitNegJump, and all breakJumps patched here>
 //
@@ -351,13 +437,19 @@ func (c *Compiler) compileFor(s *ast.ForStatement) {
 	c.compileExpression(s.Start)
 	c.emit(OpStore, varIdx, line)
 
-	// Store step in a hidden variable so the condition check can use it.
-	stepVarIdx := c.getVarIndex("__step_" + varName)
+	// The limit and the step are evaluated once, into hidden variables.
+	c.temps++
+	endVarIdx := c.getVarIndex(fmt.Sprintf("__end_%s_%d", varName, c.temps))
+	stepVarIdx := c.getVarIndex(fmt.Sprintf("__step_%s_%d", varName, c.temps))
+	c.compileExpression(s.End)
+	c.emitConvert(varIdx, line) // the limit has the type of the counter
+	c.emit(OpStore, endVarIdx, line)
 	if s.Step != nil {
 		c.compileExpression(s.Step)
 	} else {
 		c.emit(OpPush, c.addConstant(IntVal(1)), line)
 	}
+	c.emitConvert(varIdx, line)
 	c.emit(OpStore, stepVarIdx, line)
 
 	// Loop start.
@@ -376,7 +468,7 @@ func (c *Compiler) compileFor(s *ast.ForStatement) {
 
 	// Positive step: counter > end => exit
 	c.emit(OpLoad, varIdx, line)
-	c.compileExpression(s.End)
+	c.emit(OpLoad, endVarIdx, line)
 	c.emit(OpGt, 0, line)
 	exitPosJump := c.emitJump(OpJmpTrue, line)
 	bodyJump := c.emitJump(OpJmp, line) // jump to body
@@ -384,7 +476,7 @@ func (c *Compiler) compileFor(s *ast.ForStatement) {
 	// Negative step: counter < end => exit
 	c.patchJump(negJump)
 	c.emit(OpLoad, varIdx, line)
-	c.compileExpression(s.End)
+	c.emit(OpLoad, endVarIdx, line)
 	c.emit(OpLt, 0, line)
 	exitNegJump := c.emitJump(OpJmpTrue, line)
 
@@ -398,6 +490,22 @@ func (c *Compiler) compileFor(s *ast.ForStatement) {
 	c.emit(OpLoad, varIdx, line)
 	c.emit(OpLoad, stepVarIdx, line)
 	c.emit(OpAdd, 0, line)
+	// The last value may be the largest one of the type: leave the loop instead
+	// of raising an overflow.
+	var limitJumps []int
+	if limit := map[byte]int64{'%': math.MaxInt16, '&': math.MaxInt32}[c.typeOf(varIdx)]; limit != 0 {
+		next := c.newTemp("next")
+		c.emit(OpStore, next, line)
+		c.emit(OpLoad, next, line)
+		c.emit(OpPush, c.addConstant(IntVal(limit)), line)
+		c.emit(OpGt, 0, line)
+		limitJumps = append(limitJumps, c.emitJump(OpJmpTrue, line))
+		c.emit(OpLoad, next, line)
+		c.emit(OpPush, c.addConstant(IntVal(-limit-1)), line)
+		c.emit(OpLt, 0, line)
+		limitJumps = append(limitJumps, c.emitJump(OpJmpTrue, line))
+		c.emit(OpLoad, next, line)
+	}
 	c.emit(OpStore, varIdx, line)
 
 	// Jump back to condition check.
@@ -407,6 +515,9 @@ func (c *Compiler) compileFor(s *ast.ForStatement) {
 	loopEnd := c.currentAddr()
 	c.chunk.Code[exitPosJump].Operand = int32(loopEnd)
 	c.chunk.Code[exitNegJump].Operand = int32(loopEnd)
+	for _, j := range limitJumps {
+		c.patchJump(j)
+	}
 
 	// Patch break jumps.
 	info := c.popLoop()
@@ -532,7 +643,7 @@ func (c *Compiler) compileSelectCase(s *ast.SelectCaseStatement) {
 
 	// Evaluate the test expression and store in a temp variable.
 	c.compileExpression(s.TestExpr)
-	tempIdx := c.getVarIndex("__select_temp")
+	tempIdx := c.newTemp("select")
 	c.emit(OpStore, tempIdx, line)
 
 	var endJumps []int
@@ -600,10 +711,27 @@ func (c *Compiler) compileSelectCase(s *ast.SelectCaseStatement) {
 // DEFTYPE (DEFINT / DEFLNG / DEFSNG / DEFDBL / DEFSTR)
 // ---------------------------------------------------------------------------
 
+// collectDefTypes applies the DEFtype statements before the code is compiled,
+// because they hold for the whole program: the parser drops the suffixes that
+// they make superfluous everywhere (see parser/names.go).
+func (c *Compiler) collectDefTypes(stmts []ast.Statement) {
+	for _, stmt := range stmts {
+		switch s := stmt.(type) {
+		case *ast.DefTypeStatement:
+			c.compileDefType(s)
+		case *ast.SubDeclaration:
+			c.collectDefTypes(s.Body)
+		case *ast.FunctionDeclaration:
+			c.collectDefTypes(s.Body)
+		case *ast.DefFnDeclaration:
+			c.collectDefTypes(s.Body)
+		}
+	}
+}
+
 // compileDefType records the default type suffix for each letter in the ranges
 // declared by a DEFINT/DEFLNG/DEFSNG/DEFDBL/DEFSTR statement.
-// The VM is dynamically typed so this mostly serves documentation purposes,
-// but the mapping is stored in defTypeMap for use by future tooling.
+// See typeOf for its use.
 func (c *Compiler) compileDefType(s *ast.DefTypeStatement) {
 	var suffix string
 	switch strings.ToUpper(s.Type) {
@@ -636,20 +764,14 @@ func (c *Compiler) compileDefType(s *ast.DefTypeStatement) {
 // ---------------------------------------------------------------------------
 
 // compileFieldAssign handles TYPE record field assignment: expr.field = value.
-// Uses flat variable mangling: varname.field → varname_field as a distinct var.
+// Uses flat variable mangling: varname.field → varname.field as a distinct var.
 func (c *Compiler) compileFieldAssign(s *ast.FieldAssignStatement) {
 	line := s.Pos().Line
-	id, ok := s.Object.(*ast.Identifier)
-	if !ok {
-		// Complex object (array element, etc.) — not yet supported; emit NOP.
-		c.emit(OpNop, 0, line)
+	field := &ast.FieldAccessExpression{BasePos: s.BasePos, Object: s.Object, Field: s.Field}
+	if c.compileRecordCopy(field, s.Value, line) {
 		return
 	}
-	// Mangle "varname.field" into a single flat variable "varname_field".
-	flatName := (id.Name + id.TypeSuffix) + "_" + s.Field
-	flatIdx := c.getVarIndex(flatName)
-	c.compileExpression(s.Value)
-	c.emit(OpStore, flatIdx, line)
+	c.compileStoreTo(field, "assignment", line, func() { c.compileExpression(s.Value) })
 }
 
 func (c *Compiler) emitComparisonOp(op string, line int) {

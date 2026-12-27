@@ -1,6 +1,7 @@
 package codegen
 
 import (
+	"fmt"
 	"strconv"
 
 	"github.com/loabletech/go-basic/internal/ast"
@@ -10,9 +11,19 @@ import (
 // Graphics drawing commands: CIRCLE, LINE, PSET, PAINT, VIEW
 // ---------------------------------------------------------------------------
 
+// emitPoint returns the two coordinates of a point as float64 expressions.
+// With STEP they are relative to the last point.
+func (g *CodeGenerator) emitPoint(x, y ast.Expression, step bool) (string, string) {
+	xs := "float64(" + g.emitExpr(x) + ")"
+	ys := "float64(" + g.emitExpr(y) + ")"
+	if step {
+		return "rt.LastX()+" + xs, "rt.LastY()+" + ys
+	}
+	return xs, ys
+}
+
 func (g *CodeGenerator) emitCircle(s *ast.CircleStmt) {
-	x := g.emitExpr(s.X)
-	y := g.emitExpr(s.Y)
+	x, y := g.emitPoint(s.X, s.Y, s.IsStep)
 	radius := g.emitExpr(s.Radius)
 	color := "rt.GetForegroundColor()"
 	if s.Color != nil {
@@ -30,33 +41,34 @@ func (g *CodeGenerator) emitCircle(s *ast.CircleStmt) {
 	if s.Aspect != nil {
 		aspect = g.emitExpr(s.Aspect)
 	}
-	g.writeLinef("rt.Circle(float64(%s), float64(%s), float64(%s), %s, float64(%s), float64(%s), float64(%s))",
+	g.writeLinef("rt.Circle(%s, %s, float64(%s), %s, float64(%s), float64(%s), float64(%s))",
 		x, y, radius, color, start, end, aspect)
 }
 
 func (g *CodeGenerator) emitLine(s *ast.LineStmt) {
-	x1 := "0"
-	y1 := "0"
-	if s.X1 != nil {
-		x1 = g.emitExpr(s.X1)
+	x1, y1 := "rt.LastX()", "rt.LastY()" // LINE -(x,y) starts at the last point
+	if s.X1 != nil && s.Y1 != nil {
+		x1, y1 = g.emitPoint(s.X1, s.Y1, s.IsStep)
 	}
-	if s.Y1 != nil {
-		y1 = g.emitExpr(s.Y1)
-	}
-	x2 := g.emitExpr(s.X2)
-	y2 := g.emitExpr(s.Y2)
+	x2, y2 := g.emitPoint(s.X2, s.Y2, false)
 	color := "rt.GetForegroundColor()"
 	if s.Color != nil {
 		color = "float64(" + g.emitExpr(s.Color) + ")"
 	}
 	boxMode := strconv.Quote(s.BoxMode)
-	g.writeLinef("rt.DrawLine(float64(%s), float64(%s), float64(%s), float64(%s), %s, %s)",
+	if s.IsStep2 {
+		// The second point is relative to the first one, which must be
+		// evaluated only once.
+		g.writeLinef("{ lineX_, lineY_ := %s, %s; rt.DrawLine(lineX_, lineY_, lineX_+%s, lineY_+%s, %s, %s) }",
+			x1, y1, x2, y2, color, boxMode)
+		return
+	}
+	g.writeLinef("rt.DrawLine(%s, %s, %s, %s, %s, %s)",
 		x1, y1, x2, y2, color, boxMode)
 }
 
 func (g *CodeGenerator) emitPset(s *ast.PsetStatement) {
-	x := g.emitExpr(s.X)
-	y := g.emitExpr(s.Y)
+	x, y := g.emitPoint(s.X, s.Y, s.IsStep)
 	color := "rt.GetForegroundColor()"
 	if s.IsPreset && s.Color == nil {
 		// PRESET with no color uses the background color.
@@ -64,12 +76,11 @@ func (g *CodeGenerator) emitPset(s *ast.PsetStatement) {
 	} else if s.Color != nil {
 		color = "float64(" + g.emitExpr(s.Color) + ")"
 	}
-	g.writeLinef("rt.Pset(float64(%s), float64(%s), %s)", x, y, color)
+	g.writeLinef("rt.Pset(%s, %s, %s)", x, y, color)
 }
 
 func (g *CodeGenerator) emitPaint(s *ast.PaintStmt) {
-	x := g.emitExpr(s.X)
-	y := g.emitExpr(s.Y)
+	x, y := g.emitPoint(s.X, s.Y, s.IsStep)
 	fillColor := "rt.GetForegroundColor()"
 	if s.FillColor != nil {
 		fillColor = "float64(" + g.emitExpr(s.FillColor) + ")"
@@ -78,7 +89,7 @@ func (g *CodeGenerator) emitPaint(s *ast.PaintStmt) {
 	if s.BorderColor != nil {
 		borderColor = "float64(" + g.emitExpr(s.BorderColor) + ")"
 	}
-	g.writeLinef("rt.Paint(float64(%s), float64(%s), %s, %s)", x, y, fillColor, borderColor)
+	g.writeLinef("rt.Paint(%s, %s, %s, %s)", x, y, fillColor, borderColor)
 }
 
 func (g *CodeGenerator) emitView(s *ast.ViewStatement) {
@@ -94,32 +105,37 @@ func (g *CodeGenerator) emitView(s *ast.ViewStatement) {
 		g.writeLinef("rt.ViewPrint(float64(%s), float64(%s))", top, bottom)
 		return
 	}
-	x1 := "0"
-	y1 := "0"
-	x2 := "0"
-	y2 := "0"
-	if s.X1 != nil {
-		x1 = g.emitExpr(s.X1)
+	if s.X1 == nil {
+		g.writeLine("rt.ViewReset()")
+		return
 	}
-	if s.Y1 != nil {
-		y1 = g.emitExpr(s.Y1)
+	x1, y1 := g.emitPoint(s.X1, s.Y1, false)
+	x2, y2 := g.emitPoint(s.X2, s.Y2, false)
+	fn := "ViewPort"
+	if s.IsScreen {
+		fn = "ViewPortScreen"
 	}
-	if s.X2 != nil {
-		x2 = g.emitExpr(s.X2)
-	}
-	if s.Y2 != nil {
-		y2 = g.emitExpr(s.Y2)
-	}
-	fillColor := "0"
+	// -1 means no fill and no border.
+	fillColor := "-1"
 	if s.FillColor != nil {
 		fillColor = g.emitExpr(s.FillColor)
 	}
-	borderColor := "0"
+	borderColor := "-1"
 	if s.BorderColor != nil {
 		borderColor = g.emitExpr(s.BorderColor)
 	}
-	g.writeLinef("rt.ViewPort(float64(%s), float64(%s), float64(%s), float64(%s), float64(%s), float64(%s))",
-		x1, y1, x2, y2, fillColor, borderColor)
+	g.writeLinef("rt.%s(%s, %s, %s, %s, float64(%s), float64(%s))",
+		fn, x1, y1, x2, y2, fillColor, borderColor)
+}
+
+func (g *CodeGenerator) emitWindow(s *ast.WindowStatement) {
+	if s.X1 == nil {
+		g.writeLine("rt.WindowReset()")
+		return
+	}
+	x1, y1 := g.emitPoint(s.X1, s.Y1, false)
+	x2, y2 := g.emitPoint(s.X2, s.Y2, false)
+	g.writeLinef("rt.SetWindow(%s, %s, %s, %s, %t)", x1, y1, x2, y2, s.IsScreen)
 }
 
 // ---------------------------------------------------------------------------
@@ -127,55 +143,72 @@ func (g *CodeGenerator) emitView(s *ast.ViewStatement) {
 // ---------------------------------------------------------------------------
 
 func (g *CodeGenerator) emitLocate(s *ast.LocateStatement) {
-	row := "1"
-	col := "1"
-	if s.Row != nil {
-		row = g.emitExpr(s.Row)
+	g.writeLinef("rt.Locate(%s, %s)", g.optionalInt(s.Row), g.optionalInt(s.Col))
+}
+
+// optionalInt emits expr as an int, or -1 if the argument was left out.
+func (g *CodeGenerator) optionalInt(expr ast.Expression) string {
+	if expr == nil {
+		return "-1"
 	}
-	if s.Col != nil {
-		col = g.emitExpr(s.Col)
-	}
-	g.writeLinef("fmt.Print(rt.AnsiLocate(int(%s), int(%s)))", row, col)
+	return fmt.Sprintf("int(%s)", g.emitExpr(expr))
 }
 
 func (g *CodeGenerator) emitColor(s *ast.ColorStatement) {
-	fg := "7"
-	bg := "0"
-	if s.Foreground != nil {
-		fg = g.emitExpr(s.Foreground)
-	}
-	if s.Background != nil {
-		bg = g.emitExpr(s.Background)
-	}
-	// Set ANSI terminal colors (text mode).
-	g.writeLinef("fmt.Print(rt.AnsiColor(int(%s), int(%s)))", fg, bg)
-	// Also set graphics foreground/background for PSET/LINE/CIRCLE defaults.
-	g.writeLinef("rt.SetGraphicsColor(int(%s), int(%s))", fg, bg)
+	g.writeLinef("rt.SetColor(%s, %s)", g.optionalInt(s.Foreground), g.optionalInt(s.Background))
 }
 
 // ---------------------------------------------------------------------------
 // Graphics GET / PUT (sprite capture and blit)
 // ---------------------------------------------------------------------------
 
+// spriteArray emits the array operand of GET (a pointer to a slice) or PUT (a
+// slice). A(n) is the part of the array that starts at element n.
+func (g *CodeGenerator) spriteArray(e ast.Expression, pointer bool) string {
+	switch e := e.(type) {
+	case *ast.Identifier:
+		name := g.useArray(e.Name+e.TypeSuffix, 1)
+		if pointer {
+			return "&" + name
+		}
+		return name + "[:]"
+	case *ast.ArrayAccess:
+		name := g.useArray(e.Name+e.TypeSuffix, len(e.Indices))
+		if len(e.Indices) == 1 {
+			part := fmt.Sprintf("%s[int(%s)%s:]", name, g.wholeNumber(e.Indices[0], g.emitExpr(e.Indices[0])), g.boundsOf(name).offset(0, "-"))
+			if pointer {
+				return fmt.Sprintf("func() *[]%s { a_ := %s; return &a_ }()", g.arrayElemType(e.Name+e.TypeSuffix), part)
+			}
+			return part
+		}
+		if pointer {
+			return "&" + name
+		}
+		return name + "[:]"
+	}
+	return g.emitExpr(e)
+}
+
 func (g *CodeGenerator) emitGraphicsGet(s *ast.GraphicsGetStatement) {
-	x1 := g.emitExpr(s.X1)
-	y1 := g.emitExpr(s.Y1)
+	x1, y1 := g.emitPoint(s.X1, s.Y1, s.IsStep)
 	x2 := "0"
 	y2 := "0"
-	if s.X2 != nil {
-		x2 = g.emitExpr(s.X2)
+	if s.X2 != nil && s.Y2 != nil {
+		x2, y2 = g.emitPoint(s.X2, s.Y2, false)
 	}
-	if s.Y2 != nil {
-		y2 = g.emitExpr(s.Y2)
+	array := g.spriteArray(s.ArrayVar, true)
+	if s.IsStep2 {
+		// As in emitLine: relative to the first point, evaluated only once.
+		g.writeLinef("{ getX_, getY_ := %s, %s; rt.GraphicsGet(getX_, getY_, getX_+%s, getY_+%s, %s) }",
+			x1, y1, x2, y2, array)
+		return
 	}
-	arrayName := g.emitExpr(s.ArrayVar)
-	g.writeLinef("rt.GraphicsGet(int(%s), int(%s), int(%s), int(%s), &%s)", x1, y1, x2, y2, arrayName)
+	g.writeLinef("rt.GraphicsGet(%s, %s, %s, %s, %s)", x1, y1, x2, y2, array)
 }
 
 func (g *CodeGenerator) emitGraphicsPut(s *ast.GraphicsPutStatement) {
-	x := g.emitExpr(s.X)
-	y := g.emitExpr(s.Y)
-	arrayName := g.emitExpr(s.ArrayVar)
+	x, y := g.emitPoint(s.X, s.Y, s.IsStep)
+	array := g.spriteArray(s.ArrayVar, false)
 	action := strconv.Quote(s.Action)
-	g.writeLinef("rt.GraphicsPut(int(%s), int(%s), %s[:], %s)", x, y, arrayName, action)
+	g.writeLinef("rt.GraphicsPut(%s, %s, %s, %s)", x, y, array, action)
 }

@@ -32,8 +32,8 @@ func TestEmitLocate(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "AnsiLocate") {
-		t.Errorf("expected AnsiLocate in output, got:\n%s", out)
+	if !strings.Contains(out, "rt.Locate(int(5), int(10))") {
+		t.Errorf("expected rt.Locate(int(5), int(10)) in output, got:\n%s", out)
 	}
 }
 
@@ -42,8 +42,8 @@ func TestEmitLocateNoArgs(t *testing.T) {
 		&ast.LocateStatement{},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "AnsiLocate") {
-		t.Errorf("expected AnsiLocate in output, got:\n%s", out)
+	if !strings.Contains(out, "rt.Locate(-1, -1)") {
+		t.Errorf("expected rt.Locate(-1, -1) in output, got:\n%s", out)
 	}
 }
 
@@ -55,8 +55,8 @@ func TestEmitColor(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "AnsiColor") {
-		t.Errorf("expected AnsiColor in output, got:\n%s", out)
+	if !strings.Contains(out, "rt.SetColor(") {
+		t.Errorf("expected rt.Color in output, got:\n%s", out)
 	}
 }
 
@@ -67,8 +67,8 @@ func TestEmitColorNoBackground(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "AnsiColor") {
-		t.Errorf("expected AnsiColor in output, got:\n%s", out)
+	if !strings.Contains(out, "rt.SetColor(") {
+		t.Errorf("expected rt.Color in output, got:\n%s", out)
 	}
 }
 
@@ -270,8 +270,8 @@ func TestEmitViewportNoCoords(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "ViewPort") {
-		t.Errorf("VIEW no coords: expected 'ViewPort' in output, got:\n%s", out)
+	if !strings.Contains(out, "rt.ViewReset()") {
+		t.Errorf("VIEW no coords: expected 'rt.ViewReset()' in output, got:\n%s", out)
 	}
 }
 
@@ -296,5 +296,29 @@ func TestEmitStatementDraw(t *testing.T) {
 	out := generate(t, stmts)
 	if !strings.Contains(out, "rt.Draw(") {
 		t.Errorf("DRAW: expected 'rt.Draw(' in output, got:\n%s", out)
+	}
+}
+
+// An argument that was left out must not become a default value.
+func TestEmitLocateColorMissingArgs(t *testing.T) {
+	num := func(v float64, text string) ast.Expression {
+		return &ast.NumberLiteral{Value: v, OriginalText: text}
+	}
+	tests := []struct {
+		name string
+		stmt ast.Statement
+		want string
+	}{
+		{"COLOR 14", &ast.ColorStatement{Foreground: num(14, "14")}, "rt.SetColor(int(14), -1)"},
+		{"COLOR , 1", &ast.ColorStatement{Background: num(1, "1")}, "rt.SetColor(-1, int(1))"},
+		{"LOCATE , 5", &ast.LocateStatement{Col: num(5, "5")}, "rt.Locate(-1, int(5))"},
+		{"LOCATE 5", &ast.LocateStatement{Row: num(5, "5")}, "rt.Locate(int(5), -1)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if out := generate(t, []ast.Statement{tt.stmt}); !strings.Contains(out, tt.want) {
+				t.Errorf("want %q in:\n%s", tt.want, out)
+			}
+		})
 	}
 }

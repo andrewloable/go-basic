@@ -269,6 +269,7 @@ const (
 	// ---------------------------------------------------------------------------
 
 	// OpPrint pops the top of stack and writes its string representation to output.
+	// Operand printTab or printSpc: the value is the argument of TAB or SPC.
 	// Stack effect: [value] → []
 	OpPrint
 
@@ -342,6 +343,7 @@ const (
 	// OpDimArray allocates a BASIC array with the given dimensions.
 	// The dimension sizes must already be on the stack (pushed left-to-right).
 	// Operand: number of dimensions.
+	// With the flag dimLower, the lower bound of each dimension is below its size.
 	// Stack effect: [size1, size2, …, sizeN, nameIdx] → []
 	OpDimArray
 
@@ -394,6 +396,85 @@ const (
 	// "" for strings), implementing BASIC's CLEAR statement.
 	// Stack effect: none.
 	OpClear
+
+	// ---------------------------------------------------------------------------
+	// Procedure variables
+	//
+	// The *Local opcodes work like the opcodes without that suffix, but use the
+	// variables of the running SUB/FUNCTION/DEF FN (the innermost CallFrame).
+	// The compiler chooses the form, so no scope lookup is needed at runtime.
+	// ---------------------------------------------------------------------------
+	OpLoadLocal
+	OpStoreLocal
+	OpLoadArrayLocal
+	OpStoreArrayLocal
+	OpDimArrayLocal
+
+	// OpPushArray passes a whole array as an argument: it puts a reference to the
+	// array on the array-argument stack.  Operand = constant-pool index of the name.
+	OpPushArray
+	OpPushArrayLocal
+
+	// OpBindArray takes a reference from the array-argument stack and makes it the
+	// local array named by the operand.
+	OpBindArray
+
+	// OpStoreParam binds a by-reference parameter: like OpStoreLocal, but it also
+	// remembers the value for OpParamChanged.  Stack effect: [val] → []
+	OpStoreParam
+
+	// OpEnter ends the parameter binding: it records the stack height that OpRet
+	// restores.
+	OpEnter
+
+	// OpParamChanged pushes -1 if the procedure that just returned has changed the
+	// parameter named by the operand, else 0.  Stack effect: [] → [-1 or 0]
+	OpParamChanged
+
+	// OpLoadParam pushes the final value of a parameter of the procedure that just
+	// returned.  Stack effect: [] → [val]
+	OpLoadParam
+
+	// OpConvert — operand: type suffix. Convert TOS for a store in a variable of
+	// that type; a runtime error when that is not possible.
+	OpConvert
+
+	// OpParse — operand: '$' or '#'. Convert TOS, a DATA item or a field of a file,
+	// to a string or a number.
+	OpParse
+
+	// OpInputFields — operand: constant index of the prompt or -1. Pop a string with
+	// '$' or '#' for each variable, read a line and split it.
+	OpInputFields
+
+	// OpInputField — push the next field that OpInputFields has read.
+	OpInputField
+
+	// OpPrintUsing — operand: number of values. Pop the values and the format.
+	OpPrintUsing
+
+	// OpWrite — operand: number of values. Pop the values of a WRITE statement.
+	OpWrite
+
+	// OpRandomize — pop the seed.
+	OpRandomize
+
+	// OpOpen — operand: runtime.FileMode. Pop record length, file number, name.
+	OpOpen
+
+	// OpClose — operand 0: pop the file number; -1: close all files.
+	OpClose
+
+	// OpFilePrint — operand: number of values. Pop the layout (see
+	// compileFilePrint), the values and the file number.
+	OpFilePrint
+
+	// OpFileWrite — operand: number of values. Pop the values and the file number.
+	OpFileWrite
+
+	// OpFileInput — operand 1: read a line, 0: a string field, 2: a numeric
+	// field. Pop the file number, push the text.
+	OpFileInput
 )
 
 // opNames maps each opcode to its human-readable name.
@@ -452,6 +533,32 @@ var opNames = map[Opcode]string{
 	OpLine:           "LINE",
 	OpPoke:           "POKE",
 	OpClear:          "CLEAR",
+
+	OpLoadLocal:       "LOAD_LOCAL",
+	OpStoreLocal:      "STORE_LOCAL",
+	OpLoadArrayLocal:  "LOAD_ARRAY_LOCAL",
+	OpStoreArrayLocal: "STORE_ARRAY_LOCAL",
+	OpDimArrayLocal:   "DIM_ARRAY_LOCAL",
+	OpPushArray:       "PUSH_ARRAY",
+	OpPushArrayLocal:  "PUSH_ARRAY_LOCAL",
+	OpBindArray:       "BIND_ARRAY",
+	OpStoreParam:      "STORE_PARAM",
+	OpEnter:           "ENTER",
+	OpParamChanged:    "PARAM_CHANGED",
+	OpLoadParam:       "LOAD_PARAM",
+
+	OpConvert:     "CONVERT",
+	OpParse:       "PARSE",
+	OpInputFields: "INPUT_FIELDS",
+	OpInputField:  "INPUT_FIELD",
+	OpPrintUsing:  "PRINT_USING",
+	OpWrite:       "WRITE",
+	OpRandomize:   "RANDOMIZE",
+	OpOpen:        "OPEN",
+	OpClose:       "CLOSE",
+	OpFilePrint:   "FILE_PRINT",
+	OpFileWrite:   "FILE_WRITE",
+	OpFileInput:   "FILE_INPUT",
 }
 
 // String returns the human-readable name of the opcode.
@@ -549,6 +656,24 @@ const (
 
 	BuiltinTab // TAB(n) — move print cursor to column n; used inside PRINT
 	BuiltinSpc // SPC(n) — insert n spaces into PRINT output
+
+	BuiltinTimer   // TIMER — seconds since midnight
+	BuiltinDate    // DATE$ — current date
+	BuiltinTime    // TIME$ — current time
+	BuiltinInkey   // INKEY$ — next key without waiting, or ""
+	BuiltinCommand // COMMAND$ — command line of the program
+	BuiltinEnviron // ENVIRON$(name) — environment variable
+	BuiltinErr     // ERR — last error code; always 0, the VM has no ON ERROR
+	BuiltinErl     // ERL — line of the last error; always 0
+	BuiltinEOF     // EOF(n) — -1 at the end of file n
+	BuiltinLof     // LOF(n) — length of file n in bytes
+	BuiltinPoint   // POINT(x, y) — colour of a pixel
+	BuiltinFre     // FRE(x) — free memory
+	BuiltinPeek    // PEEK(address) — always 0
+
+	BuiltinFreefile // FREEFILE — lowest file number that is not in use
+	BuiltinLoc      // LOC(n) — position in file n
+	BuiltinSeek     // SEEK(n) — position of the next read or write in file n
 )
 
 // builtinNames maps each BuiltinID to its human-readable name.
@@ -603,6 +728,24 @@ var builtinNames = map[BuiltinID]string{
 	BuiltinCvd:    "CVD",
 	BuiltinTab:    "TAB",
 	BuiltinSpc:    "SPC",
+
+	BuiltinTimer:   "TIMER",
+	BuiltinDate:    "DATE$",
+	BuiltinTime:    "TIME$",
+	BuiltinInkey:   "INKEY$",
+	BuiltinCommand: "COMMAND$",
+	BuiltinEnviron: "ENVIRON$",
+	BuiltinErr:     "ERR",
+	BuiltinErl:     "ERL",
+	BuiltinEOF:     "EOF",
+	BuiltinLof:     "LOF",
+	BuiltinPoint:   "POINT",
+	BuiltinFre:     "FRE",
+	BuiltinPeek:    "PEEK",
+
+	BuiltinFreefile: "FREEFILE",
+	BuiltinLoc:      "LOC",
+	BuiltinSeek:     "SEEK",
 }
 
 // String returns the human-readable name of the built-in function.

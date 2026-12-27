@@ -16,8 +16,7 @@ func (p *Parser) parseOnStatement() ast.Statement {
 		p.nextToken() // skip ERROR
 		if p.curTokenIs(lexer.TOKEN_GOTO) {
 			p.nextToken() // skip GOTO
-			target := p.curToken.Literal
-			p.nextToken()
+			target := p.parseJumpTarget()
 			return &ast.OnErrorGotoStatement{BasePos: pos, Target: target}
 		}
 	}
@@ -43,8 +42,7 @@ func (p *Parser) parseOnStatement() ast.Statement {
 		}
 		if p.curTokenIs(lexer.TOKEN_GOSUB) {
 			p.nextToken()
-			target := p.curToken.Literal
-			p.nextToken()
+			target := p.parseJumpTarget()
 			return &ast.OnEventGosubStatement{
 				BasePos: pos, EventType: eventType, EventParam: eventParam, Target: target,
 			}
@@ -72,9 +70,8 @@ func (p *Parser) parseOnStatement() ast.Statement {
 // parseTargetList parses a comma-separated list of GOTO/GOSUB targets (labels or line numbers).
 func (p *Parser) parseTargetList() []string {
 	var targets []string
-	for !p.curTokenIs(lexer.TOKEN_EOL) && !p.curTokenIs(lexer.TOKEN_EOF) && !p.curTokenIs(lexer.TOKEN_COLON) {
-		targets = append(targets, p.curToken.Literal)
-		p.nextToken()
+	for !p.atStatementEnd() {
+		targets = append(targets, p.parseJumpTarget())
 		if p.curTokenIs(lexer.TOKEN_COMMA) {
 			p.nextToken()
 		} else {
@@ -93,7 +90,9 @@ func (p *Parser) parseResumeStatement() ast.Statement {
 		resumeType = "NEXT"
 		p.nextToken()
 	} else if p.curTokenIs(lexer.TOKEN_IDENTIFIER) || p.curTokenIs(lexer.TOKEN_INTEGER) {
-		resumeType = p.curToken.Literal
+		if p.curToken.Literal != "0" { // RESUME 0 is RESUME
+			resumeType = p.curToken.Literal
+		}
 		p.nextToken()
 	}
 
@@ -112,6 +111,9 @@ func (p *Parser) parseOpenStatement() ast.Statement {
 	p.nextToken() // skip OPEN
 
 	filename := p.parseExpression(PREC_LOWEST)
+	if p.curTokenIs(lexer.TOKEN_COMMA) {
+		return p.parseOldOpen(pos, filename)
+	}
 
 	mode := ""
 	if p.curTokenIs(lexer.TOKEN_FOR) {
@@ -144,12 +146,47 @@ func (p *Parser) parseOpenStatement() ast.Statement {
 	}
 }
 
+// parseOldOpen parses the rest of OPEN mode$, [#]number, name$ [, length].
+func (p *Parser) parseOldOpen(pos ast.Position, modeExpr ast.Expression) ast.Statement {
+	mode := ""
+	if lit, ok := modeExpr.(*ast.StringLiteral); ok {
+		mode = map[string]string{
+			"I": "INPUT", "O": "OUTPUT", "A": "APPEND", "R": "RANDOM", "B": "BINARY",
+		}[strings.ToUpper(lit.Value)]
+	}
+	if mode == "" {
+		p.addError("OPEN mode must be \"I\", \"O\", \"A\", \"R\" or \"B\"")
+		p.skipToEndOfLine()
+		return nil
+	}
+	p.nextToken() // skip ,
+	if p.curTokenIs(lexer.TOKEN_HASH) {
+		p.nextToken() // skip optional #
+	}
+	fileNum := p.parseExpression(PREC_LOWEST)
+	if !p.curTokenIs(lexer.TOKEN_COMMA) {
+		p.addError("expected , and a file name in OPEN")
+		p.skipToEndOfLine()
+		return nil
+	}
+	p.nextToken() // skip ,
+	filename := p.parseExpression(PREC_LOWEST)
+	var recLen ast.Expression
+	if p.curTokenIs(lexer.TOKEN_COMMA) {
+		p.nextToken() // skip ,
+		recLen = p.parseExpression(PREC_LOWEST)
+	}
+	return &ast.OpenStatement{
+		BasePos: pos, Filename: filename, Mode: mode, FileNum: fileNum, RecLen: recLen,
+	}
+}
+
 func (p *Parser) parseCloseStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip CLOSE
 
 	var fileNums []ast.Expression
-	for !p.curTokenIs(lexer.TOKEN_EOL) && !p.curTokenIs(lexer.TOKEN_EOF) && !p.curTokenIs(lexer.TOKEN_COLON) {
+	for !p.atStatementEnd() {
 		if p.curTokenIs(lexer.TOKEN_HASH) {
 			p.nextToken() // skip #
 		}
@@ -184,16 +221,17 @@ func (p *Parser) parseInputStatement() ast.Statement {
 
 	// Regular INPUT: optional prompt string followed by `;` or `,`
 	// e.g.: INPUT "Enter value: ";x  or  INPUT "Enter value: ", x  or  INPUT x
-	prompt := ""
+	prompt, noQuestion := "", false
 	if p.curTokenIs(lexer.TOKEN_STRING) {
 		prompt = p.curToken.Literal
 		p.nextToken() // consume the string literal
+		noQuestion = p.curTokenIs(lexer.TOKEN_COMMA)
 		if p.curTokenIs(lexer.TOKEN_SEMICOLON) || p.curTokenIs(lexer.TOKEN_COMMA) {
 			p.nextToken() // skip prompt separator
 		}
 	}
 	vars := p.parseExpressionList()
-	return &ast.ReadStatement{BasePos: pos, Variables: vars, IsInput: true, Prompt: prompt}
+	return &ast.ReadStatement{BasePos: pos, Variables: vars, IsInput: true, Prompt: prompt, NoQuestion: noQuestion}
 }
 
 func (p *Parser) parseLineStatement() ast.Statement {
@@ -225,9 +263,13 @@ func (p *Parser) parseLineStatement() ast.Statement {
 		return &ast.ReadStatement{BasePos: pos, Variables: vars, IsInput: true, Prompt: prompt, IsLineInput: true}
 	}
 
-	// LINE graphics: LINE [(x1,y1)]-(x2,y2) [, color] [, B[F]]
+	// LINE graphics: LINE [[STEP](x1,y1)]-[STEP](x2,y2) [, color] [, B[F]]
 	stmt := &ast.LineStmt{BasePos: pos}
 	// Parse coordinate pairs
+	if p.curTokenIs(lexer.TOKEN_STEP) {
+		stmt.IsStep = true
+		p.nextToken()
+	}
 	if p.curTokenIs(lexer.TOKEN_LPAREN) {
 		p.nextToken()
 		stmt.X1 = p.parseExpression(PREC_LOWEST)
@@ -242,6 +284,10 @@ func (p *Parser) parseLineStatement() ast.Statement {
 	if p.curTokenIs(lexer.TOKEN_MINUS) {
 		p.nextToken() // skip -
 	}
+	if p.curTokenIs(lexer.TOKEN_STEP) {
+		stmt.IsStep2 = true
+		p.nextToken()
+	}
 	if p.curTokenIs(lexer.TOKEN_LPAREN) {
 		p.nextToken()
 		stmt.X2 = p.parseExpression(PREC_LOWEST)
@@ -254,12 +300,7 @@ func (p *Parser) parseLineStatement() ast.Statement {
 		}
 	}
 	// Optional color
-	if p.curTokenIs(lexer.TOKEN_COMMA) {
-		p.nextToken()
-		if !p.curTokenIs(lexer.TOKEN_COMMA) {
-			stmt.Color = p.parseExpression(PREC_LOWEST)
-		}
-	}
+	stmt.Color = p.parseOptionalGraphicsArg()
 	// Optional B or BF
 	if p.curTokenIs(lexer.TOKEN_COMMA) {
 		p.nextToken()
@@ -289,15 +330,23 @@ func (p *Parser) parseWriteStatement() ast.Statement {
 	}
 
 	exprs := p.parseExpressionList()
-	return &ast.PrintStatement{BasePos: pos, Expressions: exprs}
+	return &ast.PrintStatement{BasePos: pos, Expressions: exprs, IsWrite: true}
 }
 
 func (p *Parser) parseGetStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip GET
 
-	// Graphics GET: GET (x1, y1)-(x2, y2), arrayVar
+	// Graphics GET: GET [STEP](x1, y1)-[STEP](x2, y2), arrayVar
 	// File GET:     GET [#]filenum [, recnum] [, variable]
+	isStep := p.curTokenIs(lexer.TOKEN_STEP)
+	if isStep {
+		p.nextToken()
+	}
+	if isStep && !p.curTokenIs(lexer.TOKEN_LPAREN) {
+		p.addError("expected ( after GET STEP")
+		return nil
+	}
 	if p.curTokenIs(lexer.TOKEN_LPAREN) {
 		// Graphics GET — parse (x1, y1)-(x2, y2), arrayVar
 		p.nextToken() // skip (
@@ -311,6 +360,10 @@ func (p *Parser) parseGetStatement() ast.Statement {
 		}
 		if p.curTokenIs(lexer.TOKEN_MINUS) {
 			p.nextToken() // skip -
+		}
+		isStep2 := p.curTokenIs(lexer.TOKEN_STEP)
+		if isStep2 {
+			p.nextToken()
 		}
 		var x2, y2 ast.Expression
 		if p.curTokenIs(lexer.TOKEN_LPAREN) {
@@ -329,7 +382,7 @@ func (p *Parser) parseGetStatement() ast.Statement {
 			p.nextToken()
 			arrayVar = p.parseExpression(PREC_LOWEST)
 		}
-		return &ast.GraphicsGetStatement{BasePos: pos, X1: x1, Y1: y1, X2: x2, Y2: y2, ArrayVar: arrayVar}
+		return &ast.GraphicsGetStatement{BasePos: pos, X1: x1, Y1: y1, X2: x2, Y2: y2, ArrayVar: arrayVar, IsStep: isStep, IsStep2: isStep2}
 	}
 
 	if p.curTokenIs(lexer.TOKEN_HASH) {
@@ -339,7 +392,7 @@ func (p *Parser) parseGetStatement() ast.Statement {
 	var recOrPos, variable ast.Expression
 	if p.curTokenIs(lexer.TOKEN_COMMA) {
 		p.nextToken()
-		if !p.curTokenIs(lexer.TOKEN_COMMA) && !p.curTokenIs(lexer.TOKEN_EOL) {
+		if !p.curTokenIs(lexer.TOKEN_COMMA) && !p.atStatementEnd() {
 			recOrPos = p.parseExpression(PREC_LOWEST)
 		}
 	}
@@ -354,8 +407,16 @@ func (p *Parser) parsePutStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip PUT
 
-	// Graphics PUT: PUT (x, y), arrayVar [, mode]
+	// Graphics PUT: PUT [STEP](x, y), arrayVar [, mode]
 	// File PUT:     PUT [#]filenum [, recnum] [, variable]
+	isStep := p.curTokenIs(lexer.TOKEN_STEP)
+	if isStep {
+		p.nextToken()
+	}
+	if isStep && !p.curTokenIs(lexer.TOKEN_LPAREN) {
+		p.addError("expected ( after PUT STEP")
+		return nil
+	}
 	if p.curTokenIs(lexer.TOKEN_LPAREN) {
 		// Graphics PUT — parse (x, y) coordinate pair
 		p.nextToken() // skip (
@@ -387,7 +448,7 @@ func (p *Parser) parsePutStatement() ast.Statement {
 				}
 			}
 		}
-		return &ast.GraphicsPutStatement{BasePos: pos, X: x, Y: y, ArrayVar: arrayVar, Action: action}
+		return &ast.GraphicsPutStatement{BasePos: pos, X: x, Y: y, ArrayVar: arrayVar, Action: action, IsStep: isStep}
 	}
 
 	// File PUT
@@ -398,7 +459,7 @@ func (p *Parser) parsePutStatement() ast.Statement {
 	var recOrPos, variable ast.Expression
 	if p.curTokenIs(lexer.TOKEN_COMMA) {
 		p.nextToken()
-		if !p.curTokenIs(lexer.TOKEN_COMMA) && !p.curTokenIs(lexer.TOKEN_EOL) {
+		if !p.curTokenIs(lexer.TOKEN_COMMA) && !p.atStatementEnd() {
 			recOrPos = p.parseExpression(PREC_LOWEST)
 		}
 	}
@@ -435,14 +496,14 @@ func (p *Parser) parseFieldStatement() ast.Statement {
 	}
 
 	var fields []ast.FieldDef
-	for !p.curTokenIs(lexer.TOKEN_EOL) && !p.curTokenIs(lexer.TOKEN_EOF) {
+	for !p.atStatementEnd() {
 		length := p.parseExpression(PREC_LOWEST)
 		if p.curTokenIs(lexer.TOKEN_AS) {
 			p.nextToken()
 		}
-		varName := p.curToken.Literal
-		p.nextToken()
-		fields = append(fields, ast.FieldDef{BasePos: p.curPos(), Length: length, VarName: varName})
+		varPos := p.curPos()
+		varName, target := p.parseStringTarget()
+		fields = append(fields, ast.FieldDef{BasePos: varPos, Length: length, VarName: varName, Target: target})
 		if p.curTokenIs(lexer.TOKEN_COMMA) {
 			p.nextToken()
 		} else {
@@ -453,18 +514,28 @@ func (p *Parser) parseFieldStatement() ast.Statement {
 	return &ast.FieldStatement{BasePos: pos, FileNum: fileNum, Fields: fields}
 }
 
+// parseStringTarget parses the variable of FIELD, LSET or RSET: a scalar, an
+// array element or a field of a record. The name has no subscripts.
+func (p *Parser) parseStringTarget() (name string, target ast.Expression) {
+	name = p.curToken.Literal
+	target = p.parseIdentifierExpression()
+	if _, isCall := target.(*ast.FunctionCall); isCall {
+		p.addError("expected a string variable, got function %s", name)
+	}
+	return name, target
+}
+
 func (p *Parser) parseLsetRsetStatement() ast.Statement {
 	pos := p.curPos()
 	isLset := p.curTokenIs(lexer.TOKEN_LSET)
 	p.nextToken() // skip LSET/RSET
-	varName := p.curToken.Literal
-	p.nextToken()
+	varName, target := p.parseStringTarget()
 	if p.curTokenIs(lexer.TOKEN_EQ) {
 		p.nextToken()
 	}
 	value := p.parseExpression(PREC_LOWEST)
 	if isLset {
-		return &ast.LsetStatement{BasePos: pos, Variable: varName, Value: value}
+		return &ast.LsetStatement{BasePos: pos, Variable: varName, Target: target, Value: value}
 	}
-	return &ast.RsetStatement{BasePos: pos, Variable: varName, Value: value}
+	return &ast.RsetStatement{BasePos: pos, Variable: varName, Target: target, Value: value}
 }

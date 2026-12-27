@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/loabletech/go-basic/internal/ast"
@@ -646,5 +647,24 @@ func TestRegressionInlineIfMultiStatement(t *testing.T) {
 	}
 	if len(ifs.ThenBlock) != 2 {
 		t.Errorf("expected 2 then statements, got %d", len(ifs.ThenBlock))
+	}
+}
+
+func TestNextErrors(t *testing.T) {
+	cases := []struct{ name, src, want string }{
+		{"for_without_next", "FOR I = 1 TO 2\nPRINT I\n", "1:1: FOR without NEXT"},
+		{"list_too_long", "FOR J = 1 TO 2\nNEXT J, I\nPRINT 1\n", "NEXT without FOR"},
+		{"list_too_long_at_eof", "FOR J = 1 TO 2\nNEXT J, I", "NEXT without FOR"},
+		{"list_leaves_while", "FOR I = 1 TO 2\nWHILE A\nFOR J = 1 TO 2\nNEXT J, I\nWEND\nNEXT I\n", "NEXT without FOR"},
+		{"list_leaves_inline_if", "FOR I = 1 TO 2\nIF A THEN FOR J = 1 TO 2: NEXT J, I\nNEXT I\n", "NEXT without FOR"},
+		{"name_missing", "FOR J = 1 TO 2\nNEXT J,\n", "expected identifier"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, errs := parse(tc.src)
+			if len(errs) != 1 || !strings.Contains(errs[0], tc.want) {
+				t.Errorf("got %q, want one error with %q", errs, tc.want)
+			}
+		})
 	}
 }

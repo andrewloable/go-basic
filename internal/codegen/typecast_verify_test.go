@@ -104,9 +104,9 @@ READ B!
 		t.Fatalf("codegen error: %v", err)
 	}
 
-	// int16 target should have int16(tv_) cast
-	if !strings.Contains(out, "= int16(tv_)") {
-		t.Errorf("expected int16(tv_) cast for READ into A%%, got:\n%s", out)
+	// int16 target is rounded and checked
+	if !strings.Contains(out, "= rt.ToInt16(tv_)") {
+		t.Errorf("expected rt.ToInt16(tv_) for READ into A%%, got:\n%s", out)
 	}
 	// float32 target should have float32(tv_) cast
 	if !strings.Contains(out, "= float32(tv_)") {
@@ -142,8 +142,8 @@ D# = B! + C#
 
 	// B! is float32, C# is float64. The addition B! + C# must cast
 	// the narrower (B! / float32) to float64 so Go accepts it.
-	if !strings.Contains(out, "float64(B_sng)") {
-		t.Errorf("expected float64(B_sng) widening cast in B! + C#, got:\n%s", out)
+	if !strings.Contains(out, "float64(B)") {
+		t.Errorf("expected float64(B) widening cast in B! + C#, got:\n%s", out)
 	}
 
 	t.Logf("Generated code:\n%s", out)

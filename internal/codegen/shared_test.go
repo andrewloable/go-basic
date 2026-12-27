@@ -51,7 +51,7 @@ END SUB
 	if !strings.Contains(goSrc, "var Name1_str string") {
 		t.Error("missing package-level Name1_str")
 	}
-	if !strings.Contains(goSrc, "var NumGames float32") {
+	if !strings.Contains(goSrc, "var NumGames int16") {
 		t.Error("missing package-level NumGames")
 	}
 

@@ -19,7 +19,7 @@ func main() {
 func basicMain() {
 	// Hoisted variable declarations (avoids goto-over-declaration errors).
 	var a []float32
-	var matrix []float32
+	var matrix [][]float32
 	var i float32
 	var j float32
 	_ = a
@@ -36,19 +36,20 @@ func basicMain() {
 		end_0 := float32(10)
 		step_0 := float32(1)
 		for i = float32(1); (step_0 > 0 && i <= end_0) || (step_0 < 0 && i >= end_0) || (step_0 == 0); i += step_0 {
-			a[int(i)] = float32((i * i))
+			a[int(rt.ToInt32(float64(i)))] = float32((i * i))
 		}
 	}
 	//  Print 1D array
-	fmt.Println("Squares:")
+	rt.Out.Item("Squares:")
+	rt.Out.Newline()
 	{
 		end_1 := float32(10)
 		step_1 := float32(1)
 		for i = float32(1); (step_1 > 0 && i <= end_1) || (step_1 < 0 && i >= end_1) || (step_1 == 0); i += step_1 {
-			fmt.Print(a[int(i)])
+			rt.Out.Item(a[int(rt.ToInt32(float64(i)))])
 		}
 	}
-	fmt.Println()
+	rt.Out.Newline()
 	//  Fill 2D array (multiplication table)
 	{
 		end_2 := float32(3)
@@ -58,13 +59,14 @@ func basicMain() {
 				end_3 := float32(3)
 				step_3 := float32(1)
 				for j = float32(1); (step_3 > 0 && j <= end_3) || (step_3 < 0 && j >= end_3) || (step_3 == 0); j += step_3 {
-					matrix[int(i)][int(j)] = float32((i * j))
+					matrix[int(rt.ToInt32(float64(i)))][int(rt.ToInt32(float64(j)))] = float32((i * j))
 				}
 			}
 		}
 	}
 	//  Print 2D array
-	fmt.Println("Multiplication table:")
+	rt.Out.Item("Multiplication table:")
+	rt.Out.Newline()
 	{
 		end_4 := float32(3)
 		step_4 := float32(1)
@@ -73,11 +75,12 @@ func basicMain() {
 				end_5 := float32(3)
 				step_5 := float32(1)
 				for j = float32(1); (step_5 > 0 && j <= end_5) || (step_5 < 0 && j >= end_5) || (step_5 == 0); j += step_5 {
-					fmt.Print(matrix[int(i)][int(j)])
+					rt.Out.Item(matrix[int(rt.ToInt32(float64(i)))][int(rt.ToInt32(float64(j)))])
 				}
 			}
-			fmt.Println()
+			rt.Out.Newline()
 		}
 	}
+	rt.RestoreTerminal()
 	os.Exit(0)
 }

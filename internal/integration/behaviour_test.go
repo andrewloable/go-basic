@@ -24,9 +24,9 @@ func moduleRoot(t *testing.T) string {
 // buildBasic transpiles src, builds it and returns the path of the binary.
 func buildBasic(t *testing.T, src string) string {
 	t.Helper()
-	goSrc, parseErrs, _, err := transpile(src)
-	if err != nil || len(parseErrs) > 0 {
-		t.Fatalf("transpile: err=%v parse errors=%v", err, parseErrs)
+	goSrc, parseErrs, semErrs, err := transpile(src)
+	if err != nil || len(parseErrs) > 0 || len(semErrs) > 0 {
+		t.Fatalf("transpile: err=%v parse errors=%v semantic errors=%v", err, parseErrs, semErrs)
 	}
 	dir, err := os.MkdirTemp(moduleRoot(t), "_behaviour_*")
 	if err != nil {
@@ -37,7 +37,8 @@ func buildBasic(t *testing.T, src string) string {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(dir, "prog.exe")
-	build := exec.Command("go", "build", "-o", bin, ".")
+	// Without symbol tables the linker, which takes most of the time, is faster.
+	build := exec.Command("go", "build", "-ldflags=-s -w", "-o", bin, ".")
 	build.Dir = dir
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s\n--- generated source ---\n%s", err, out, goSrc)
@@ -84,7 +85,8 @@ func norm(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 type behaviourCase struct {
 	name, src, stdin, want string
-	exact                  bool // compare every byte instead of norm()
+	exact                  bool   // compare every byte instead of norm()
+	vmSkip                 string // why the VM does not give this output; "" = it must
 }
 
 func runBehaviour(t *testing.T, cases []behaviourCase) {
@@ -99,6 +101,7 @@ func runBehaviour(t *testing.T, cases []behaviourCase) {
 			if got != want {
 				t.Errorf("got  %q\nwant %q", got, want)
 			}
+			checkVM(t, tc)
 		})
 	}
 }
@@ -108,6 +111,6 @@ func TestBehaviour(t *testing.T) {
 		{name: "hello", src: "PRINT \"hi\"\n", want: "hi"},
 		{name: "for_loop", src: "FOR I = 1 TO 3\nPRINT I\nNEXT I\n", want: "1 2 3"},
 		{name: "string_funcs", src: "PRINT LEFT$(\"hello\", 2)\n", want: "he"},
-		{name: "stdin", src: "INPUT A\nPRINT A + 1\n", stdin: "4\n", want: "5"},
+		{name: "stdin", src: "INPUT A\nPRINT A + 1\n", stdin: "4\n", want: "? 5"},
 	})
 }

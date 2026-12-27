@@ -77,13 +77,13 @@ PRINT FN Add(3, 4)
 }
 
 func TestFnCallExprUnknown(t *testing.T) {
-	// Unknown DEF FN name — compiler pushes zero as placeholder, no crash.
+	// Unknown DEF FN name — a compile error, not a silent 0.
 	src := `
 PRINT FN Unknown(5)
 `
-	out := compileAndRun(t, src)
-	if !strings.Contains(out, "0") {
-		t.Errorf("FN Unknown(5): expected '0' fallback, got %q", out)
+	out, err := runSource(t, src)
+	if err == nil || !strings.Contains(err.Error(), "undefined") {
+		t.Errorf("FN Unknown(5): got output %q, error %v; want an 'undefined' error", out, err)
 	}
 }
 
@@ -130,31 +130,29 @@ PRINT result
 }
 
 func TestFieldAccessExprComplexObject(t *testing.T) {
-	// arr(0) . x exercises the "!ok" path in compileFieldAccessExpr, which
-	// emits a zero placeholder since complex objects are not supported.
-	// Verify no crash.
+	// arr(0) . x exercises the "!ok" path in compileFieldAccessExpr: complex
+	// objects are not supported, and that must be an error, not a silent 0.
 	src := `
 DIM arr(5)
 PRINT arr(0) . x
 `
-	out := compileAndRun(t, src)
-	// Complex object path pushes FloatVal(0) as placeholder.
-	if !strings.Contains(out, "0") {
-		t.Errorf("complex field access: expected '0' placeholder, got %q", out)
+	out, err := runSource(t, src)
+	if err == nil || !strings.Contains(err.Error(), "not supported by the VM") {
+		t.Errorf("complex field access: got output %q, error %v; want 'not supported'", out, err)
 	}
 }
 
 func TestFieldAssignComplexObject(t *testing.T) {
 	// arr(0) . x = 5 exercises the "!ok" path in compileFieldAssign.
-	// The complex object case emits a NOP — verify no crash.
+	// The assignment must not disappear without a message.
 	src := `
 DIM arr(3)
 arr(0) . x = 99
 PRINT "ok"
 `
-	out := compileAndRun(t, src)
-	if !strings.Contains(out, "ok") {
-		t.Errorf("complex field assign: expected 'ok', got %q", out)
+	out, err := runSource(t, src)
+	if err == nil || !strings.Contains(err.Error(), "not supported by the VM") {
+		t.Errorf("complex field assign: got output %q, error %v; want 'not supported'", out, err)
 	}
 }
 

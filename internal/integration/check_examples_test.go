@@ -1,34 +1,60 @@
 package integration
 
 import (
+	"fmt"
 	"go/format"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
-// TestCheckExamplesBuild transpiles all .bas files in examples/ and runs
-// "go build" on each, verifying the generated Go compiles without errors.
-func TestCheckExamplesBuild(t *testing.T) {
-	examplesDir := filepath.Join("..", "..", "examples")
-	files, err := filepath.Glob(filepath.Join(examplesDir, "*.bas"))
+// examples holds the programs of examples/, built once for all tests.
+var examples struct {
+	once  sync.Once
+	dir   string   // removed by removeExamples
+	names []string // without .bas
+	src   map[string]string
+	errs  []string
+}
+
+// buildExamples transpiles all .bas files in examples/ and builds them. The
+// binaries are in the returned directory.
+func buildExamples(t *testing.T) string {
+	t.Helper()
+	root := moduleRoot(t)
+	examples.once.Do(func() { buildExamplesIn(root) })
+	for _, e := range examples.errs {
+		t.Error(e)
+	}
+	return filepath.Join(examples.dir, "bin")
+}
+
+func buildExamplesIn(root string) {
+	fail := func(format string, args ...any) {
+		examples.errs = append(examples.errs, fmt.Sprintf(format, args...))
+	}
+	files, err := filepath.Glob(filepath.Join(root, "examples", "*.bas"))
 	if err != nil || len(files) == 0 {
-		t.Fatalf("no .bas files found: %v", err)
+		fail("no .bas files found: %v", err)
+		return
 	}
 
 	// All programs are built by one "go build" command, which is much faster
 	// than one command each. The directory must be inside the module, because
 	// the generated code imports an internal package.
-	root := moduleRoot(t)
 	parent, err := os.MkdirTemp(root, "_build_*")
 	if err != nil {
-		t.Fatal(err)
+		fail("%v", err)
+		return
 	}
-	t.Cleanup(func() { os.RemoveAll(parent) })
+	examples.dir = parent
+	examples.src = make(map[string]string)
 	if err := os.Mkdir(filepath.Join(parent, "bin"), 0o755); err != nil {
-		t.Fatal(err)
+		fail("%v", err)
+		return
 	}
 
 	args := []string{"build", "-o", filepath.Join(parent, "bin") + string(filepath.Separator)}
@@ -36,28 +62,46 @@ func TestCheckExamplesBuild(t *testing.T) {
 		name := strings.TrimSuffix(filepath.Base(f), ".bas")
 		src, err := os.ReadFile(f)
 		if err != nil {
-			t.Fatal(err)
+			fail("%v", err)
+			continue
 		}
 		goSrc, _, _, err := transpile(string(src))
 		if err != nil {
-			t.Errorf("[%s] codegen error: %v", name, err)
+			fail("[%s] codegen error: %v", name, err)
 			continue
 		}
 		dir := filepath.Join(parent, name)
 		if err := os.Mkdir(dir, 0o755); err != nil {
-			t.Fatal(err)
+			fail("%v", err)
+			continue
 		}
 		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(goSrc), 0o644); err != nil {
-			t.Fatal(err)
+			fail("%v", err)
+			continue
 		}
+		examples.names = append(examples.names, name)
+		examples.src[name] = string(src)
 		args = append(args, "./"+filepath.Base(parent)+"/"+name)
 	}
 	cmd := exec.Command("go", args...)
 	cmd.Dir = root
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Errorf("go build failed: %v\n%s", err, out)
+		fail("go build failed: %v\n%s", err, out)
 	}
-	t.Logf("built %d of %d examples", len(args)-3, len(files))
+}
+
+// removeExamples deletes what buildExamples made; TestMain calls it.
+func removeExamples() {
+	if examples.dir != "" {
+		os.RemoveAll(examples.dir)
+	}
+}
+
+// TestCheckExamplesBuild transpiles all .bas files in examples/ and runs
+// "go build" on them, verifying the generated Go compiles without errors.
+func TestCheckExamplesBuild(t *testing.T) {
+	buildExamples(t)
+	t.Logf("built %d examples", len(examples.names))
 }
 
 func TestCheckExamplesCompileSyntax(t *testing.T) {

@@ -78,8 +78,8 @@ import (
 //   4. BinaryExpr{+, B, C}  → "(B + C)"        (parentheses around every binary)
 //   5. GroupExpr{...}       → "((B + C))"      (extra parens from GroupExpr)
 //   6. NumberLiteral{2}     → "2"
-//   7. BinaryExpr{^, ...}   → "math.Pow(((B + C)), 2)"  (^ maps to math.Pow)
-//   8. BinaryExpr{*, A, ...}→ "(A * math.Pow(((B + C)), 2))"
+//   7. BinaryExpr{^, ...}   → "rt.Pow(((B + C)), 2)"  (^ maps to rt.Pow)
+//   8. BinaryExpr{*, A, ...}→ "(A * rt.Pow(((B + C)), 2))"
 //
 // The extra parentheses are harmless and ensure correctness — the Go compiler
 // ignores redundant parens. This is safer than trying to track operator
@@ -111,6 +111,9 @@ func (g *CodeGenerator) emitExpr(expr ast.Expression) string {
 		return g.emitFnCallExpression(e)
 	case *ast.FieldAccessExpression:
 		// Struct/TYPE field access: obj.Field (maps directly to Go struct field)
+		if rec := g.recordType(e.Object); rec != nil && g.recordField(e) == nil {
+			g.fail(e.Pos().Line, "TYPE %s has no field %s", rec.Name, e.Field)
+		}
 		return g.emitExpr(e.Object) + "." + mangleName(e.Field)
 	default:
 		return "0 /* unknown expression */"
@@ -145,6 +148,14 @@ func (g *CodeGenerator) emitIdentifier(id *ast.Identifier) string {
 		return "float64(0) /* ERADR: not applicable in transpiled code */"
 	case "TIMER":
 		return "rt.Timer()"
+	case "COMMAND$":
+		return "rt.CommandStr()"
+	case "FREEFILE":
+		g.needFileManager = true
+		return "float64(fm.FreeFile())"
+	}
+	if g.isResultVar(id) {
+		return g.funcRetVar
 	}
 	// If this identifier matches a FUNCTION name (no parens), emit as call.
 	// BASIC allows calling zero-arg functions without parentheses.
@@ -166,7 +177,33 @@ func (g *CodeGenerator) emitIdentifier(id *ast.Identifier) string {
 	if g.paramsByRef[mangledName] {
 		return "(*" + mangledName + ")"
 	}
+	if !isUnsupportedIdent(fullName) {
+		g.use(mangledName, g.goTypeForIdent(id.Name+id.TypeSuffix))
+	}
 	return mangledName
+}
+
+// isResultVar reports whether id is the result variable of the FUNCTION or DEF
+// FN being emitted: its name, where one of the two may lack the type suffix.
+func (g *CodeGenerator) isResultVar(id *ast.Identifier) bool {
+	if g.funcRetVar == "" {
+		return false
+	}
+	full := id.Name + id.TypeSuffix
+	if strings.EqualFold(full, g.curFuncName) {
+		return true
+	}
+	base := strings.TrimRight(g.curFuncName, "%&!#$")
+	if !strings.EqualFold(id.Name, base) || (id.TypeSuffix != "" && base != g.curFuncName) {
+		return false
+	}
+	for _, p := range g.procParams {
+		if strings.EqualFold(p.Name, full) {
+			return false
+		}
+	}
+	// F$ in a numeric FUNCTION F is another variable.
+	return id.TypeSuffix == "" || isStringType(full) == (g.funcRetType == "string")
 }
 
 // ---------------------------------------------------------------------------
@@ -174,56 +211,87 @@ func (g *CodeGenerator) emitIdentifier(id *ast.Identifier) string {
 // ---------------------------------------------------------------------------
 
 func (g *CodeGenerator) emitBinaryExpr(e *ast.BinaryExpr) string {
+	op := strings.ToUpper(e.Operator)
+	if goComparison(op) != "" {
+		return "rt.BoolInt(" + g.emitComparison(e) + ")"
+	}
 	left := g.emitExpr(e.Left)
 	right := g.emitExpr(e.Right)
-	op := strings.ToUpper(e.Operator)
 
 	switch op {
 	case "+", "-", "*":
+		if g.isIntArithmetic(e) {
+			return g.emitIntArithmetic(e, left, right)
+		}
 		left, right = g.promoteNumericPair(e.Left, e.Right, left, right)
 		return fmt.Sprintf("(%s %s %s)", left, e.Operator, right)
 	case "/":
-		left, right = g.promoteNumericPair(e.Left, e.Right, left, right)
-		return fmt.Sprintf("(%s / %s)", left, right)
+		// Always a floating-point division, also for two integers.
+		quotient := fmt.Sprintf("rt.Div(float64(%s), float64(%s))", left, right)
+		if g.goTypeForExpr(e) == "float32" {
+			return "float32(" + quotient + ")"
+		}
+		return quotient
 	case "\\":
-		// Integer division.
-		return fmt.Sprintf("(int(%s) / int(%s))", left, right)
+		// Integer division. Both operands are rounded first.
+		return fmt.Sprintf("rt.IDiv(float64(%s), float64(%s))", left, right)
 	case "MOD":
-		return fmt.Sprintf("(int(%s) %% int(%s))", left, right)
+		return fmt.Sprintf("rt.Mod(float64(%s), float64(%s))", left, right)
 	case "^":
-		g.imports["math"] = true
-		return fmt.Sprintf("math.Pow(%s, %s)", left, right)
-	case "=":
-		left, right = g.promoteNumericPair(e.Left, e.Right, left, right)
-		return fmt.Sprintf("(%s == %s)", left, right)
-	case "<>", "><":
-		left, right = g.promoteNumericPair(e.Left, e.Right, left, right)
-		return fmt.Sprintf("(%s != %s)", left, right)
-	case "<":
-		left, right = g.promoteNumericPair(e.Left, e.Right, left, right)
-		return fmt.Sprintf("(%s < %s)", left, right)
-	case ">":
-		left, right = g.promoteNumericPair(e.Left, e.Right, left, right)
-		return fmt.Sprintf("(%s > %s)", left, right)
-	case "<=", "=<":
-		left, right = g.promoteNumericPair(e.Left, e.Right, left, right)
-		return fmt.Sprintf("(%s <= %s)", left, right)
-	case ">=", "=>":
-		left, right = g.promoteNumericPair(e.Left, e.Right, left, right)
-		return fmt.Sprintf("(%s >= %s)", left, right)
+		return fmt.Sprintf("rt.Pow(float64(%s), float64(%s))", left, right)
 	case "AND":
-		return fmt.Sprintf("(%s & %s)", g.boolToIntStr(e.Left, left), g.boolToIntStr(e.Right, right))
+		return fmt.Sprintf("(%s & %s)", g.bitOperand(e.Left, left), g.bitOperand(e.Right, right))
 	case "OR":
-		return fmt.Sprintf("(%s | %s)", g.boolToIntStr(e.Left, left), g.boolToIntStr(e.Right, right))
+		return fmt.Sprintf("(%s | %s)", g.bitOperand(e.Left, left), g.bitOperand(e.Right, right))
 	case "XOR":
-		return fmt.Sprintf("(%s ^ %s)", g.boolToIntStr(e.Left, left), g.boolToIntStr(e.Right, right))
+		return fmt.Sprintf("(%s ^ %s)", g.bitOperand(e.Left, left), g.bitOperand(e.Right, right))
 	case "EQV":
-		return fmt.Sprintf("(^(%s ^ %s))", g.boolToIntStr(e.Left, left), g.boolToIntStr(e.Right, right))
+		return fmt.Sprintf("(^(%s ^ %s))", g.bitOperand(e.Left, left), g.bitOperand(e.Right, right))
 	case "IMP":
-		return fmt.Sprintf("((^%s) | %s)", g.boolToIntStr(e.Left, left), g.boolToIntStr(e.Right, right))
+		return fmt.Sprintf("((^%s) | %s)", g.bitOperand(e.Left, left), g.bitOperand(e.Right, right))
 	default:
 		return fmt.Sprintf("(%s /* %s */ %s)", left, op, right)
 	}
+}
+
+// goComparison returns the Go operator for a BASIC comparison operator, or ""
+// for any other operator.
+func goComparison(op string) string {
+	switch op {
+	case "=":
+		return "=="
+	case "<>", "><":
+		return "!="
+	case "<", ">", "<=", ">=":
+		return op
+	case "=<":
+		return "<="
+	case "=>":
+		return ">="
+	}
+	return ""
+}
+
+// emitComparison returns the comparison e as a Go bool, for example (A > B).
+func (g *CodeGenerator) emitComparison(e *ast.BinaryExpr) string {
+	left, right := g.promoteNumericPair(e.Left, e.Right, g.emitExpr(e.Left), g.emitExpr(e.Right))
+	return fmt.Sprintf("(%s %s %s)", left, goComparison(strings.ToUpper(e.Operator)), right)
+}
+
+// onlyLiterals reports whether e is built from number literals alone, so that
+// its Go form can be a constant expression.
+func onlyLiterals(e ast.Expression) bool {
+	switch e := e.(type) {
+	case *ast.NumberLiteral:
+		return true
+	case *ast.GroupExpr:
+		return onlyLiterals(e.Inner)
+	case *ast.UnaryExpr:
+		return onlyLiterals(e.Operand)
+	case *ast.BinaryExpr:
+		return onlyLiterals(e.Left) && onlyLiterals(e.Right)
+	}
+	return false
 }
 
 // promoteNumericPair inspects the Go types of left and right AST expressions
@@ -267,12 +335,8 @@ func (g *CodeGenerator) promoteNumericPair(
 		return leftStr, rightStr
 	}
 
-	wider := lt
-	if rw > lw {
-		wider = rt
-	}
-
-	if lw < rw {
+	wider := widenType(lt, rt)
+	if lt != wider {
 		// left is narrower — cast it unless it's an untyped literal
 		if !leftIsLiteral {
 			leftStr = fmt.Sprintf("%s(%s)", wider, leftStr)
@@ -297,11 +361,17 @@ func (g *CodeGenerator) emitUnaryExpr(e *ast.UnaryExpr) string {
 
 	switch op {
 	case "-":
+		if isIntType(g.goTypeForExpr(e.Operand)) && !onlyLiterals(e) {
+			operand = intOperand(e.Operand, operand)
+		}
+		if strings.HasPrefix(operand, "-") { // -&HFFFF; Go reads -- as one token
+			operand = "(" + operand + ")"
+		}
 		return fmt.Sprintf("(-%s)", operand)
 	case "+":
 		return fmt.Sprintf("(+%s)", operand)
 	case "NOT":
-		return fmt.Sprintf("(^int(%s))", operand)
+		return fmt.Sprintf("(^%s)", g.bitOperand(e.Operand, operand))
 	default:
 		return fmt.Sprintf("(%s%s)", e.Operator, operand)
 	}
@@ -322,15 +392,8 @@ func (g *CodeGenerator) emitUnaryExpr(e *ast.UnaryExpr) string {
 // functions that require integer arguments in Go even though BASIC treats
 // all numbers as float64).
 //
-// Several built-ins return two values (result, error) in the runtime package
-// to preserve the original BASIC error-handling semantics.  Because the
-// transpiled code uses expression-level embedding, they are wrapped in an
-// immediately-invoked function literal:
-//
-//	func() float64 { v_, _ := rt.Sqr(x); return v_ }()
-//
-// This is an inline closure that discards the error — a pragmatic choice that
-// keeps expression context simple at the cost of ignoring runtime errors.
+// Several built-ins return two values (result, error) in the runtime package.
+// rt.Must turns them into an expression and raises the BASIC error.
 //
 // The "default" case handles user-defined SUB/FUNCTION calls: the name is
 // mangled and called directly, since user functions end up as top-level Go
@@ -357,16 +420,10 @@ func (g *CodeGenerator) emitUnaryExpr(e *ast.UnaryExpr) string {
 //
 //   case "SIN": return fmt.Sprintf("rt.Sin(%s)", castF64(0))
 //
-// For functions where the BASIC and Go semantics differ (e.g., BASIC's SQR
-// can be called in an expression context but Go's equivalent returns an error
-// value), an inline closure bridges the gap:
+// For functions that can fail, rt.Must bridges the gap between Go's (value,
+// error) results and an expression:
 //
-//   case "SQR":
-//     return "func() float64 { v_, _ := rt.Sqr(x); return v_ }()"
-//
-// This immediately-invoked function literal (IIFE) is a Go idiom for handling
-// multi-return functions in expression context. It creates a tiny anonymous
-// function, calls it, and returns its result — all in one expression.
+//   case "SQR": return fmt.Sprintf("rt.Must(rt.Sqr(%s))", castF64(0))
 //
 // TUTORIAL — The castF64 helper and Go's strict typing
 //
@@ -382,6 +439,9 @@ func (g *CodeGenerator) emitUnaryExpr(e *ast.UnaryExpr) string {
 
 func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 	name := strings.ToUpper(fc.Name)
+	if isBoundsFunc(name) {
+		return g.emitBoundsCall(fc)
+	}
 	args := make([]string, 0, len(fc.Args))
 	for _, a := range fc.Args {
 		args = append(args, g.emitExpr(a))
@@ -399,6 +459,14 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 		return "float64(" + s + ")"
 	}
 
+	// count returns argument i as a Go int, rounded.
+	count := func(i int) string {
+		if i >= len(fc.Args) {
+			return "int(0)"
+		}
+		return g.bitOperand(fc.Args[i], args[i])
+	}
+
 	switch name {
 	// Math functions.
 	case "ABS":
@@ -412,7 +480,7 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 	case "CEIL":
 		return fmt.Sprintf("rt.Ceil(%s)", castF64(0))
 	case "SQR":
-		return fmt.Sprintf("func() float64 { v_, _ := rt.Sqr(%s); return v_ }()", castF64(0))
+		return fmt.Sprintf("rt.Must(rt.Sqr(%s))", castF64(0))
 	case "EXP":
 		return fmt.Sprintf("rt.Exp(%s)", castF64(0))
 	case "EXP2":
@@ -420,11 +488,11 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 	case "EXP10":
 		return fmt.Sprintf("rt.Exp10(%s)", castF64(0))
 	case "LOG":
-		return fmt.Sprintf("func() float64 { v_, _ := rt.Log(%s); return v_ }()", castF64(0))
+		return fmt.Sprintf("rt.Must(rt.Log(%s))", castF64(0))
 	case "LOG2":
-		return fmt.Sprintf("func() float64 { v_, _ := rt.Log2(%s); return v_ }()", castF64(0))
+		return fmt.Sprintf("rt.Must(rt.Log2(%s))", castF64(0))
 	case "LOG10":
-		return fmt.Sprintf("func() float64 { v_, _ := rt.Log10(%s); return v_ }()", castF64(0))
+		return fmt.Sprintf("rt.Must(rt.Log10(%s))", castF64(0))
 	case "SIN":
 		return fmt.Sprintf("rt.Sin(%s)", castF64(0))
 	case "COS":
@@ -436,9 +504,9 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 
 	// Conversion functions.
 	case "CINT":
-		return fmt.Sprintf("func() int16 { v_, _ := rt.Cint(%s); return v_ }()", castF64(0))
+		return fmt.Sprintf("rt.Must(rt.Cint(%s))", castF64(0))
 	case "CLNG":
-		return fmt.Sprintf("func() int32 { v_, _ := rt.Clng(%s); return v_ }()", castF64(0))
+		return fmt.Sprintf("rt.Must(rt.Clng(%s))", castF64(0))
 	case "CSNG":
 		return fmt.Sprintf("rt.Csng(%s)", castF64(0))
 	case "CDBL":
@@ -446,35 +514,43 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 
 	// String functions.
 	case "LEFT$":
-		return fmt.Sprintf("rt.Left(%s, int(%s))", g.argN(args, 0), g.argN(args, 1))
+		return fmt.Sprintf("rt.Left(%s, %s)", g.argN(args, 0), count(1))
 	case "RIGHT$":
-		return fmt.Sprintf("rt.Right(%s, int(%s))", g.argN(args, 0), g.argN(args, 1))
+		return fmt.Sprintf("rt.Right(%s, %s)", g.argN(args, 0), count(1))
 	case "MID$":
 		if len(args) >= 3 {
-			return fmt.Sprintf("rt.Mid(%s, int(%s), int(%s))", args[0], args[1], args[2])
+			return fmt.Sprintf("rt.Mid(%s, %s, %s)", args[0], count(1), count(2))
 		}
-		return fmt.Sprintf("rt.Mid(%s, int(%s), -1)", g.argN(args, 0), g.argN(args, 1))
+		return fmt.Sprintf("rt.Mid(%s, %s, rt.ToEnd)", g.argN(args, 0), count(1))
 	case "LEN":
+		if len(fc.Args) == 1 {
+			if rec := g.recordType(fc.Args[0]); rec != nil {
+				return "int(" + g.recordSize(fc.Pos().Line, rec.Name, 0) + ")"
+			}
+		}
 		return fmt.Sprintf("rt.Len(%s)", g.oneArg(args))
 	case "INSTR":
 		if len(args) >= 3 {
-			return fmt.Sprintf("rt.Instr(int(%s), %s, %s)", args[0], args[1], args[2])
+			return fmt.Sprintf("rt.Instr(%s, %s, %s)", count(0), args[1], args[2])
 		}
 		return fmt.Sprintf("rt.Instr(1, %s, %s)", g.argN(args, 0), g.argN(args, 1))
 	case "ASC":
-		return fmt.Sprintf("func() int { v_, _ := rt.Asc(%s); return v_ }()", g.oneArg(args))
+		return fmt.Sprintf("rt.Must(rt.Asc(%s))", g.oneArg(args))
 	case "CHR$":
-		return fmt.Sprintf("func() string { v_, _ := rt.Chr(int(%s)); return v_ }()", g.oneArg(args))
+		return fmt.Sprintf("rt.Must(rt.Chr(%s))", count(0))
 	case "STR$":
-		return fmt.Sprintf("rt.Str(%s)", castF64(0))
+		if len(fc.Args) == 0 {
+			return "rt.Str(0)"
+		}
+		return fmt.Sprintf("rt.Str(%s)", g.emitPrintable(fc.Args[0]))
 	case "VAL":
 		return fmt.Sprintf("rt.Val(%s)", g.oneArg(args))
 	case "HEX$":
-		return fmt.Sprintf("rt.Hex(int(%s))", g.oneArg(args))
+		return fmt.Sprintf("rt.Hex(%s)", count(0))
 	case "OCT$":
-		return fmt.Sprintf("rt.Oct(int(%s))", g.oneArg(args))
+		return fmt.Sprintf("rt.Oct(%s)", count(0))
 	case "BIN$":
-		return fmt.Sprintf("rt.Bin(int(%s))", g.oneArg(args))
+		return fmt.Sprintf("rt.Bin(%s)", count(0))
 	case "UCASE$":
 		return fmt.Sprintf("rt.UCase(%s)", g.oneArg(args))
 	case "LCASE$":
@@ -486,32 +562,42 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 	case "TRIM$":
 		return fmt.Sprintf("rt.Trim(%s)", g.oneArg(args))
 	case "SPACE$":
-		return fmt.Sprintf("rt.Space(int(%s))", g.oneArg(args))
+		return fmt.Sprintf("rt.Space(%s)", count(0))
 	case "STRING$":
 		// Second arg: can be char code (numeric) or a string (use first byte).
 		// byte(string) is invalid in Go; rt.FirstByte also accepts an empty string.
 		if len(fc.Args) >= 2 && g.isStringExpr(fc.Args[1]) {
-			return fmt.Sprintf("rt.StringRepeat(int(%s), rt.FirstByte(%s))", g.argN(args, 0), g.argN(args, 1))
+			return fmt.Sprintf("rt.StringRepeat(%s, rt.FirstByte(%s))", count(0), g.argN(args, 1))
 		}
-		return fmt.Sprintf("rt.StringRepeat(int(%s), byte(%s))", g.argN(args, 0), g.argN(args, 1))
+		char := g.argN(args, 1)
+		if len(fc.Args) >= 2 {
+			char = g.wholeNumber(fc.Args[1], char)
+		}
+		return fmt.Sprintf("rt.StringRepeat(%s, byte(%s))", count(0), char)
 
 	// Conversion binary functions.
 	case "MKI$":
-		return fmt.Sprintf("rt.Mki(int16(%s))", g.oneArg(args))
+		if len(args) == 0 {
+			return "rt.Mki(0)"
+		}
+		return fmt.Sprintf("rt.Mki(%s)", g.convertTo("int16", args[0], fc.Args[0]))
 	case "MKL$":
-		return fmt.Sprintf("rt.Mkl(int32(%s))", g.oneArg(args))
+		if len(args) == 0 {
+			return "rt.Mkl(0)"
+		}
+		return fmt.Sprintf("rt.Mkl(%s)", g.convertTo("int32", args[0], fc.Args[0]))
 	case "MKS$":
 		return fmt.Sprintf("rt.Mks(float32(%s))", g.oneArg(args))
 	case "MKD$":
 		return fmt.Sprintf("rt.Mkd(%s)", castF64(0))
 	case "CVI":
-		return fmt.Sprintf("func() int16 { v_, _ := rt.Cvi(%s); return v_ }()", g.oneArg(args))
+		return fmt.Sprintf("rt.Must(rt.Cvi(%s))", g.oneArg(args))
 	case "CVL":
-		return fmt.Sprintf("func() int32 { v_, _ := rt.Cvl(%s); return v_ }()", g.oneArg(args))
+		return fmt.Sprintf("rt.Must(rt.Cvl(%s))", g.oneArg(args))
 	case "CVS":
-		return fmt.Sprintf("func() float32 { v_, _ := rt.Cvs(%s); return v_ }()", g.oneArg(args))
+		return fmt.Sprintf("rt.Must(rt.Cvs(%s))", g.oneArg(args))
 	case "CVD":
-		return fmt.Sprintf("func() float64 { v_, _ := rt.Cvd(%s); return v_ }()", g.oneArg(args))
+		return fmt.Sprintf("rt.Must(rt.Cvd(%s))", g.oneArg(args))
 
 	// Random. rng.Rnd returns float64 but BASIC's default numeric type is float32,
 	// so wrap in float32() to avoid mismatched-type errors when mixed with
@@ -546,22 +632,17 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 		if len(args) >= 2 {
 			return fmt.Sprintf("rt.Point(%s, %s)", castF64(0), castF64(1))
 		}
-		return fmt.Sprintf("rt.Point(%s, 0)", castF64(0))
+		return fmt.Sprintf("rt.PointInfo(int(%s))", g.argN(args, 0))
+	case "PMAP":
+		return fmt.Sprintf("rt.Pmap(%s, int(%s))", castF64(0), g.argN(args, 1))
 
 	// Memory / hardware stubs.
 	case "FRE":
 		if len(args) > 0 {
-			// FRE("") selects the string memory pool in BASIC; FRE(0) selects numeric.
-			// In Go, rt.Fre is always a stub returning 0.0.  But float64(string) is
-			// invalid, so when the argument is a string literal (or string-typed ident),
-			// pass 0.0 directly to avoid a compile error.
-			if _, isStr := fc.Args[0].(*ast.StringLiteral); isStr {
+			// FRE of a string selects the string memory pool in BASIC. rt.Fre
+			// ignores its argument, and float64(string) is invalid Go.
+			if g.isStringExpr(fc.Args[0]) {
 				return "rt.Fre(0.0)"
-			}
-			if id, isIdent := fc.Args[0].(*ast.Identifier); isIdent {
-				if id.TypeSuffix == "$" || strings.HasSuffix(id.Name, "_str") {
-					return "rt.Fre(0.0)"
-				}
 			}
 			return fmt.Sprintf("rt.Fre(%s)", castF64(0))
 		}
@@ -572,21 +653,29 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 		}
 		return "rt.Peek(0)"
 
-	// File EOF function.
+	// File functions.
+	case "LOF", "LOC", "SEEK":
+		g.needFileManager = true
+		method := map[string]string{"LOF": "Lof", "LOC": "Loc", "SEEK": "FileSeekPos"}[name]
+		return fmt.Sprintf("float64(rt.Must(fm.%s(int(%s))))", method, g.oneArg(args))
 	case "EOF":
 		// EOF(filenum) returns -1 (true) or 0 (false) in BASIC.
 		if len(args) > 0 {
-			return fmt.Sprintf("func() float64 { eofResult_, eofErr_ := fm.Eof(int(%s)); if eofErr_ == nil && eofResult_ { return -1 }; return 0 }()", args[0])
+			g.needFileManager = true
+			return fmt.Sprintf("func() float64 { if rt.Must(fm.Eof(int(%s))) { return -1 }; return 0 }()", args[0])
 		}
 		return "float64(0) /* EOF: no file number */"
 
 	default:
 		// User-defined function or unmapped built-in: call directly.
 		// Coerce arguments to match parameter types when available.
+		if declared, _ := g.function(fc.Name); declared != "" && declared != fc.Name {
+			fc = &ast.FunctionCall{BasePos: fc.BasePos, Name: declared, Args: fc.Args}
+		}
 		mangledName := mangleName(fc.Name)
 		if g.program != nil && g.subFuncNames[strings.ToUpper(fc.Name)] {
-			coerced := g.coerceCallArgs(fc, args)
-			return fmt.Sprintf("%s(%s)", mangledName, strings.Join(coerced, ", "))
+			coerced, copies := g.coerceCallArgs(fc, args)
+			return g.wrapCall(fc.Name, coerced, copies)
 		}
 		return fmt.Sprintf("%s(%s)", mangledName, strings.Join(args, ", "))
 	}
@@ -637,33 +726,25 @@ func (g *CodeGenerator) emitArrayAccess(aa *ast.ArrayAccess) string {
 		}
 	}
 	if isFunc {
-		mangledName := mangleName(fullName)
+		if declared, _ := g.function(fullName); declared != "" {
+			fullName = declared
+		}
 		args := make([]string, 0, len(aa.Indices))
 		for _, idx := range aa.Indices {
 			args = append(args, g.emitExpr(idx))
 		}
 		// Coerce arguments to match parameter types.
-		fc := &ast.FunctionCall{Name: aa.Name, Args: aa.Indices}
-		coerced := g.coerceCallArgs(fc, args)
-		return fmt.Sprintf("%s(%s)", mangledName, strings.Join(coerced, ", "))
+		fc := &ast.FunctionCall{Name: fullName, Args: aa.Indices}
+		coerced, copies := g.coerceCallArgs(fc, args)
+		return g.wrapCall(fullName, coerced, copies)
 	}
 
-	name := mangleName(aa.Name + aa.TypeSuffix)
+	name := g.useArray(aa.Name+aa.TypeSuffix, len(aa.Indices))
 	if len(aa.Indices) == 0 {
 		// No indices — array passed by reference (e.g., as a SUB parameter)
 		return name
 	}
-	if len(aa.Indices) == 1 {
-		idx := g.emitExpr(aa.Indices[0])
-		return fmt.Sprintf("%s[int(%s)]", name, idx)
-	}
-	// Multi-dimensional: emit chained bracket access, e.g. A[int(i)][int(j)]
-	var buf strings.Builder
-	buf.WriteString(name)
-	for _, idx := range aa.Indices {
-		buf.WriteString(fmt.Sprintf("[int(%s)]", g.emitExpr(idx)))
-	}
-	return buf.String()
+	return name + g.indexCode(name, aa.Indices)
 }
 
 // emitFnCallExpression emits a DEF FN function call.
@@ -676,101 +757,22 @@ func (g *CodeGenerator) emitFnCallExpression(e *ast.FnCallExpression) string {
 }
 
 // ---------------------------------------------------------------------------
-// Helper: detect boolean (comparison) expressions for AND/OR/XOR/EQV/IMP
-// ---------------------------------------------------------------------------
-
-// isBoolExpr returns true when expr is a comparison BinaryExpr (one that
-// produces a Go bool).  Comparison operators in BASIC produce bool in Go
-// (via ==, !=, <, >, <=, >=), so wrapping them in int() is invalid Go.
-// We must convert them via an IIFE instead.
-func isBoolExpr(e ast.Expression) bool {
-	if e == nil {
-		return false
-	}
-	// Unwrap GroupExpr (parentheses) to check the inner expression.
-	if grp, ok := e.(*ast.GroupExpr); ok {
-		return isBoolExpr(grp.Inner)
-	}
-	bin, ok := e.(*ast.BinaryExpr)
-	if !ok {
-		return false
-	}
-	switch strings.ToUpper(bin.Operator) {
-	case "=", "<>", "><", "<", ">", "<=", ">=", "=<", "=>":
-		return true
-	}
-	return false
-}
-
-// boolToIntStr converts a possibly-boolean expression string to an int
-// expression string suitable for bitwise operations.
-// When expr is a comparison operator (returns Go bool), int(bool) is invalid,
-// so we emit an IIFE that converts true→1 / false→0.
-// Otherwise we emit int(s) as before.
-func (g *CodeGenerator) boolToIntStr(expr ast.Expression, s string) string {
-	if isBoolExpr(expr) {
-		return fmt.Sprintf("func() int { if %s { return 1 }; return 0 }()", s)
-	}
-	return fmt.Sprintf("int(%s)", s)
-}
-
-// ---------------------------------------------------------------------------
 // Helper: convert an expression to a Go bool expression
 // ---------------------------------------------------------------------------
 
-// toBoolExpr wraps a numeric expression in a != 0 check when necessary.
-// If the expression already looks like a comparison, return it as-is.
-func (g *CodeGenerator) toBoolExpr(expr string) string {
-	// If it already looks boolean (contains ==, !=, <, >, <=, >=, ||, &&),
-	// assume it's already a bool.
-	if looksLikeBool(expr) {
-		return expr
-	}
-	return fmt.Sprintf("(%s) != 0", expr)
-}
-
-// toBoolExprFromNode is an AST-aware version of toBoolExpr. It inspects
-// the top-level AST node to determine whether the emitted expression is
-// already boolean or needs a != 0 wrapper.
-//
-// This avoids the text-heuristic false-positive in toBoolExpr where
-// AND/OR/XOR operands contain '<' and '>' inside IIFE bodies, tricking
-// looksLikeBool into thinking the result is already a Go bool.
+// toBoolExprFromNode returns e as a Go condition. A comparison is used as it
+// is; any other expression is a number, which is true when it is not 0. This
+// is the only way to turn a BASIC expression into a Go condition.
 func (g *CodeGenerator) toBoolExprFromNode(e ast.Expression) string {
-	emitted := g.emitExpr(e)
-	if bin, ok := e.(*ast.BinaryExpr); ok {
-		switch strings.ToUpper(bin.Operator) {
-		case "AND", "OR", "XOR", "EQV", "IMP":
-			// Bitwise/logical ops on integers always produce int, not bool.
-			return fmt.Sprintf("(%s) != 0", emitted)
-		case "=", "<>", "<", ">", "<=", ">=", "=<", "=>":
-			// Comparison operators already produce a Go bool.
-			return emitted
+	switch e := e.(type) {
+	case *ast.GroupExpr:
+		return g.toBoolExprFromNode(e.Inner)
+	case *ast.BinaryExpr:
+		if goComparison(strings.ToUpper(e.Operator)) != "" {
+			return g.emitComparison(e)
 		}
 	}
-	if un, ok := e.(*ast.UnaryExpr); ok {
-		if strings.ToUpper(un.Operator) == "NOT" {
-			// NOT produces ^int(...) which is an int, not a bool.
-			return fmt.Sprintf("(%s) != 0", emitted)
-		}
-	}
-	// Fall through to the text heuristic for other expression types.
-	return g.toBoolExpr(emitted)
-}
-
-func looksLikeBool(s string) bool {
-	// Quick heuristic: check for comparison operators.
-	for _, op := range []string{"==", "!=", "<=", ">=", "&&", "||", "!(", "true", "false"} {
-		if strings.Contains(s, op) {
-			return true
-		}
-	}
-	// Also check for isolated < and > (not part of <= or >=).
-	// A simple check: if it contains < or > at all, likely boolean.
-	if strings.ContainsAny(s, "<>") {
-		return true
-	}
-	return false
+	return "(" + g.emitExpr(e) + ") != 0"
 }
 
 // ---------------------------------------------------------------------------
@@ -799,71 +801,78 @@ func (g *CodeGenerator) oneArg(args []string) string {
 
 // coerceCallArgs wraps each argument in a type cast if the Go type of the
 // argument differs from the declared parameter type of the called function.
-// For by-ref parameters (assigned inside the body and not BYVAL), it wraps
-// the argument in &, creating a temp variable for literals that can't be
-// addressed directly.
-func (g *CodeGenerator) coerceCallArgs(fc *ast.FunctionCall, args []string) []string {
+// For by-ref parameters (see byref.go), it wraps the argument in &, creating a
+// temp variable for literals that can't be addressed directly. The copies are
+// for wrapCall.
+func (g *CodeGenerator) coerceCallArgs(fc *ast.FunctionCall, args []string) (result []string, copies []refCopy) {
 	// Find the function/sub declaration in the program.
 	var params []ast.Parameter
-	var body []ast.Statement
 	upperName := strings.ToUpper(fc.Name)
 	for _, stmt := range g.program.Statements {
 		switch s := stmt.(type) {
 		case *ast.FunctionDeclaration:
-			if strings.ToUpper(s.Name) == upperName {
+			if strings.ToUpper(s.Name) == upperName && !s.IsForward {
 				params = s.Params
-				body = s.Body
 			}
 		case *ast.SubDeclaration:
-			if strings.ToUpper(s.Name) == upperName {
+			if strings.ToUpper(s.Name) == upperName && !s.IsForward {
 				params = s.Params
-				body = s.Body
+			}
+		case *ast.DefFnDeclaration:
+			if strings.ToUpper(s.Name) == upperName {
+				params = s.Params // by value: not in g.byRef
 			}
 		}
 	}
 	if params == nil {
-		return args
+		return args, nil
 	}
-	// Determine which parameters are by-ref for this callee.
-	byRef := g.findAssignedParams(body, params)
+	byRef := g.byRef[upperName]
 
-	result := make([]string, len(args))
+	result = make([]string, len(args))
 	copy(result, args)
 	for i := 0; i < len(result) && i < len(params); i++ {
 		if params[i].IsArray {
+			if i < len(fc.Args) {
+				if id, ok := fc.Args[i].(*ast.Identifier); ok { // A instead of A()
+					result[i] = g.arrayName(id.Name + id.TypeSuffix)
+				}
+				if name := wholeArray(fc.Args[i]); name != "" {
+					result[i] += g.lowerArg(g.arrayName(name))
+				}
+			}
 			continue // array params don't need scalar casts
 		}
 		paramType := g.goTypeForParamType(params[i].Type, params[i].Name)
 		mangledParam := mangleName(params[i].Name)
+		if i < len(fc.Args) {
+			g.isRecordCopy(fc.Args[i].Pos().Line, paramType, fc.Args[i]) // reports a type mismatch
+		}
 
 		if byRef[mangledParam] {
 			// By-ref parameter: need to pass &arg.
-			// Check if the argument is a simple addressable variable.
-			isAddressable := false
-			if i < len(fc.Args) {
-				if id, isIdent := fc.Args[i].(*ast.Identifier); isIdent {
-					argMangled := mangleName(id.Name + id.TypeSuffix)
-					if g.paramsByRef[argMangled] {
-						// Already a pointer in current scope — pass directly.
-						result[i] = argMangled
-						continue
-					}
-					// Check it's not a builtin/function
-					upper := strings.ToUpper(id.Name + id.TypeSuffix)
-					if !g.subFuncNames[upper] {
-						isAddressable = true
-					}
-				}
+			argType := ""
+			if i < len(fc.Args) && g.isVariable(fc.Args[i]) {
+				argType = g.goTypeForExpr(fc.Args[i])
 			}
-			if isAddressable {
+			if id, ok := fc.Args[i].(*ast.Identifier); ok && argType == paramType && g.paramsByRef[mangleName(id.Name+id.TypeSuffix)] && !g.isResultVar(id) {
+				result[i] = mangleName(id.Name + id.TypeSuffix) // already a pointer
+			} else if argType == paramType {
 				result[i] = fmt.Sprintf("&%s", result[i])
+			} else if numericWidth(argType) >= 0 && numericWidth(paramType) >= 0 {
+				c := refCopy{i, result[i], argType, paramType}
+				copies = append(copies, c)
+				result[i] = "&" + c.name()
 			} else {
 				// Non-addressable (literal, expression, function call, etc.):
 				// use inline func to create a temp addressable value.
 				if paramType == "string" {
 					result[i] = fmt.Sprintf("func() *%s { v_ := %s; return &v_ }()", paramType, result[i])
 				} else {
-					result[i] = fmt.Sprintf("func() *%s { v_ := %s(%s); return &v_ }()", paramType, paramType, result[i])
+					if i < len(fc.Args) {
+						result[i] = g.convertTo(paramType, result[i], fc.Args[i])
+					}
+					result[i] = fmt.Sprintf("func() *%s { v_ := %s; return &v_ }()", paramType, result[i])
 				}
 			}
 			continue
@@ -876,16 +885,18 @@ func (g *CodeGenerator) coerceCallArgs(fc *ast.FunctionCall, args []string) []st
 		// Check if the argument is a plain untyped literal — if so, skip
 		// (Go handles untyped constant conversion automatically).
 		if i < len(fc.Args) {
-			if _, isLit := fc.Args[i].(*ast.NumberLiteral); isLit {
-				continue
+			_, isLit := fc.Args[i].(*ast.NumberLiteral)
+			if conv := g.convertTo(paramType, result[i], fc.Args[i]); !isLit || strings.HasPrefix(conv, "rt.") {
+				result[i] = conv
 			}
+			continue
 		}
 		// Always wrap the argument in a type cast to the parameter type.
 		// This handles cases where goTypeForExpr is inaccurate due to
 		// untyped constant inference by Go.
 		result[i] = fmt.Sprintf("%s(%s)", paramType, result[i])
 	}
-	return result
+	return result, copies
 }
 
 func (g *CodeGenerator) argN(args []string, n int) string {

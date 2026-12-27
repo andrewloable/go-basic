@@ -51,7 +51,8 @@ import (
 	"io"
 	"math"
 	"os"
-	"strconv"
+	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -66,16 +67,21 @@ const (
 	FileModeBinary                 // raw binary access
 )
 
+// writesOnly reports whether m is OUTPUT or APPEND.
+func (m FileMode) writesOnly() bool { return m == FileModeOutput || m == FileModeAppend }
+
 // BasicFile represents an open file in the BASIC runtime.
 type BasicFile struct {
 	Handle   *os.File
 	Mode     FileMode
-	RecLen   int    // record length for RANDOM mode (default 128)
-	FieldBuf []byte // field buffer for RANDOM access
-	Fields   []FieldDef
+	RecLen   int        // record length for RANDOM mode (default 128)
+	FieldBuf []byte     // record buffer for RANDOM access
+	Fields   []FieldDef // all active FIELD layouts of FieldBuf
 	Reader   *bufio.Reader
 	Writer   *bufio.Writer
 	Number   int
+	printer  *Printer
+	lastRec  int // RANDOM: last record read or written, 0 after OPEN
 }
 
 // FieldDef describes a FIELD variable mapping within a record buffer.
@@ -83,6 +89,8 @@ type FieldDef struct {
 	Name   string
 	Offset int
 	Length int
+	Var    *string // the BASIC variable; it shows this part of the buffer
+	seq    int     // number of the FIELD statement; the latest is the highest
 }
 
 // FileManager manages all open BASIC files indexed by their BASIC file numbers.
@@ -92,7 +100,8 @@ type FieldDef struct {
 // no fixed upper limit. CLOSE #0 (or CLOSE with no argument) closes all files
 // via FileCloseAll, mirroring DOS BASIC behaviour on program exit.
 type FileManager struct {
-	files map[int]*BasicFile
+	files     map[int]*BasicFile
+	lastField int // seq of the latest FIELD statement
 }
 
 // NewFileManager creates a new FileManager.
@@ -109,13 +118,32 @@ func NewFileManager() *FileManager {
 //
 // The recLen parameter is only meaningful for FileModeRandom; for other modes
 // it is ignored and defaults to 128 if zero (DOS BASIC's default record size).
-// Opening a number that is already in use is an error (File already open).
+// Opening a number that is already in use is an error (File already open), and
+// also a file that is open under another number, if one of the two is opened for
+// OUTPUT or APPEND.
 func (fm *FileManager) FileOpen(num int, name string, mode FileMode, recLen int) error {
-	if _, exists := fm.files[num]; exists {
-		return fmt.Errorf("file #%d already open", num)
+	if num < 1 || num > 255 {
+		return newError(52)
 	}
-	if recLen <= 0 {
+	if _, exists := fm.files[num]; exists {
+		return newError(55)
+	}
+	if recLen < 0 {
+		return newError(5)
+	}
+	if recLen == 0 {
 		recLen = 128
+	}
+	if name == "" {
+		return newError(64)
+	}
+	if info, err := os.Stat(name); err == nil {
+		if info.IsDir() {
+			return newError(75)
+		}
+		if info.Mode().IsRegular() && fm.isBusy(info, mode) {
+			return newError(55)
+		}
 	}
 
 	var f *os.File
@@ -133,10 +161,14 @@ func (fm *FileManager) FileOpen(num int, name string, mode FileMode, recLen int)
 	case FileModeBinary:
 		f, err = os.OpenFile(name, os.O_RDWR|os.O_CREATE, 0644)
 	default:
-		return fmt.Errorf("invalid file mode %d", mode)
+		return newError(54)
 	}
 
 	if err != nil {
+		if mode != FileModeInput {
+			// These modes create the file, so only its directory can be missing.
+			return PathError(err)
+		}
 		return err
 	}
 
@@ -151,6 +183,14 @@ func (fm *FileManager) FileOpen(num int, name string, mode FileMode, recLen int)
 		bf.FieldBuf = make([]byte, recLen)
 	}
 
+	if mode == FileModeAppend {
+		// O_APPEND writes at the end anyway; this makes LOC and SEEK() right
+		// before the first write.
+		if _, err := f.Seek(0, io.SeekEnd); err != nil {
+			f.Close()
+			return err
+		}
+	}
 	if mode == FileModeInput {
 		bf.Reader = bufio.NewReader(f)
 	}
@@ -160,6 +200,20 @@ func (fm *FileManager) FileOpen(num int, name string, mode FileMode, recLen int)
 
 	fm.files[num] = bf
 	return nil
+}
+
+// isBusy reports whether the file info is open in a way that forbids to open it
+// in the given mode too.
+func (fm *FileManager) isBusy(info os.FileInfo, mode FileMode) bool {
+	for _, bf := range fm.files {
+		if !mode.writesOnly() && !bf.Mode.writesOnly() {
+			continue
+		}
+		if other, err := bf.Handle.Stat(); err == nil && os.SameFile(info, other) {
+			return true
+		}
+	}
+	return false
 }
 
 // FileClose closes the file with the given BASIC file number.
@@ -172,7 +226,7 @@ func (fm *FileManager) FileClose(num int) error {
 
 	bf, ok := fm.files[num]
 	if !ok {
-		return fmt.Errorf("file #%d not open", num)
+		return newError(52)
 	}
 
 	if bf.Writer != nil {
@@ -185,6 +239,15 @@ func (fm *FileManager) FileClose(num int) error {
 	err := bf.Handle.Close()
 	delete(fm.files, num)
 	return err
+}
+
+// FileCloseIfOpen is the CLOSE statement: closing a file that is not open is
+// legal in BASIC and does nothing.
+func (fm *FileManager) FileCloseIfOpen(num int) error {
+	if _, ok := fm.files[num]; !ok && num != 0 {
+		return nil
+	}
+	return fm.FileClose(num)
 }
 
 // FileCloseAll closes all open files.
@@ -208,7 +271,7 @@ func (fm *FileManager) FileCloseAll() error {
 func (fm *FileManager) getFile(num int) (*BasicFile, error) {
 	bf, ok := fm.files[num]
 	if !ok {
-		return nil, fmt.Errorf("file #%d not open", num)
+		return nil, newError(52)
 	}
 	return bf, nil
 }
@@ -221,19 +284,22 @@ func (fm *FileManager) getFile(num int) (*BasicFile, error) {
 //
 // The parser here handles quoted strings (with doubled-quote escaping) so that
 // strings written with WRITE # (which quote-wraps strings) can be read back
-// faithfully with INPUT #.
+// faithfully with INPUT #. Blanks and line ends before an item are skipped.
 func (fm *FileManager) FileInput(num int) (string, error) {
 	bf, err := fm.getFile(num)
 	if err != nil {
 		return "", err
 	}
 	if bf.Reader == nil {
-		return "", fmt.Errorf("file #%d not open for input", num)
+		return "", fmt.Errorf("file #%d not open for input: %w", num, newError(54))
 	}
 
 	var sb strings.Builder
 	quoted := false
 
+	if _, err := bf.skip(" \t\r\n"); err != nil {
+		return "", err // io.EOF: input past end of file
+	}
 	for {
 		ch, err := bf.Reader.ReadByte()
 		if err != nil {
@@ -265,16 +331,9 @@ func (fm *FileManager) FileInput(num int) (string, error) {
 				next, err := bf.Reader.ReadByte()
 				if err != nil || next != '"' {
 					if err == nil {
-						// consume trailing comma or newline
-						if next == ',' || next == '\n' {
-							// done
-						} else if next == '\r' {
-							peek, err := bf.Reader.ReadByte()
-							if err == nil && peek != '\n' {
-								bf.Reader.UnreadByte()
-							}
-						} else {
-							bf.Reader.UnreadByte()
+						bf.Reader.UnreadByte()
+						if err := bf.endItem(); err != nil {
+							return "", err
 						}
 					}
 					break
@@ -290,6 +349,69 @@ func (fm *FileManager) FileInput(num int) (string, error) {
 	return sb.String(), nil
 }
 
+// skip reads over the characters of set and returns the next one, which stays in
+// the buffer.
+func (bf *BasicFile) skip(set string) (byte, error) {
+	for {
+		next, err := bf.Reader.Peek(1)
+		if err != nil {
+			return 0, err
+		}
+		if strings.IndexByte(set, next[0]) < 0 {
+			return next[0], nil
+		}
+		bf.Reader.Discard(1)
+	}
+}
+
+// endItem reads over the blanks after an item of INPUT # and the comma or line
+// end that follows them.
+func (bf *BasicFile) endItem() error {
+	ch, err := bf.skip(" \t")
+	if err == nil && (ch == ',' || ch == '\r' || ch == '\n') {
+		bf.Reader.Discard(1)
+		if ch == '\r' {
+			if ch, err = bf.skip(""); err == nil && ch == '\n' {
+				bf.Reader.Discard(1)
+			}
+		}
+	}
+	if err == io.EOF {
+		return nil
+	}
+	return err
+}
+
+// FileInputNumber reads the next item for a numeric variable of INPUT #. PRINT #
+// writes blanks between numbers, so blanks and line ends before the number are
+// skipped, and it ends at a blank, a comma or the line end.
+func (fm *FileManager) FileInputNumber(num int) (string, error) {
+	bf, err := fm.getFile(num)
+	if err != nil {
+		return "", err
+	}
+	if bf.Reader == nil {
+		return "", fmt.Errorf("file #%d not open for input: %w", num, newError(54))
+	}
+	ch, err := bf.skip(" \t\r\n")
+	if err != nil {
+		return "", err // io.EOF: input past end of file
+	}
+	if ch == '"' {
+		return fm.FileInput(num)
+	}
+	var item []byte
+	for err == nil && strings.IndexByte(" \t,\r\n", ch) < 0 {
+		item = append(item, ch)
+		bf.Reader.Discard(1)
+		ch, err = bf.skip("")
+	}
+	if err != nil && err != io.EOF {
+		return "", err
+	}
+	return string(item), bf.endItem()
+}
+
 // FileLineInput reads a full line from a sequential file.
 func (fm *FileManager) FileLineInput(num int) (string, error) {
 	bf, err := fm.getFile(num)
@@ -297,35 +419,35 @@ func (fm *FileManager) FileLineInput(num int) (string, error) {
 		return "", err
 	}
 	if bf.Reader == nil {
-		return "", fmt.Errorf("file #%d not open for input", num)
+		return "", fmt.Errorf("file #%d not open for input: %w", num, newError(54))
 	}
 
 	line, err := bf.Reader.ReadString('\n')
+	if err == io.EOF && line != "" {
+		err = nil // last line without a line end
+	}
 	line = strings.TrimRight(line, "\r\n")
-	if err != nil && err != io.EOF {
+	if err != nil {
 		return line, err
 	}
 	return line, nil
 }
 
-// FilePrint writes space-separated string values followed by CRLF to a sequential file.
-// BASIC: PRINT #num, expr [; expr …] — mirrors console PRINT but to a file.
-// Values are already formatted strings (the code generator pre-formats numbers).
-func (fm *FileManager) FilePrint(num int, values ...string) error {
+// Printer returns the Printer of a file that is open for writing.
+// BASIC: PRINT #num — the same rules as PRINT on the screen, with CRLF line ends.
+// The caller must call Flush at the end of the statement.
+func (fm *FileManager) Printer(num int) (*Printer, error) {
 	bf, err := fm.getFile(num)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	w := fm.getWriter(bf)
-
-	for i, v := range values {
-		if i > 0 {
-			w.WriteString(" ")
-		}
-		w.WriteString(v)
+	if bf.Mode == FileModeInput {
+		return nil, newError(54)
 	}
-	w.WriteString("\r\n")
-	return w.Flush()
+	if bf.printer == nil {
+		bf.printer = NewPrinter(fm.getWriter(bf), "\r\n")
+	}
+	return bf.printer, nil
 }
 
 // FileWrite writes values in WRITE # format: strings are double-quoted and values
@@ -334,33 +456,12 @@ func (fm *FileManager) FilePrint(num int, values ...string) error {
 // for reading back with INPUT #. Strings are quoted; doubled quotes inside strings
 // are escaped as "". Numbers are written without leading spaces.
 func (fm *FileManager) FileWrite(num int, values ...interface{}) error {
-	bf, err := fm.getFile(num)
+	p, err := fm.Printer(num)
 	if err != nil {
 		return err
 	}
-	w := fm.getWriter(bf)
-
-	for i, v := range values {
-		if i > 0 {
-			w.WriteString(",")
-		}
-		switch val := v.(type) {
-		case string:
-			w.WriteString("\"")
-			w.WriteString(strings.ReplaceAll(val, "\"", "\"\""))
-			w.WriteString("\"")
-		case int:
-			w.WriteString(strconv.Itoa(val))
-		case int64:
-			w.WriteString(strconv.FormatInt(val, 10))
-		case float64:
-			w.WriteString(strconv.FormatFloat(val, 'G', -1, 64))
-		default:
-			w.WriteString(fmt.Sprintf("%v", val))
-		}
-	}
-	w.WriteString("\r\n")
-	return w.Flush()
+	p.Write(values...)
+	return p.Flush()
 }
 
 func (fm *FileManager) getWriter(bf *BasicFile) *bufio.Writer {
@@ -373,39 +474,109 @@ func (fm *FileManager) getWriter(bf *BasicFile) *bufio.Writer {
 
 // --- Random Access I/O ---
 
-// Field sets up field variable mappings in the record buffer.
+// Field adds a layout of the record buffer. Earlier layouts stay active, but a
+// variable belongs only to the latest FIELD statement that names it.
 func (fm *FileManager) Field(num int, fields []FieldDef) error {
 	bf, err := fm.getFile(num)
 	if err != nil {
 		return err
 	}
 	if bf.Mode != FileModeRandom {
-		return fmt.Errorf("file #%d not open for random access", num)
+		return fmt.Errorf("file #%d not open for random access: %w", num, newError(54))
 	}
 
 	// Validate total field length doesn't exceed record length
 	total := 0
 	for i := range fields {
+		if fields[i].Length < 0 {
+			return newError(5)
+		}
 		fields[i].Offset = total
 		total += fields[i].Length
 	}
 	if total > bf.RecLen {
-		return fmt.Errorf("FIELD total %d exceeds record length %d", total, bf.RecLen)
+		return newError(50)
 	}
 
-	bf.Fields = fields
+	fm.lastField++
+	for i := range fields {
+		f := &fields[i]
+		f.seq = fm.lastField
+		if f.Var != nil {
+			for _, other := range fm.files {
+				other.Fields = slices.DeleteFunc(other.Fields, func(o FieldDef) bool { return o.Var == f.Var })
+			}
+		}
+	}
+	bf.Fields = append(bf.Fields, fields...)
+	bf.refresh(0, bf.RecLen)
 	return nil
 }
 
+// refresh copies the record buffer to the variables of all fields that overlap
+// the bytes from start up to end.
+func (bf *BasicFile) refresh(start, end int) {
+	for _, f := range bf.Fields {
+		if f.Var != nil && f.Offset < end && f.Offset+f.Length > start {
+			*f.Var = string(bf.FieldBuf[f.Offset : f.Offset+f.Length])
+		}
+	}
+}
+
+// findField returns the field of file num that matches, or for num 0 that of
+// any open file. Of several matches it takes the latest FIELD statement.
+func (fm *FileManager) findField(num int, match func(FieldDef) bool) (file *BasicFile, field FieldDef) {
+	for n, bf := range fm.files {
+		if num != 0 && n != num {
+			continue
+		}
+		for _, f := range bf.Fields {
+			if f.seq > field.seq && match(f) {
+				file, field = bf, f
+			}
+		}
+	}
+	return file, field
+}
+
+// namedField is findField for a field name.
+func (fm *FileManager) namedField(num int, name string) (*BasicFile, FieldDef, error) {
+	bf, f := fm.findField(num, func(f FieldDef) bool { return strings.EqualFold(f.Name, name) })
+	if bf != nil {
+		return bf, f, nil
+	}
+	if _, err := fm.getFile(num); err != nil {
+		return nil, f, err
+	}
+	return nil, f, fmt.Errorf("field %q not defined for file #%d", name, num)
+}
+
+// RecNum converts the record number written in a GET or PUT statement to the
+// argument of RandomGet and RandomPut. There 0 means "the next record", but in
+// a BASIC program record 0 is a bad record number.
+func RecNum(rec int) int {
+	if rec == 0 {
+		return -1
+	}
+	return rec
+}
+
 // RandomGet reads a record from a random-access file into the field buffer.
-// Record numbers are 1-based.
+// Record numbers are 1-based; 0 means the record after the last one used.
 func (fm *FileManager) RandomGet(num int, rec int) error {
 	bf, err := fm.getFile(num)
 	if err != nil {
 		return err
 	}
 	if bf.Mode != FileModeRandom {
-		return fmt.Errorf("file #%d not open for random access", num)
+		return fmt.Errorf("file #%d not open for random access: %w", num, newError(54))
+	}
+
+	if rec == 0 {
+		rec = bf.lastRec + 1
+	}
+	if rec < 1 {
+		return newError(63)
 	}
 
 	offset := int64(rec-1) * int64(bf.RecLen)
@@ -427,18 +598,27 @@ func (fm *FileManager) RandomGet(num int, rec int) error {
 	for i := n; i < bf.RecLen; i++ {
 		bf.FieldBuf[i] = ' '
 	}
+	bf.lastRec = rec
+	bf.refresh(0, bf.RecLen)
 	return nil
 }
 
 // RandomPut writes the field buffer to a record in a random-access file.
-// Record numbers are 1-based.
+// Record numbers are 1-based; 0 means the record after the last one used.
 func (fm *FileManager) RandomPut(num int, rec int) error {
 	bf, err := fm.getFile(num)
 	if err != nil {
 		return err
 	}
 	if bf.Mode != FileModeRandom {
-		return fmt.Errorf("file #%d not open for random access", num)
+		return fmt.Errorf("file #%d not open for random access: %w", num, newError(54))
+	}
+
+	if rec == 0 {
+		rec = bf.lastRec + 1
+	}
+	if rec < 1 {
+		return newError(63)
 	}
 
 	offset := int64(rec-1) * int64(bf.RecLen)
@@ -447,117 +627,97 @@ func (fm *FileManager) RandomPut(num int, rec int) error {
 		return err
 	}
 
-	_, err = bf.Handle.Write(bf.FieldBuf)
-	return err
+	if _, err = bf.Handle.Write(bf.FieldBuf); err != nil {
+		return err
+	}
+	bf.lastRec = rec
+	return nil
 }
 
 // GetFieldValue reads a field variable value from the current record buffer.
+// If num is 0, the latest FIELD statement with that name selects the file.
 func (fm *FileManager) GetFieldValue(num int, fieldName string) (string, error) {
-	bf, err := fm.getFile(num)
+	bf, f, err := fm.namedField(num, fieldName)
 	if err != nil {
 		return "", err
 	}
+	return string(bf.FieldBuf[f.Offset : f.Offset+f.Length]), nil
+}
 
-	for _, f := range bf.Fields {
-		if strings.EqualFold(f.Name, fieldName) {
-			end := f.Offset + f.Length
-			if end > len(bf.FieldBuf) {
-				end = len(bf.FieldBuf)
-			}
-			return string(bf.FieldBuf[f.Offset:end]), nil
-		}
-	}
-	return "", fmt.Errorf("field %q not defined for file #%d", fieldName, num)
+// setField writes value, justified by LsetStr or RsetStr, to the buffer.
+func (bf *BasicFile) setField(f FieldDef, value string, justify func(old, value string) string) {
+	part := bf.FieldBuf[f.Offset : f.Offset+f.Length]
+	copy(part, justify(string(part), value))
+	bf.refresh(f.Offset, f.Offset+f.Length)
 }
 
 // Lset left-justifies a string into a field variable, padding with spaces.
-// If num is 0, searches all open files for the named field.
+// If num is 0, the latest FIELD statement with that name selects the file.
 func (fm *FileManager) Lset(num int, fieldName string, value string) error {
-	if num == 0 {
-		for n := range fm.files {
-			if err := fm.lsetFile(n, fieldName, value); err == nil {
-				return nil
-			}
-		}
-		return fmt.Errorf("field %q not defined in any open file", fieldName)
+	bf, f, err := fm.namedField(num, fieldName)
+	if err == nil {
+		bf.setField(f, value, LsetStr)
 	}
-	return fm.lsetFile(num, fieldName, value)
-}
-
-func (fm *FileManager) lsetFile(num int, fieldName string, value string) error {
-	bf, err := fm.getFile(num)
-	if err != nil {
-		return err
-	}
-
-	for _, f := range bf.Fields {
-		if strings.EqualFold(f.Name, fieldName) {
-			// Clear field
-			for i := f.Offset; i < f.Offset+f.Length && i < len(bf.FieldBuf); i++ {
-				bf.FieldBuf[i] = ' '
-			}
-			// Copy value left-justified
-			n := f.Length
-			if len(value) < n {
-				n = len(value)
-			}
-			copy(bf.FieldBuf[f.Offset:f.Offset+n], value[:n])
-			return nil
-		}
-	}
-	return fmt.Errorf("field %q not defined for file #%d", fieldName, num)
+	return err
 }
 
 // Rset right-justifies a string into a field variable, padding with spaces.
-// If num is 0, searches all open files for the named field.
+// If num is 0, the latest FIELD statement with that name selects the file.
 func (fm *FileManager) Rset(num int, fieldName string, value string) error {
-	if num == 0 {
-		for n := range fm.files {
-			if err := fm.rsetFile(n, fieldName, value); err == nil {
-				return nil
-			}
-		}
-		return fmt.Errorf("field %q not defined in any open file", fieldName)
+	bf, f, err := fm.namedField(num, fieldName)
+	if err == nil {
+		bf.setField(f, value, RsetStr)
 	}
-	return fm.rsetFile(num, fieldName, value)
+	return err
 }
 
-func (fm *FileManager) rsetFile(num int, fieldName string, value string) error {
-	bf, err := fm.getFile(num)
-	if err != nil {
-		return err
-	}
+// LsetVar is the LSET statement. If v is a FIELD variable, value goes to the
+// record buffer; otherwise v keeps its length.
+func (fm *FileManager) LsetVar(v *string, value string) { fm.justifyVar(v, value, LsetStr) }
 
-	for _, f := range bf.Fields {
-		if strings.EqualFold(f.Name, fieldName) {
-			// Clear field
-			for i := f.Offset; i < f.Offset+f.Length && i < len(bf.FieldBuf); i++ {
-				bf.FieldBuf[i] = ' '
-			}
-			// Copy value right-justified
-			start := f.Length - len(value)
-			if start < 0 {
-				// Value longer than field, truncate from end
-				copy(bf.FieldBuf[f.Offset:f.Offset+f.Length], value[len(value)-f.Length:])
-			} else {
-				copy(bf.FieldBuf[f.Offset+start:f.Offset+f.Length], value)
-			}
-			return nil
-		}
+// RsetVar is the RSET statement.
+func (fm *FileManager) RsetVar(v *string, value string) { fm.justifyVar(v, value, RsetStr) }
+
+func (fm *FileManager) justifyVar(v *string, value string, justify func(old, value string) string) {
+	if bf, f := fm.findField(0, func(f FieldDef) bool { return f.Var == v }); bf != nil {
+		bf.setField(f, value, justify)
+		return
 	}
-	return fmt.Errorf("field %q not defined for file #%d", fieldName, num)
+	*v = justify(*v, value)
+}
+
+// LsetStr is LSET for a string that is not a FIELD variable: value is
+// left-justified within the current length of old.
+func LsetStr(old, value string) string {
+	if len(value) >= len(old) {
+		return value[:len(old)]
+	}
+	return value + strings.Repeat(" ", len(old)-len(value))
+}
+
+// RsetStr is RSET for a string that is not a FIELD variable.
+func RsetStr(old, value string) string {
+	if len(value) >= len(old) {
+		return value[:len(old)]
+	}
+	return strings.Repeat(" ", len(old)-len(value)) + value
 }
 
 // --- Binary I/O ---
 
 // BinaryGet reads raw bytes from a binary file at the given position (1-based).
+// At the end of the file the result is shorter than size or empty.
 func (fm *FileManager) BinaryGet(num int, pos int64, size int) ([]byte, error) {
 	bf, err := fm.getFile(num)
 	if err != nil {
 		return nil, err
 	}
 	if bf.Mode != FileModeBinary {
-		return nil, fmt.Errorf("file #%d not open for binary access", num)
+		return nil, fmt.Errorf("file #%d not open for binary access: %w", num, newError(54))
+	}
+
+	if size < 0 {
+		return nil, newError(5)
 	}
 
 	_, err = bf.Handle.Seek(pos-1, io.SeekStart)
@@ -567,7 +727,7 @@ func (fm *FileManager) BinaryGet(num int, pos int64, size int) ([]byte, error) {
 
 	buf := make([]byte, size)
 	n, err := io.ReadFull(bf.Handle, buf)
-	if err != nil && err != io.ErrUnexpectedEOF {
+	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
 		return nil, err
 	}
 	return buf[:n], nil
@@ -580,7 +740,7 @@ func (fm *FileManager) BinaryPut(num int, pos int64, data []byte) error {
 		return err
 	}
 	if bf.Mode != FileModeBinary {
-		return fmt.Errorf("file #%d not open for binary access", num)
+		return fmt.Errorf("file #%d not open for binary access: %w", num, newError(54))
 	}
 
 	_, err = bf.Handle.Seek(pos-1, io.SeekStart)
@@ -599,11 +759,15 @@ func (fm *FileManager) BinaryGetCur(num int, size int) (string, error) {
 		return "", err
 	}
 	if bf.Mode != FileModeBinary {
-		return "", fmt.Errorf("file #%d not open for binary access", num)
+		return "", fmt.Errorf("file #%d not open for binary access: %w", num, newError(54))
+	}
+	if size < 0 {
+		return "", newError(5)
 	}
 	buf := make([]byte, size)
 	n, err := io.ReadFull(bf.Handle, buf)
-	if err != nil && err != io.ErrUnexpectedEOF {
+	// GET$ at the end of the file is no error: the string is shorter or empty.
+	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
 		return "", err
 	}
 	return string(buf[:n]), nil
@@ -616,7 +780,7 @@ func (fm *FileManager) BinaryPutCur(num int, data string) error {
 		return err
 	}
 	if bf.Mode != FileModeBinary {
-		return fmt.Errorf("file #%d not open for binary access", num)
+		return fmt.Errorf("file #%d not open for binary access: %w", num, newError(54))
 	}
 	_, err = bf.Handle.Write([]byte(data))
 	return err
@@ -624,11 +788,15 @@ func (fm *FileManager) BinaryPutCur(num int, data string) error {
 
 // --- File Status Functions ---
 
-// Eof returns true if end-of-file has been reached for the given file number.
+// Eof returns true if end-of-file has been reached for the given file number. A
+// file that is open for OUTPUT or APPEND has the wrong mode.
 func (fm *FileManager) Eof(num int) (bool, error) {
 	bf, err := fm.getFile(num)
 	if err != nil {
 		return false, err
+	}
+	if bf.Mode.writesOnly() {
+		return false, newError(54)
 	}
 
 	if bf.Reader != nil {
@@ -661,15 +829,37 @@ func (fm *FileManager) Loc(num int) (int64, error) {
 		return 0, err
 	}
 
+	if bf.Mode == FileModeRandom {
+		return int64(bf.lastRec), nil
+	}
+	return bf.pos()
+}
+
+// pos returns the byte position of the program in the file. The position of
+// the handle differs from it by the buffered data.
+func (bf *BasicFile) pos() (int64, error) {
 	pos, err := bf.Handle.Seek(0, io.SeekCurrent)
 	if err != nil {
 		return 0, err
 	}
-
-	if bf.Mode == FileModeRandom {
-		return pos / int64(bf.RecLen), nil
+	if bf.Reader != nil {
+		pos -= int64(bf.Reader.Buffered())
+	}
+	if bf.Writer != nil {
+		pos += int64(bf.Writer.Buffered())
 	}
 	return pos, nil
+}
+
+// FreeFile returns the lowest file number from 1 to 255 that is not in use
+// (BASIC's FREEFILE).
+func (fm *FileManager) FreeFile() int {
+	for num := 1; num <= 255; num++ {
+		if _, used := fm.files[num]; !used {
+			return num
+		}
+	}
+	panic(newError(67))
 }
 
 // Lof returns the length of the file in bytes.
@@ -679,6 +869,11 @@ func (fm *FileManager) Lof(num int) (int64, error) {
 		return 0, err
 	}
 
+	if bf.Writer != nil {
+		if err := bf.Writer.Flush(); err != nil {
+			return 0, err
+		}
+	}
 	info, err := bf.Handle.Stat()
 	if err != nil {
 		return 0, err
@@ -694,10 +889,20 @@ func (fm *FileManager) FileSeek(num int, pos int64) error {
 		return err
 	}
 
+	if pos < 1 {
+		return newError(63)
+	}
+
 	if bf.Mode == FileModeRandom {
 		_, err = bf.Handle.Seek((pos-1)*int64(bf.RecLen), io.SeekStart)
+		if err == nil {
+			bf.lastRec = int(pos - 1)
+		}
 	} else {
 		_, err = bf.Handle.Seek(pos-1, io.SeekStart)
+		if bf.Reader != nil {
+			bf.Reader.Reset(bf.Handle) // drop data read ahead at the old position
+		}
 	}
 	return err
 }
@@ -709,15 +914,78 @@ func (fm *FileManager) FileSeekPos(num int) (int64, error) {
 		return 0, err
 	}
 
-	pos, err := bf.Handle.Seek(0, io.SeekCurrent)
-	if err != nil {
-		return 0, err
+	if bf.Mode == FileModeRandom {
+		return int64(bf.lastRec) + 1, nil
+	}
+	pos, err := bf.pos()
+	return pos + 1, err
+}
+
+// --- File System Statements ---
+
+// Kill deletes files (BASIC's KILL). The last element of name may contain the
+// wildcards * and ?. Directories are never deleted, and as in DOS, where KILL
+// skips hidden files, * and ? do not match a leading dot.
+func Kill(name string) error {
+	dir, pattern := filepath.Split(name)
+	if !strings.ContainsAny(pattern, "*?") {
+		if info, err := os.Lstat(name); err != nil {
+			return err
+		} else if info.IsDir() {
+			return newError(53)
+		}
+		return os.Remove(name)
 	}
 
-	if bf.Mode == FileModeRandom {
-		return pos/int64(bf.RecLen) + 1, nil
+	if pattern == "*.*" {
+		pattern = "*" // DOS: also names without an extension
 	}
-	return pos + 1, nil
+	pattern = strings.ReplaceAll(pattern, "[", "[[]") // no wildcard in BASIC
+	if dir == "" {
+		dir = "."
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, e := range entries {
+		if e.IsDir() || e.Name()[0] == '.' && pattern[0] != '.' {
+			continue
+		}
+		if ok, err := filepath.Match(pattern, e.Name()); err != nil {
+			return newError(64)
+		} else if !ok {
+			continue
+		}
+		found = true
+		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
+			return err
+		}
+	}
+	if !found {
+		return newError(53)
+	}
+	return nil
+}
+
+// RenameFile is BASIC's NAME old AS new. It never replaces an existing file.
+func RenameFile(oldName, newName string) error {
+	if _, err := os.Lstat(oldName); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(newName); err == nil {
+		return newError(58)
+	}
+	return PathError(os.Rename(oldName, newName))
+}
+
+// Rmdir removes an empty directory (BASIC's RMDIR).
+func Rmdir(name string) error {
+	if info, err := os.Lstat(name); err == nil && !info.IsDir() {
+		return newError(76)
+	}
+	return PathError(os.Remove(name))
 }
 
 // --- Helper functions for binary encoding (used with MKI$/MKL$/MKS$/MKD$ and CVI/CVL/CVS/CVD) ---

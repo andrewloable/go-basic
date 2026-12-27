@@ -333,7 +333,7 @@ PRINT x
 }
 
 func TestFieldAssignStatement(t *testing.T) {
-	// FieldAssignStatement: p.x = 5 should store to flat variable p_x.
+	// FieldAssignStatement: p.x = 5 should store to flat variable p.x.
 	src := `
 TYPE Point
   x AS INTEGER

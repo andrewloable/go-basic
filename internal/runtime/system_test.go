@@ -4,6 +4,7 @@ import (
 	"os"
 	"regexp"
 	"testing"
+	"time"
 )
 
 // ---------------------------------------------------------------------------
@@ -242,5 +243,17 @@ func TestShellFail(t *testing.T) {
 	err := Shell("false")
 	if err == nil {
 		t.Error("Shell(\"false\") = nil, want non-nil error")
+	}
+}
+
+// A loop that polls TIMER must not use a whole core.
+func TestTimerPausesWhenPolled(t *testing.T) {
+	start, calls := time.Now(), 0
+	for time.Since(start) < 50*time.Millisecond {
+		Timer()
+		calls++
+	}
+	if calls > 200 {
+		t.Errorf("%d calls of Timer in 50ms, want at most 200", calls)
 	}
 }

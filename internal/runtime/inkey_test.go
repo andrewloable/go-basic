@@ -3,6 +3,7 @@ package runtime
 import (
 	"os"
 	"testing"
+	"time"
 )
 
 // withPipedStdin replaces os.Stdin with a pipe, writes data into it, and runs f.
@@ -474,4 +475,19 @@ func TestRestoreTerminalNoOp(t *testing.T) {
 	}()
 	// Should return immediately without panic.
 	RestoreTerminal()
+}
+
+// A loop that polls INKEY$ must not use a whole core.
+func TestInkeyPausesWhenNoKey(t *testing.T) {
+	withPipedStdin(t, nil, func() {
+		start := time.Now()
+		for i := 0; i < 20; i++ {
+			if got := Inkey(); got != "" {
+				t.Fatalf("Inkey() = %q, want \"\"", got)
+			}
+		}
+		if d := time.Since(start); d < 15*time.Millisecond {
+			t.Errorf("20 calls took %v, want at least 15ms", d)
+		}
+	})
 }

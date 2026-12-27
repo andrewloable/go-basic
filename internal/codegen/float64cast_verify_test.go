@@ -41,7 +41,7 @@ END
 
 	// Verify that float64 casts are present for the typed variables.
 	for _, want := range []string{
-		"float64(X_sng)",
+		"float64(X)",
 		"float64(N_pct)",
 	} {
 		if !strings.Contains(goSrc, want) {

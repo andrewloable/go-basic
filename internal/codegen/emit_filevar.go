@@ -1,0 +1,154 @@
+package codegen
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/loabletech/go-basic/internal/ast"
+)
+
+// ---------------------------------------------------------------------------
+// Variables that the file statements access by address: GET, PUT, FIELD, LSET
+// ---------------------------------------------------------------------------
+
+// targetOr returns target, or the scalar variable name if target is nil.
+func targetOr(target ast.Expression, name string) ast.Expression {
+	if target != nil {
+		return target
+	}
+	base := strings.TrimRight(name, "%&!#$")
+	return &ast.Identifier{Name: base, TypeSuffix: name[len(base):]}
+}
+
+// emitRef returns a Go expression for the address of a BASIC variable.
+func (g *CodeGenerator) emitRef(line int, v ast.Expression) string {
+	switch e := v.(type) {
+	case *ast.Identifier:
+		if g.isResultVar(e) {
+			return "&" + g.funcRetVar
+		}
+		name := mangleName(e.Name + e.TypeSuffix)
+		if g.paramsByRef[name] {
+			return name
+		}
+		if g.emitExpr(e) == name { // else a function such as DATE$
+			return "&" + name
+		}
+	case *ast.ArrayAccess:
+		if s := g.emitExpr(e); strings.HasSuffix(s, "]") { // else a call or a whole array
+			return "&" + s
+		}
+	case *ast.FieldAccessExpression:
+		if g.emitRef(line, e.Object) != "nil" {
+			return "&" + g.emitExpr(e)
+		}
+		return "nil"
+	}
+	g.fail(line, "a variable or an array element is expected in this statement")
+	return "nil"
+}
+
+// emitTransfer emits GET or PUT with a variable. A record is passed as the
+// list of its fields.
+func (g *CodeGenerator) emitTransfer(fn, args string, line int, v ast.Expression) {
+	_, length := g.declaredType(v)
+	ref := g.emitRef(line, v)
+	rec := g.recordType(v)
+	if rec == nil {
+		g.emitChecked(fmt.Sprintf("fm.%s(%s, %s)", fn, args, g.varRef(ref, length)))
+		return
+	}
+	g.writeLine("{")
+	g.indent++
+	g.writeLinef("p_ := %s", ref)
+	g.emitChecked(fmt.Sprintf("fm.%s(%s, %s)", fn, args, strings.Join(g.recordRefs(line, "p_", rec.Name, 0), ", ")))
+	g.indent--
+	g.writeLine("}")
+}
+
+// varRef adds the declared length of a STRING * n to the address ref.
+func (g *CodeGenerator) varRef(ref string, length ast.Expression) string {
+	if length == nil {
+		return ref
+	}
+	return fmt.Sprintf("rt.FixedString{Var: %s, Len: int(%s)}", ref, g.emitExpr(length))
+}
+
+// recordRefs returns the addresses of all fields of the record rec.
+func (g *CodeGenerator) recordRefs(line int, rec, typ string, depth int) []string {
+	if depth > 32 {
+		g.fail(line, "TYPE %s contains itself", typ)
+		return nil
+	}
+	var refs []string
+	for _, f := range g.typeBlock(typ).Fields {
+		field := rec + "." + mangleName(f.Name)
+		if g.typeBlock(f.TypeName) != nil {
+			refs = append(refs, g.recordRefs(line, field, f.TypeName, depth+1)...)
+		} else {
+			refs = append(refs, g.varRef("&"+field, f.Length))
+		}
+	}
+	return refs
+}
+
+// declaredType returns the type name written after AS in the declaration of a
+// variable, array element or record field, and the n of STRING * n.
+func (g *CodeGenerator) declaredType(v ast.Expression) (typ string, length ast.Expression) {
+	switch e := v.(type) {
+	case *ast.Identifier:
+		return g.findDecl(mangleName(e.Name + e.TypeSuffix))
+	case *ast.ArrayAccess:
+		return g.findDecl(mangleName(e.Name + e.TypeSuffix))
+	case *ast.FieldAccessExpression:
+		if f := g.recordField(e); f != nil {
+			return f.TypeName, f.Length
+		}
+	}
+	return "", nil
+}
+
+// findDecl finds the declaration of a variable or array by its Go name.
+func (g *CodeGenerator) findDecl(name string) (typ string, length ast.Expression) {
+	for _, p := range g.procParams {
+		if mangleName(p.Name) == name {
+			return p.Type, nil
+		}
+	}
+	body := g.procBody
+	if body == nil || g.sharedVars[name] {
+		body = g.program.Statements
+	}
+	for _, stmt := range body {
+		walkStatement(stmt, func(s ast.Statement) {
+			var decls []ast.DimDecl
+			switch s := s.(type) {
+			case *ast.DimStatement:
+				decls = s.Declarations
+			case *ast.RedimStatement:
+				decls = s.Declarations
+			case *ast.ScopeStatement:
+				decls = s.Decls
+			}
+			for _, d := range decls {
+				if typ == "" && mangleName(d.Name+d.TypeSuffix) == name {
+					typ, length = d.ElementType, d.StringLength
+				}
+			}
+		})
+	}
+	return typ, length
+}
+
+// typeBlock returns the TYPE definition with the given name, or nil.
+func (g *CodeGenerator) typeBlock(name string) *ast.TypeBlockStatement {
+	if name == "" {
+		return nil
+	}
+	for _, stmt := range g.program.Statements {
+		if t, ok := stmt.(*ast.TypeBlockStatement); ok && strings.EqualFold(t.Name, name) {
+			return t
+		}
+	}
+	return nil
+}

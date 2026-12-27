@@ -288,14 +288,10 @@ PRINT Half
 }
 
 func TestEvalConstExprDivByZero(t *testing.T) {
-	// CONST division by zero returns the LHS value as fallback.
-	src := `
-CONST Bad = 5 / 0
-PRINT Bad
-`
-	// Should not panic — returns lf (5) as fallback per evalConstExpr logic.
-	out := compileAndRun(t, src)
-	_ = out // result is fallback value, just verify no crash
+	_, err := runSource(t, "CONST Bad = 5 / 0\nPRINT Bad\n")
+	if err == nil || !strings.Contains(err.Error(), "division by zero") {
+		t.Errorf("error %v, want a division by zero", err)
+	}
 }
 
 // ---------------------------------------------------------------------------

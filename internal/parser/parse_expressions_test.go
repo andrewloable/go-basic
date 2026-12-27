@@ -386,6 +386,36 @@ func TestParseNotExpression(t *testing.T) {
 	}
 }
 
+// NOT binds looser than the comparisons and tighter than AND.
+func TestParseNotPrecedence(t *testing.T) {
+	var show func(e ast.Expression) string
+	show = func(e ast.Expression) string {
+		switch e := e.(type) {
+		case *ast.UnaryExpr:
+			return "(" + e.Operator + " " + show(e.Operand) + ")"
+		case *ast.BinaryExpr:
+			return "(" + show(e.Left) + " " + e.Operator + " " + show(e.Right) + ")"
+		case *ast.Identifier:
+			return e.Name
+		case *ast.NumberLiteral:
+			return e.OriginalText
+		}
+		return "?"
+	}
+	for src, want := range map[string]string{
+		"NOT A = 1":         "(NOT (A = 1))",
+		"NOT A AND B":       "((NOT A) AND B)",
+		"A AND NOT B = 1":   "(A AND (NOT (B = 1)))",
+		"NOT NOT A + 1 < B": "(NOT (NOT ((A + 1) < B)))",
+		"-A ^ 2":            "(- (A ^ 2))",
+		"-A = 1":            "((- A) = 1)",
+	} {
+		if got := show(newParserFromInput(src).parseExpression(PREC_LOWEST)); got != want {
+			t.Errorf("%s parsed as %s, want %s", src, got, want)
+		}
+	}
+}
+
 // ===========================================================================
 // Builtin keyword functions (without parentheses or with)
 // ===========================================================================

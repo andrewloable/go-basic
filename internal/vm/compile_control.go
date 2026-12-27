@@ -11,33 +11,11 @@ import (
 // ---------------------------------------------------------------------------
 
 func (c *Compiler) compileGoto(s *ast.GotoStatement) {
-	line := s.Pos().Line
-	target := strings.ToUpper(s.Target)
-
-	if addr, ok := c.labelAddrs[target]; ok {
-		c.emit(OpJmp, int32(addr), line)
-	} else {
-		idx := c.emitJump(OpJmp, line)
-		c.labelPatches = append(c.labelPatches, labelPatch{
-			instrIndex: idx,
-			labelName:  s.Target,
-		})
-	}
+	c.emitBranch(OpJmp, s.Target, s.Pos().Line)
 }
 
 func (c *Compiler) compileGosub(s *ast.GosubStatement) {
-	line := s.Pos().Line
-	target := strings.ToUpper(s.Target)
-
-	if addr, ok := c.labelAddrs[target]; ok {
-		c.emit(OpGosub, int32(addr), line)
-	} else {
-		idx := c.emitJump(OpGosub, line)
-		c.labelPatches = append(c.labelPatches, labelPatch{
-			instrIndex: idx,
-			labelName:  s.Target,
-		})
-	}
+	c.emitBranch(OpGosub, s.Target, s.Pos().Line)
 }
 
 // ---------------------------------------------------------------------------
@@ -46,21 +24,70 @@ func (c *Compiler) compileGosub(s *ast.GosubStatement) {
 
 func (c *Compiler) compileRead(s *ast.ReadStatement) {
 	line := s.Pos().Line
+	if s.IsInput {
+		c.compileInput(s)
+		return
+	}
 	for _, v := range s.Variables {
-		switch target := v.(type) {
-		case *ast.Identifier:
-			name := target.Name + target.TypeSuffix
-			idx := c.getVarIndex(name)
-			c.emit(OpRead, idx, line)
-		default:
-			c.addError("READ target must be a variable at line %d", line)
+		isStr := c.isStringTarget(v)
+		c.compileStoreTo(v, "READ", line, func() {
+			c.emit(OpRead, -1, line)
+			if !isStr {
+				c.emit(OpBuiltin, int32(builtinDataNumber), line)
+			}
+			c.emitParse(isStr, line)
+		})
+	}
+}
+
+// compileStoreTo assigns to a variable, a record field or an array element.
+// value emits the code that pushes the new value.
+func (c *Compiler) compileStoreTo(target ast.Expression, stmt string, line int, value func()) {
+	switch t := target.(type) {
+	case *ast.Identifier:
+		value()
+		c.emit(OpStore, c.getVarIndex(t.Name+t.TypeSuffix), line)
+		return
+	case *ast.FieldAccessExpression:
+		if ref, ok := c.fieldRef(t); ok {
+			for _, idx := range ref.indices {
+				c.compileExpression(idx)
+			}
+			value()
+			c.emit(ref.op(OpStore, OpStoreArray), ref.idx, line)
+			return
+		}
+	case *ast.ArrayAccess:
+		if len(t.Indices) > 0 {
+			for _, idx := range t.Indices {
+				c.compileExpression(idx)
+			}
+			value()
+			nameIdx := c.getVarIndex(t.Name + t.TypeSuffix)
+			c.markDims(nameIdx, len(t.Indices))
+			c.emit(OpStoreArray, nameIdx, line)
+			return
 		}
 	}
+	c.addError("%s target must be a variable at line %d", stmt, line)
 }
 
 func (c *Compiler) compileRestore(s *ast.RestoreStatement) {
 	line := s.Pos().Line
-	c.emit(OpRestore, -1, line)
+	if s.Target == "" {
+		c.emit(OpRestore, -1, line)
+		return
+	}
+	// DATA is global: a procedure may also use the labels of the main program.
+	idx, ok := c.dataLabels[c.labelKey(s.Target)]
+	if !ok {
+		idx, ok = c.dataLabels[labelKey("", s.Target)]
+	}
+	if !ok {
+		c.addError("undefined label %q in RESTORE at line %d", s.Target, line)
+		return
+	}
+	c.emit(OpRestore, int32(idx), line)
 }
 
 // ---------------------------------------------------------------------------
@@ -70,16 +97,40 @@ func (c *Compiler) compileRestore(s *ast.RestoreStatement) {
 func (c *Compiler) compileDim(s *ast.DimStatement) {
 	line := s.Pos().Line
 	for _, d := range s.Declarations {
-		c.compileDimDecl(d, line)
+		c.compileDimDecl(d, true, line)
 	}
 }
 
-func (c *Compiler) compileDimDecl(d ast.DimDecl, line int) {
+// compileDimDecl compiles one declaration of DIM or REDIM. keepStatic is false for
+// REDIM: a DIM does not clear a static array that exists already.
+func (c *Compiler) compileDimDecl(d ast.DimDecl, keepStatic bool, line int) {
+	name := d.Name + d.TypeSuffix
+	idx := c.getVarIndex(name)
+	c.declareType(idx, d.ElementType)
 	if len(d.Dimensions) == 0 {
 		return
 	}
+	if rec := c.recVars[idx]; rec != "" {
+		for _, f := range c.flatFields(rec) {
+			field := c.fieldIndex(strings.ToUpper(name), strings.ToUpper(f.Name))
+			c.compileDimArray(d, field, keepStatic, line)
+		}
+		return
+	}
+	c.compileDimArray(d, idx, keepStatic, line)
+}
 
+func (c *Compiler) compileDimArray(d ast.DimDecl, idx int32, keepStatic bool, line int) {
+	hasLower := c.optionBase != 0
 	for _, dim := range d.Dimensions {
+		hasLower = hasLower || dim.Lower != nil
+	}
+	for _, dim := range d.Dimensions {
+		if dim.Lower != nil {
+			c.compileExpression(dim.Lower)
+		} else if hasLower {
+			c.emit(OpPush, c.addConstant(IntVal(int64(c.optionBase))), line)
+		}
 		if dim.Upper != nil {
 			c.compileExpression(dim.Upper)
 		} else {
@@ -87,10 +138,23 @@ func (c *Compiler) compileDimDecl(d ast.DimDecl, line int) {
 		}
 	}
 
-	name := d.Name + d.TypeSuffix
-	idx := c.getVarIndex(name)
 	c.emit(OpPush, idx, line)
-	c.emit(OpDimArray, int32(len(d.Dimensions)), line)
+	op := OpDimArray
+	if c.isLocal[idx] {
+		op = OpDimArrayLocal
+	}
+	operand := int32(len(d.Dimensions))
+	if c.typeOf(idx) == '$' {
+		operand |= dimStringArray
+	}
+	// Static variables are global variables with the name "PROC:NAME".
+	if keepStatic && c.proc != nil && strings.HasPrefix(c.chunk.Constants[idx].Str, c.proc.name+":") {
+		operand |= dimKeepArray
+	}
+	if hasLower {
+		operand |= dimLower
+	}
+	c.emit(op, operand, line)
 }
 
 // ---------------------------------------------------------------------------
@@ -99,6 +163,9 @@ func (c *Compiler) compileDimDecl(d ast.DimDecl, line int) {
 
 func (c *Compiler) compileArrayAssignment(s *ast.ArrayAssignment) {
 	line := s.Pos().Line
+	if c.compileRecordCopy(s.Array, s.Value, line) {
+		return
+	}
 	name := s.Array.Name + s.Array.TypeSuffix
 	nameIdx := c.getVarIndex(name)
 
@@ -107,6 +174,7 @@ func (c *Compiler) compileArrayAssignment(s *ast.ArrayAssignment) {
 	}
 
 	c.compileExpression(s.Value)
+	c.markDims(nameIdx, len(s.Array.Indices))
 	c.emit(OpStoreArray, nameIdx, line)
 }
 
@@ -114,78 +182,24 @@ func (c *Compiler) compileArrayAssignment(s *ast.ArrayAssignment) {
 // SUB / FUNCTION / DEF FN declarations
 // ---------------------------------------------------------------------------
 
+// A forward declaration (DECLARE) has no code: collectDecls has registered it.
+
 func (c *Compiler) compileSubDecl(s *ast.SubDeclaration) {
-	name := strings.ToUpper(s.Name)
-	if s.IsForward {
-		// DECLARE SUB: register as a known function so compileArrayAccess can
-		// distinguish a SUB call from an array element access.
-		c.declaredFuncs[name] = true
-		return
+	if !s.IsForward {
+		c.compileProc(c.procs, newProc(s.Name, procSub, s.Params), s.Body, nil, s.Pos().Line)
 	}
-	line := s.Pos().Line
-
-	c.declaredFuncs[name] = true
-	skipJump := c.emitJump(OpJmp, line)
-	c.subAddrs[name] = c.currentAddr()
-
-	// Bind formal parameters: caller pushes args L-to-R, so TOS holds the
-	// last parameter.  Pop each arg R-to-L and store into its parameter var.
-	for i := len(s.Params) - 1; i >= 0; i-- {
-		paramName := strings.ToUpper(s.Params[i].Name) // Name already includes type suffix (e.g. "msg$" → "MSG$")
-		c.emit(OpStore, c.getVarIndex(paramName), line)
-	}
-
-	for _, stmt := range s.Body {
-		c.compileStatement(stmt)
-	}
-
-	// SUBs have no meaningful return value.  Push a dummy zero so that the
-	// calling LetStatement (CALL foo → LetStatement) can OpStore without
-	// underflowing the stack.
-	c.emit(OpPush, c.addConstant(IntVal(0)), line)
-	c.emit(OpRet, 0, line)
-
-	c.patchJump(skipJump)
 }
 
 func (c *Compiler) compileFunctionDecl(s *ast.FunctionDeclaration) {
-	name := strings.ToUpper(s.Name)
-	if s.IsForward {
-		// DECLARE FUNCTION: register as a known function so compileArrayAccess
-		// recognises Factorial(n) as a call rather than an array element access.
-		c.declaredFuncs[name] = true
-		return
+	if !s.IsForward {
+		p := newProc(s.Name, procFunction, s.Params)
+		p.returnType = s.ReturnType
+		c.compileProc(c.procs, p, s.Body, nil, s.Pos().Line)
 	}
-	line := s.Pos().Line
-
-	c.declaredFuncs[name] = true
-	skipJump := c.emitJump(OpJmp, line)
-	c.subAddrs[name] = c.currentAddr()
-
-	// Bind formal parameters: caller pushes args L-to-R, TOS = last param.
-	// Pop each arg R-to-L into its parameter variable.
-	for i := len(s.Params) - 1; i >= 0; i-- {
-		paramName := strings.ToUpper(s.Params[i].Name) // Name already includes type suffix
-		c.emit(OpStore, c.getVarIndex(paramName), line)
-	}
-
-	for _, stmt := range s.Body {
-		c.compileStatement(stmt)
-	}
-
-	// Load the FUNCTION's return variable (set inside the body via FnAssign or
-	// by assigning to the function name) and leave it on the stack for the caller.
-	funcVarIdx := c.getVarIndex(s.Name)
-	c.emit(OpLoad, funcVarIdx, line)
-	c.emit(OpRet, 0, line)
-
-	c.patchJump(skipJump)
 }
 
 func (c *Compiler) compileDefFn(s *ast.DefFnDeclaration) {
-	// Store the declaration for inline expansion at FnCallExpression sites.
-	// No bytecode is emitted here; the body is inlined when called.
-	c.defFnMap[strings.ToUpper(s.Name)] = s
+	c.compileProc(c.defFns, newProc(s.Name, procDefFn, s.Params), s.Body, s.SingleLineExpr, s.Pos().Line)
 }
 
 // ---------------------------------------------------------------------------
@@ -217,8 +231,18 @@ func (c *Compiler) compileExit(s *ast.ExitStatement) {
 		} else {
 			c.addError("EXIT WHILE without WHILE at line %d", line)
 		}
+	case "LOOP": // leaves the innermost DO or WHILE loop
+		for i := len(c.loopStack) - 1; i >= 0; i-- {
+			if info := &c.loopStack[i]; info.loopType != "FOR" {
+				info.breakJumps = append(info.breakJumps, c.emitJump(OpJmp, line))
+				return
+			}
+		}
+		c.addError("EXIT LOOP without a loop at line %d", line)
 	case "SUB", "FUNCTION", "DEF":
-		c.emit(OpRet, 0, line)
+		c.emitProcReturn(line)
+	default:
+		c.unsupported("EXIT "+s.ExitType, line)
 	}
 }
 
@@ -228,98 +252,38 @@ func (c *Compiler) compileExit(s *ast.ExitStatement) {
 
 func (c *Compiler) compileSwap(s *ast.SwapStatement) {
 	line := s.Pos().Line
-
-	id1, ok1 := s.Var1.(*ast.Identifier)
-	id2, ok2 := s.Var2.(*ast.Identifier)
-
-	// Fast path: both are simple scalar variables.
-	// Stack trick: push both, then store in reverse order — no temp variable needed.
-	if ok1 && ok2 {
-		name1 := id1.Name + id1.TypeSuffix
-		name2 := id2.Name + id2.TypeSuffix
-		idx1 := c.getVarIndex(name1)
-		idx2 := c.getVarIndex(name2)
-		// stack after pushes: [val1, val2]
-		// OpStore idx1 pops val2 → var1 = val2; stack: [val1]
-		// OpStore idx2 pops val1 → var2 = val1; stack: []
-		c.emit(OpLoad, idx1, line)
-		c.emit(OpLoad, idx2, line)
-		c.emit(OpStore, idx1, line)
-		c.emit(OpStore, idx2, line)
+	if rec := c.recordOf(s.Var1); rec != "" && rec == c.recordOf(s.Var2) {
+		v1, v2 := c.fixIndexes(s.Var1), c.fixIndexes(s.Var2)
+		for _, f := range c.flatFields(rec) {
+			c.compileSwap(&ast.SwapStatement{BasePos: s.BasePos,
+				Var1: &ast.FieldAccessExpression{BasePos: s.BasePos, Object: v1, Field: f.Name},
+				Var2: &ast.FieldAccessExpression{BasePos: s.BasePos, Object: v2, Field: f.Name}})
+		}
 		return
 	}
-
-	// General path: at least one operand is an array element.
-	// Strategy:
-	//   Step 1 — temp = Var1   (load Var1, store to hidden __swaptmp)
-	//   Step 2 — Var1 = Var2   (push Var1 destination indices, load Var2, StoreArray/Store)
-	//   Step 3 — Var2 = temp   (push Var2 destination indices, load __swaptmp, StoreArray/Store)
-	//
-	// For OpStoreArray the stack layout must be [idx1, idx2, …, value] — indices first,
-	// value at TOS.  We achieve this by pushing the destination indices before loading
-	// the source value (OpLoadArray pops the source indices and leaves the value at TOS).
-	aa1, isArr1 := s.Var1.(*ast.ArrayAccess)
-	aa2, isArr2 := s.Var2.(*ast.ArrayAccess)
-	if (!ok1 && !isArr1) || (!ok2 && !isArr2) {
+	ref1, ok1 := c.compileRefArg(s.Var1, line)
+	ref2, ok2 := c.compileRefArg(s.Var2, line)
+	if !ok1 || !ok2 {
 		c.addError("SWAP requires two variables at line %d", line)
 		return
 	}
+	// The stack holds [val1, val2]: store them in reverse order.
+	c.storeRef(ref1, line)
+	c.storeRef(ref2, line)
+}
 
-	tempIdx := c.getVarIndex("__swaptmp")
-
-	// Step 1: temp = Var1
-	if ok1 {
-		c.emit(OpLoad, c.getVarIndex(id1.Name+id1.TypeSuffix), line)
-	} else {
-		for _, idx := range aa1.Indices {
-			c.compileExpression(idx)
+// storeRef stores the top of the stack where a preceding compileRefArg read it.
+func (c *Compiler) storeRef(ref copyBack, line int) {
+	if len(ref.indices) > 0 {
+		// OpStoreArray needs the indexes below the value.
+		tmp := c.newTemp("val")
+		c.emit(OpStore, tmp, line)
+		for _, idx := range ref.indices {
+			c.emit(OpLoad, idx, line)
 		}
-		c.emit(OpLoadArray, c.getVarIndex(aa1.Name+aa1.TypeSuffix), line)
+		c.emit(OpLoad, tmp, line)
 	}
-	c.emit(OpStore, tempIdx, line)
-
-	// Step 2: Var1 = Var2
-	// Push destination indices for Var1 (if array), then load Var2 value, then store.
-	if isArr1 {
-		nameIdx1 := c.getVarIndex(aa1.Name + aa1.TypeSuffix)
-		for _, idx := range aa1.Indices {
-			c.compileExpression(idx) // destination indices
-		}
-		// Now load Var2 value on top of destination indices.
-		if ok2 {
-			c.emit(OpLoad, c.getVarIndex(id2.Name+id2.TypeSuffix), line)
-		} else {
-			for _, idx := range aa2.Indices {
-				c.compileExpression(idx)
-			}
-			c.emit(OpLoadArray, c.getVarIndex(aa2.Name+aa2.TypeSuffix), line)
-		}
-		c.emit(OpStoreArray, nameIdx1, line)
-	} else {
-		// Var1 is a simple identifier.
-		if ok2 {
-			c.emit(OpLoad, c.getVarIndex(id2.Name+id2.TypeSuffix), line)
-		} else {
-			for _, idx := range aa2.Indices {
-				c.compileExpression(idx)
-			}
-			c.emit(OpLoadArray, c.getVarIndex(aa2.Name+aa2.TypeSuffix), line)
-		}
-		c.emit(OpStore, c.getVarIndex(id1.Name+id1.TypeSuffix), line)
-	}
-
-	// Step 3: Var2 = temp
-	if isArr2 {
-		nameIdx2 := c.getVarIndex(aa2.Name + aa2.TypeSuffix)
-		for _, idx := range aa2.Indices {
-			c.compileExpression(idx)
-		}
-		c.emit(OpLoad, tempIdx, line)
-		c.emit(OpStoreArray, nameIdx2, line)
-	} else {
-		c.emit(OpLoad, tempIdx, line)
-		c.emit(OpStore, c.getVarIndex(id2.Name+id2.TypeSuffix), line)
-	}
+	c.emit(ref.op, ref.target, line)
 }
 
 // ---------------------------------------------------------------------------
@@ -327,99 +291,64 @@ func (c *Compiler) compileSwap(s *ast.SwapStatement) {
 // ---------------------------------------------------------------------------
 
 func (c *Compiler) compileIncr(s *ast.IncrStatement) {
-	line := s.Pos().Line
-	id, ok := s.Variable.(*ast.Identifier)
-	if !ok {
-		c.addError("INCR requires a variable at line %d", line)
-		return
-	}
-	name := id.Name + id.TypeSuffix
-	idx := c.getVarIndex(name)
-
-	c.emit(OpLoad, idx, line)
-	if s.Amount != nil {
-		c.compileExpression(s.Amount)
-	} else {
-		c.emit(OpPush, c.addConstant(IntVal(1)), line)
-	}
-	c.emit(OpAdd, 0, line)
-	c.emit(OpStore, idx, line)
+	c.compileIncrDecr("INCR", OpAdd, s.Variable, s.Amount, s.Pos().Line)
 }
 
 func (c *Compiler) compileDecr(s *ast.DecrStatement) {
-	line := s.Pos().Line
-	id, ok := s.Variable.(*ast.Identifier)
+	c.compileIncrDecr("DECR", OpSub, s.Variable, s.Amount, s.Pos().Line)
+}
+
+func (c *Compiler) compileIncrDecr(stmt string, op Opcode, target, amount ast.Expression, line int) {
+	ref, ok := c.compileRefArg(target, line)
 	if !ok {
-		c.addError("DECR requires a variable at line %d", line)
+		c.addError("%s requires a variable at line %d", stmt, line)
 		return
 	}
-	name := id.Name + id.TypeSuffix
-	idx := c.getVarIndex(name)
-
-	c.emit(OpLoad, idx, line)
-	if s.Amount != nil {
-		c.compileExpression(s.Amount)
+	if amount != nil {
+		c.compileExpression(amount)
 	} else {
 		c.emit(OpPush, c.addConstant(IntVal(1)), line)
 	}
-	c.emit(OpSub, 0, line)
-	c.emit(OpStore, idx, line)
+	c.emit(op, 0, line)
+	c.storeRef(ref, line)
 }
 
-// compileOnComputedBranch emits a conditional jump chain for ON expr GOTO/GOSUB.
+// compileOnComputedBranch emits a jump chain for ON expr GOTO/GOSUB:
 //
-// Stack layout during the chain:
-//   - Before each iteration: [index]  (the original index value)
-//   - Dup → [index, dup_index]
-//   - Push(i) → [index, dup_index, literal_i]
-//   - OpEq → consumes dup_index and literal_i, pushes bool → [index, bool]
-//   - OpJmpFalse(skip) → POPS bool.  False → jump to skip, stack: [index]
-//                                     True  → fall through, stack: [index]
-//   - Equal path (fall through): branch to target. Stack [index] is left for
-//     GOTO (never reached) or GOSUB (returned to, [index] still there).
-//   - skip: next iteration starts with [index] on stack.
-// After all iterations: OpPop discards [index].
+//	[__on = expr, rounded]
+//	OpLoad __on; OpPush i; OpEq      ← for each target i = 1, 2, ...
+//	OpJmpFalse → next
+//	branch to target i
+//	OpJmp → end                      ← reached after the RETURN of a GOSUB
+//	<next:> ...
+//	<end:>
+//
+// The value is in a hidden variable and not on the stack, so a GOTO leaves
+// nothing behind.
 func (c *Compiler) compileOnComputedBranch(expr ast.Expression, targets []string, branchOp Opcode, line int) {
 	if len(targets) == 0 {
 		return // no labels — nothing to do
 	}
 
-	// Push and truncate the index to an integer.
 	c.compileExpression(expr)
-	c.emit(OpToInt, 0, line)
+	c.emit(OpConvert, '%', line)
+	c.emit(OpBuiltin, int32(builtinOnIndex), line)
+	tmp := c.newTemp("on")
+	c.emit(OpStore, tmp, line)
 
+	var ends []int
 	for i, label := range targets {
-		idx := i + 1 // ON GOTO is 1-based
-		target := strings.ToUpper(label)
-
-		// Dup index so we can compare; OpEq will consume the dup copy.
-		c.emit(OpDup, 0, line)
-		// Push the 1-based position to compare against.
-		valIdx := c.addConstant(IntVal(int64(idx)))
-		c.emit(OpPush, valIdx, line)
-		// OpEq: pops dup_index and literal_i, pushes bool. Stack: [index, bool]
+		c.emit(OpLoad, tmp, line)
+		c.emit(OpPush, c.addConstant(IntVal(int64(i+1))), line)
 		c.emit(OpEq, 0, line)
-		// OpJmpFalse: POPS the bool. If false, jump past the branch.
-		// If true, fall through to the branch. Stack after jump/fall: [index]
-		skipIdx := c.emitJump(OpJmpFalse, line)
-		// Equal path — the index is still on stack but we do not pop it here:
-		// - For GOTO: we jump away; stack cleanup is not needed (program jumps).
-		// - For GOSUB: we call the sub and return. The [index] remains on stack
-		//   so the loop can continue after return.
-		// However, for GOTO the leftover [index] is harmless (program branches away).
-		// For GOSUB we intentionally leave [index] for the loop to use after return.
-		if addr, ok := c.labelAddrs[target]; ok {
-			c.emit(branchOp, int32(addr), line)
-		} else {
-			patchIdx := c.emitJump(branchOp, line)
-			c.labelPatches = append(c.labelPatches, labelPatch{
-				instrIndex: patchIdx,
-				labelName:  label,
-			})
+		next := c.emitJump(OpJmpFalse, line)
+		c.emitBranch(branchOp, label, line)
+		if branchOp == OpGosub {
+			ends = append(ends, c.emitJump(OpJmp, line))
 		}
-		// Patch the skip jump to land here (beginning of next iteration).
-		c.patchJump(skipIdx)
+		c.patchJump(next)
 	}
-	// No match (or GOSUB returned): pop the index and fall through.
-	c.emit(OpPop, 0, line)
+	for _, j := range ends {
+		c.patchJump(j)
+	}
 }

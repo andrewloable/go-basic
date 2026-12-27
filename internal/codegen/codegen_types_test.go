@@ -204,7 +204,8 @@ func TestGoTypeForBuiltin(t *testing.T) {
 		{"LEN", "int"},
 		{"INSTR", "int"},
 		{"ASC", "int"},
-		{"PEEK", "int"},
+		{"PEEK", "float64"}, // rt.Peek returns a float64
+		{"SGN", "int"},
 		// int16-returning
 		{"CINT", "int16"},
 		{"CVI", "int16"},
@@ -295,15 +296,15 @@ func TestGoTypeForExprGroupExpr(t *testing.T) {
 
 func TestGoTypeForExprBinaryExpr(t *testing.T) {
 	gen := New()
-	// int16 + int32 → int32 (widened)
+	// int16 + int32 → int, so that the sum cannot wrap around
 	expr := &ast.BinaryExpr{
 		Operator: "+",
 		Left:     &ast.NumberLiteral{Value: 1, NumType: ast.NumInt},
 		Right:    &ast.NumberLiteral{Value: 2, NumType: ast.NumLong},
 	}
 	got := gen.goTypeForExpr(expr)
-	if got != "int32" {
-		t.Errorf("goTypeForExpr(int16+int32) = %q, want int32", got)
+	if got != "int" {
+		t.Errorf("goTypeForExpr(int16+int32) = %q, want int", got)
 	}
 }
 
@@ -346,38 +347,34 @@ func TestGoTypeForExprFieldAccess(t *testing.T) {
 	}
 }
 
-func TestToBoolExprAlreadyBool(t *testing.T) {
-	gen := New()
-
+func TestToBoolExprFromNode(t *testing.T) {
+	x := &ast.Identifier{Name: "x"}
+	one := &ast.NumberLiteral{Value: 1}
+	bin := func(op string) *ast.BinaryExpr {
+		return &ast.BinaryExpr{Operator: op, Left: x, Right: one}
+	}
 	cases := []struct {
-		expr string
+		expr ast.Expression
 		want string
 	}{
-		{"(x == 0)", "(x == 0)"},
-		{"(x != y)", "(x != y)"},
-		{"(a <= b)", "(a <= b)"},
-		{"(a >= b)", "(a >= b)"},
-		{"(p && q)", "(p && q)"},
-		{"(p || q)", "(p || q)"},
-		{"!(x)", "!(x)"},
-		{"true", "true"},
-		{"false", "false"},
-		{"(a < b)", "(a < b)"},
-		{"(a > b)", "(a > b)"},
+		{bin("="), "(x == 1)"},
+		{bin("<>"), "(x != 1)"},
+		{bin("><"), "(x != 1)"},
+		{bin("<"), "(x < 1)"},
+		{bin(">"), "(x > 1)"},
+		{bin("<="), "(x <= 1)"},
+		{bin("=<"), "(x <= 1)"},
+		{bin(">="), "(x >= 1)"},
+		{bin("=>"), "(x >= 1)"},
+		{&ast.GroupExpr{Inner: bin("<")}, "(x < 1)"},
+		{x, "(x) != 0"},
+		{&ast.GroupExpr{Inner: x}, "(x) != 0"},
+		{bin("AND"), "((int(rt.ToInt32(float64(x))) & int(1))) != 0"},
+		{&ast.UnaryExpr{Operator: "NOT", Operand: bin("=")}, "((^int(rt.BoolInt((x == 1))))) != 0"},
 	}
 	for _, tc := range cases {
-		got := gen.toBoolExpr(tc.expr)
-		if got != tc.want {
-			t.Errorf("toBoolExpr(%q) = %q, want %q", tc.expr, got, tc.want)
+		if got := New().toBoolExprFromNode(tc.expr); got != tc.want {
+			t.Errorf("toBoolExprFromNode = %q, want %q", got, tc.want)
 		}
-	}
-}
-
-func TestToBoolExprNumeric(t *testing.T) {
-	gen := New()
-	// A plain numeric expression should be wrapped in != 0
-	got := gen.toBoolExpr("x")
-	if got != "(x) != 0" {
-		t.Errorf("toBoolExpr(x) = %q, want '(x) != 0'", got)
 	}
 }

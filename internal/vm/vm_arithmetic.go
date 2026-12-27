@@ -1,8 +1,9 @@
 package vm
 
 import (
-	"math"
 	"strings"
+
+	"github.com/loabletech/go-basic/internal/runtime"
 )
 
 // ---------------------------------------------------------------------------
@@ -56,29 +57,29 @@ func (vm *VM) execDiv() error {
 func (vm *VM) execIDiv() error {
 	b := vm.pop()
 	a := vm.pop()
-	bi := b.asInt()
+	bi := b.toLong()
 	if bi == 0 {
 		return vm.runtimeError("division by zero")
 	}
-	vm.push(IntVal(a.asInt() / bi))
+	vm.push(IntVal(a.toLong() / bi))
 	return nil
 }
 
 func (vm *VM) execMod() error {
 	b := vm.pop()
 	a := vm.pop()
-	bi := b.asInt()
+	bi := b.toLong()
 	if bi == 0 {
 		return vm.runtimeError("division by zero (MOD)")
 	}
-	vm.push(IntVal(a.asInt() % bi))
+	vm.push(IntVal(a.toLong() % bi))
 	return nil
 }
 
 func (vm *VM) execPow() {
 	b := vm.pop()
 	a := vm.pop()
-	vm.push(FloatVal(math.Pow(a.asFloat(), b.asFloat())))
+	vm.push(FloatVal(runtime.Pow(a.asFloat(), b.asFloat())))
 }
 
 func (vm *VM) execNeg() {
@@ -137,36 +138,36 @@ func (vm *VM) execGe() {
 func (vm *VM) execAnd() {
 	b := vm.pop()
 	a := vm.pop()
-	vm.push(IntVal(a.asInt() & b.asInt()))
+	vm.push(IntVal(a.toLong() & b.toLong()))
 }
 
 func (vm *VM) execOr() {
 	b := vm.pop()
 	a := vm.pop()
-	vm.push(IntVal(a.asInt() | b.asInt()))
+	vm.push(IntVal(a.toLong() | b.toLong()))
 }
 
 func (vm *VM) execXor() {
 	b := vm.pop()
 	a := vm.pop()
-	vm.push(IntVal(a.asInt() ^ b.asInt()))
+	vm.push(IntVal(a.toLong() ^ b.toLong()))
 }
 
 func (vm *VM) execNot() {
 	a := vm.pop()
-	vm.push(IntVal(^a.asInt()))
+	vm.push(IntVal(^a.toLong()))
 }
 
 func (vm *VM) execEqv() {
 	b := vm.pop()
 	a := vm.pop()
-	vm.push(IntVal(^(a.asInt() ^ b.asInt())))
+	vm.push(IntVal(^(a.toLong() ^ b.toLong())))
 }
 
 func (vm *VM) execImp() {
 	b := vm.pop()
 	a := vm.pop()
-	vm.push(IntVal((^a.asInt()) | b.asInt()))
+	vm.push(IntVal((^a.toLong()) | b.toLong()))
 }
 
 // ---------------------------------------------------------------------------

@@ -80,6 +80,24 @@ type Parser struct {
 	// curRaw and peekRaw hold the literals of curToken and peekToken as they
 	// are written in the source. Unquoted DATA words are text, not names.
 	curRaw, peekRaw string
+
+	// pendingNext is the number of outer FOR loops that an already consumed
+	// NEXT list (NEXT J, I) still closes.
+	pendingNext int
+
+	// openBlocks holds the token that closes each open block, innermost last:
+	// NEXT, WEND, LOOP, or the keyword after END.
+	openBlocks []lexer.TokenType
+
+	namedConsts map[string]int64 // %NAME constants by upper-case name
+	metaIfs     []metaIf         // open $IF blocks, innermost last
+	inMetaCond  bool             // parsing the condition of $IF or $ELSEIF
+	dynamic     bool             // $DYNAMIC is active
+
+	recs recordNames // variables of a TYPE, see records.go
+
+	defaultSuffix map[ast.Position]bool // names that lose their suffix, see names.go
+	injected      []lexer.Token         // tokens to read before the next one of l
 }
 
 // New creates a new Parser for the given lexer.
@@ -94,7 +112,9 @@ type Parser struct {
 // After New() returns, the parser is ready to inspect the first real token
 // via p.curToken without any special-casing in ParseProgram.
 func New(l *lexer.Lexer) *Parser {
-	p := &Parser{l: l, spelling: make(map[string]string)}
+	p := &Parser{l: l, spelling: make(map[string]string), namedConsts: make(map[string]int64)}
+	p.recs = scanRecords(*l)
+	p.defaultSuffix = scanDefaultSuffixes(*l)
 	// Prime the two-token window: call nextToken twice so both curToken and
 	// peekToken hold real tokens before ParseProgram starts.
 	p.nextToken()
@@ -133,14 +153,18 @@ func (p *Parser) ParseProgram() *ast.Program {
 			p.nextToken()
 			continue
 		}
-		stmt := p.parseStatement()
+		stmt := p.parseWholeStatement()
 		if stmt != nil {
 			program.Statements = append(program.Statements, stmt)
 		}
+		p.rejectPendingNext()
 		// Consume EOL or colon (multi-statement separator)
 		for p.curToken.Type == lexer.TOKEN_EOL || p.curToken.Type == lexer.TOKEN_COLON {
 			p.nextToken()
 		}
+	}
+	for _, m := range p.metaIfs {
+		p.addErrorAt(m.pos, "$IF without $ENDIF")
 	}
 
 	return program
@@ -160,19 +184,31 @@ func (p *Parser) ParseProgram() *ast.Program {
 // proportional to the window size (two tokens), not the input size.
 func (p *Parser) nextToken() {
 	p.curToken, p.curRaw = p.peekToken, p.peekRaw
-	p.peekToken = p.l.NextToken()
+	if len(p.injected) > 0 {
+		p.peekToken, p.injected = p.injected[0], p.injected[1:]
+	} else {
+		p.peekToken = p.l.NextToken()
+	}
 	p.peekRaw = p.peekToken.Literal
 	if t := p.peekToken.Type; t == lexer.TOKEN_IDENTIFIER || t == lexer.TOKEN_LABEL {
 		// The type suffix is not part of the key, because some rules drop it
 		// (TYPE fields, FN names). It stays in the literal: A% and A$ differ.
 		base := strings.TrimRight(p.peekRaw, "%&!#$")
-		key := strings.ToUpper(base)
-		if first, ok := p.spelling[key]; ok {
-			p.peekToken.Literal = first + p.peekRaw[len(base):]
-		} else {
-			p.spelling[key] = base
+		p.peekToken.Literal = p.spell(base)
+		if !p.defaultSuffix[ast.Position{Line: p.peekToken.Line, Column: p.peekToken.Column}] {
+			p.peekToken.Literal += p.peekRaw[len(base):]
 		}
 	}
+}
+
+// spell returns the first spelling of a name without type suffix.
+func (p *Parser) spell(name string) string {
+	key := strings.ToUpper(name)
+	if first, ok := p.spelling[key]; ok {
+		return first
+	}
+	p.spelling[key] = name
+	return name
 }
 
 // curTokenIs checks if the current token has the given type.
@@ -221,6 +257,11 @@ func (p *Parser) addError(format string, args ...interface{}) {
 	p.errors = append(p.errors, fmt.Sprintf("%d:%d: %s", p.curToken.Line, p.curToken.Column, msg))
 }
 
+// addErrorAt records a parse error at an earlier position.
+func (p *Parser) addErrorAt(pos ast.Position, format string, args ...interface{}) {
+	p.errors = append(p.errors, fmt.Sprintf("%d:%d: %s", pos.Line, pos.Column, fmt.Sprintf(format, args...)))
+}
+
 // curPos returns the current token's position as an AST position.
 func (p *Parser) curPos() ast.Position {
 	return ast.Position{Line: p.curToken.Line, Column: p.curToken.Column}
@@ -244,9 +285,26 @@ func (p *Parser) curPos() ast.Position {
 // away tokens) until it finds solid ground. More sophisticated recovery
 // strategies (like Fischer-LeBlanc) exist but are rarely worth the complexity
 // cost for compiler projects.
+//
+// It also stops at ELSE and at a comment, see atStatementEnd().
 func (p *Parser) skipToEndOfLine() {
-	for p.curToken.Type != lexer.TOKEN_EOL && p.curToken.Type != lexer.TOKEN_EOF &&
-		p.curToken.Type != lexer.TOKEN_COLON {
+	for !p.atStatementEnd() {
 		p.nextToken()
 	}
+}
+
+// atStatementEnd reports whether the current token ends a statement: the end
+// of the line or file, a colon, a comment, or the ELSE of a single-line IF.
+// Every statement with optional arguments must use it to detect "no more
+// arguments". (DATA is the exception, see atDataEnd.)
+func (p *Parser) atStatementEnd() bool {
+	return isStatementEnd(p.curToken.Type)
+}
+
+func isStatementEnd(t lexer.TokenType) bool {
+	switch t {
+	case lexer.TOKEN_EOL, lexer.TOKEN_EOF, lexer.TOKEN_COLON, lexer.TOKEN_COMMENT, lexer.TOKEN_ELSE:
+		return true
+	}
+	return false
 }

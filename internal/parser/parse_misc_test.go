@@ -103,6 +103,17 @@ func TestRegressionLineInputPrompt(t *testing.T) {
 	expectNoErrors(t, errs)
 }
 
+// A comma after the prompt suppresses the question mark.
+func TestParseInputNoQuestion(t *testing.T) {
+	for src, want := range map[string]bool{`INPUT "N"; A`: false, `INPUT "N", A`: true, `INPUT A, B`: false} {
+		prog, errs := parse(src)
+		expectNoErrors(t, errs)
+		if got := getStmt[*ast.ReadStatement](t, prog, 0).NoQuestion; got != want {
+			t.Errorf("%s: NoQuestion = %v, want %v", src, got, want)
+		}
+	}
+}
+
 func TestParseInputWithPrompt(t *testing.T) {
 	prog, errs := parse(`INPUT "Enter name: "; name$`)
 	expectNoErrors(t, errs)
@@ -695,24 +706,24 @@ func TestParseViewPrint(t *testing.T) {
 }
 
 // ===========================================================================
-// WINDOW and PALETTE (stub statements)
+// WINDOW and PALETTE
 // ===========================================================================
 
 func TestParseWindowStatement(t *testing.T) {
 	prog, errs := parse("WINDOW (0,0)-(640,480)")
 	expectNoErrors(t, errs)
-	s := getStmt[*ast.RemStatement](t, prog, 0)
-	if s.Text != "WINDOW" {
-		t.Errorf("expected Text='WINDOW', got %q", s.Text)
+	s := getStmt[*ast.WindowStatement](t, prog, 0)
+	if s.X1 == nil || s.Y1 == nil || s.X2 == nil || s.Y2 == nil || s.IsScreen {
+		t.Errorf("WINDOW: got %+v", s)
 	}
 }
 
 func TestParseWindowStatementNoArgs(t *testing.T) {
 	prog, errs := parse("WINDOW")
 	expectNoErrors(t, errs)
-	s := getStmt[*ast.RemStatement](t, prog, 0)
-	if s.Text != "WINDOW" {
-		t.Errorf("expected Text='WINDOW', got %q", s.Text)
+	s := getStmt[*ast.WindowStatement](t, prog, 0)
+	if s.X1 != nil {
+		t.Errorf("plain WINDOW: got %+v", s)
 	}
 }
 
@@ -788,20 +799,20 @@ func TestParseLineNumber(t *testing.T) {
 func TestParseDelayStatement(t *testing.T) {
 	prog, errs := parse("DELAY 1.5")
 	expectNoErrors(t, errs)
-	s := getStmt[*ast.LetStatement](t, prog, 0)
-	if s.Name == nil || s.Name.Name != "DELAY" {
-		t.Errorf("expected DELAY name, got %v", s.Name)
+	s := getStmt[*ast.DelayStatement](t, prog, 0)
+	if s.IsSleep {
+		t.Error("DELAY parsed as SLEEP")
 	}
-	if s.Value == nil {
-		t.Error("expected Value expression")
+	if s.Seconds == nil {
+		t.Error("expected Seconds expression")
 	}
 }
 
 func TestParseDelayStatementInt(t *testing.T) {
 	prog, errs := parse("DELAY 2")
 	expectNoErrors(t, errs)
-	s := getStmt[*ast.LetStatement](t, prog, 0)
-	if s.Name.Name != "DELAY" {
-		t.Errorf("expected DELAY name, got %q", s.Name.Name)
+	s := getStmt[*ast.DelayStatement](t, prog, 0)
+	if s.Seconds == nil {
+		t.Error("expected Seconds expression")
 	}
 }

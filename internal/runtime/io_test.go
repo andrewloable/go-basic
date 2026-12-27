@@ -1,92 +1,9 @@
 package runtime
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
-
-// ---------------------------------------------------------------------------
-// PrintZone
-// ---------------------------------------------------------------------------
-
-func TestPrintZone(t *testing.T) {
-	tests := []struct {
-		name      string
-		col       int
-		value     string
-		wantOut   string
-		wantNewCol int
-	}{
-		{
-			name:       "start of line",
-			col:        0,
-			value:      "Hello",
-			wantOut:    strings.Repeat(" ", 14) + "Hello",
-			wantNewCol: 14 + 5,
-		},
-		{
-			name:       "mid zone",
-			col:        5,
-			value:      "X",
-			wantOut:    strings.Repeat(" ", 9) + "X",
-			wantNewCol: 14 + 1,
-		},
-		{
-			name:       "at zone boundary",
-			col:        14,
-			value:      "AB",
-			wantOut:    strings.Repeat(" ", 14) + "AB",
-			wantNewCol: 28 + 2,
-		},
-		{
-			name:       "empty value",
-			col:        0,
-			value:      "",
-			wantOut:    strings.Repeat(" ", 14),
-			wantNewCol: 14,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			out, newCol := PrintZone(tt.col, tt.value)
-			if out != tt.wantOut {
-				t.Errorf("PrintZone(%d, %q) output = %q, want %q", tt.col, tt.value, out, tt.wantOut)
-			}
-			if newCol != tt.wantNewCol {
-				t.Errorf("PrintZone(%d, %q) newCol = %d, want %d", tt.col, tt.value, newCol, tt.wantNewCol)
-			}
-		})
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Tab
-// ---------------------------------------------------------------------------
-
-func TestTab(t *testing.T) {
-	tests := []struct {
-		name      string
-		currentCol int
-		targetCol  int
-		want       string
-	}{
-		{"move forward", 1, 10, strings.Repeat(" ", 9)},
-		{"already at target", 10, 10, "\n" + strings.Repeat(" ", 9)},
-		{"past target wraps", 15, 10, "\n" + strings.Repeat(" ", 9)},
-		{"target 1", 1, 1, "\n"},
-		{"target < 1 clamped", 5, 0, "\n"},
-		{"from col 1 to col 5", 1, 5, "    "},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := Tab(tt.currentCol, tt.targetCol)
-			if got != tt.want {
-				t.Errorf("Tab(%d, %d) = %q, want %q", tt.currentCol, tt.targetCol, got, tt.want)
-			}
-		})
-	}
-}
 
 // ---------------------------------------------------------------------------
 // Spc
@@ -158,7 +75,7 @@ func TestFormatNumberScientific(t *testing.T) {
 		value  float64
 		want   string
 	}{
-		{"basic scientific", "##.##^^^^", 1234.5, "12.35E+02"},
+		{"basic scientific", "##.##^^^^", 1234.5, " 1.23E+03"},
 		{"zero scientific", "#.##^^^^", 0, "0.00E+00"},
 	}
 	for _, tt := range tests {
@@ -522,81 +439,6 @@ func TestBasicToAnsiBgAllCases(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// InputPrompt, NewScanner, InputSplitLine — stdin mocking
-// ---------------------------------------------------------------------------
-
-func TestInputPromptReadsLine(t *testing.T) {
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("os.Pipe: %v", err)
-	}
-	w.WriteString("hello world\n")
-	w.Close()
-	oldStdin := os.Stdin
-	os.Stdin = r
-	defer func() {
-		os.Stdin = oldStdin
-		r.Close()
-	}()
-
-	got := InputPrompt("")
-	if got != "hello world" {
-		t.Errorf("InputPrompt() = %q, want %q", got, "hello world")
-	}
-}
-
-func TestInputPromptEOF(t *testing.T) {
-	// On EOF, InputPrompt returns whatever was read (possibly empty).
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("os.Pipe: %v", err)
-	}
-	w.WriteString("partial")
-	w.Close()
-	oldStdin := os.Stdin
-	os.Stdin = r
-	defer func() {
-		os.Stdin = oldStdin
-		r.Close()
-	}()
-
-	got := InputPrompt("Enter: ")
-	if got != "partial" {
-		t.Errorf("InputPrompt EOF = %q, want %q", got, "partial")
-	}
-}
-
-func TestNewScannerReturnsBufioScanner(t *testing.T) {
-	s := NewScanner()
-	if s == nil {
-		t.Fatal("NewScanner() returned nil")
-	}
-}
-
-func TestInputSplitLine(t *testing.T) {
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("os.Pipe: %v", err)
-	}
-	w.WriteString("  1, 2 , 3\n")
-	w.Close()
-	oldStdin := os.Stdin
-	os.Stdin = r
-	defer func() {
-		os.Stdin = oldStdin
-		r.Close()
-	}()
-
-	parts := InputSplitLine()
-	if len(parts) != 3 {
-		t.Fatalf("InputSplitLine() = %v, want 3 parts", parts)
-	}
-	if parts[0] != "1" || parts[1] != "2" || parts[2] != "3" {
-		t.Errorf("InputSplitLine() = %v, want [1 2 3]", parts)
-	}
-}
-
 func TestPrintUsingEmpty(t *testing.T) {
 	result := PrintUsing("##", []interface{}{})
 	if result != "" {
@@ -849,12 +691,12 @@ func checkUsing(t *testing.T, cases []usingCase) {
 
 func TestUsingScientificCarry(t *testing.T) {
 	checkUsing(t, []usingCase{
-		{"#.#^^^^", 9.99, "1.0E+01"},
-		{"##.##^^^^", 1234, "12.34E+02"},
-		{"##.#^^^^", 99.99, "10.0E+01"},
-		{"##^^^^", 999, "10E+02"},
-		{"#.#^^^^", 0.0999, "1.0E-01"},
-		{"#.##^^^^", 1000, "1.00E+03"},
+		{"#.#^^^^", 9.99, "0.1E+02"},
+		{"##.##^^^^", 1234, " 1.23E+03"},
+		{"##.#^^^^", 99.99, " 1.0E+02"},
+		{"##^^^^", 999, " 1E+03"},
+		{"#.#^^^^", 0.0999, "0.1E+00"},
+		{"#.##^^^^", 1000, "0.10E+04"},
 	})
 }
 

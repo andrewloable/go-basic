@@ -172,10 +172,6 @@ type CodeGenerator struct {
 
 	// inDefFn is true while emitting the body of a multi-line DEF FN.
 	inDefFn bool
-	// defFnReturnType is the Go return type of the DEF FN currently being emitted.
-	defFnReturnType string
-	// defFnName is the BASIC name of the DEF FN currently being emitted (e.g. "FNFactorial#").
-	defFnName string
 
 	// hoistedVars collects variable declarations to hoist to the top of main()
 	// to avoid goto-over-declaration errors in Go. Each entry is {mangledName, goType}.
@@ -196,17 +192,27 @@ type CodeGenerator struct {
 	packageVars []hoistedVar
 	// packageVarSet tracks which mangled names have been added to packageVars.
 	packageVarSet map[string]bool
+	// loops holds the enclosing loops of the statement being emitted, innermost last.
+	loops []loopCtx
 	// inSubOrFunc is true while emitting the body of a SUB or FUNCTION.
 	inSubOrFunc bool
+	// funcRetVar is the Go result variable of the FUNCTION or multi-line DEF FN
+	// being emitted, or "". funcRetType is its Go type and curFuncName the BASIC
+	// name of the function, e.g. "FIB%".
+	funcRetVar  string
+	funcRetType string
+	curFuncName string
 
 	// arrayDims tracks the number of dimensions for each array (by mangled name).
 	// Used by emitArrayAccess and emitArrayAssignment to emit the correct
 	// number of index brackets for multi-dimensional arrays.
 	arrayDims map[string]int
 
-	// onErrorLabel holds the most recently set ON ERROR GOTO target label
-	// (mangled). Used by ERROR statement codegen to emit a goto.
-	onErrorLabel string
+	// handlers describes the ON ERROR GOTO handlers of the program; nil if there
+	// are none. trapping is true while statements are emitted whose errors go to
+	// a handler. See emit_onerror.go.
+	handlers *handlerSet
+	trapping bool
 
 	// subFuncNames holds the upper-cased names of all SUB and FUNCTION
 	// declarations in the program.  Used by collectMainVariables to skip
@@ -217,15 +223,40 @@ type CodeGenerator struct {
 	// emit them at package level and skip them during main() body emission.
 	constNames map[string]bool
 
-	// fieldDefs tracks FIELD definitions per file number expression.
-	// After a GET statement, codegen emits fm.GetFieldValue() calls to
-	// populate the local variables from the file buffer.
-	fieldDefs []fieldDef
+	// procParams and procBody belong to the SUB or FUNCTION being emitted; nil
+	// in the main program. findDecl looks up declared types in them.
+	procParams []ast.Parameter
+	procBody   []ast.Statement
 
 	// paramsByRef maps mangled parameter names to true when the parameter
 	// should be passed by reference (pointer) because it is assigned to
 	// inside the SUB/FUNCTION body and not marked BYVAL.
 	paramsByRef map[string]bool
+	// byRef holds the paramsByRef of every SUB and FUNCTION, by upper-cased name.
+	byRef map[string]map[string]bool
+
+	// arrays and scalars describe how the program uses each mangled name; see
+	// variables.go.
+	arrays  map[string]*arrayUse
+	scalars map[string]bool
+	// autoArrays are the arrays of the current Go function that need the
+	// implicit bounds 0 to 10.
+	autoArrays []autoArray
+	// sharedBounds and localBounds describe the bounds of the package-level
+	// arrays and of the arrays of the current Go function; see bounds.go.
+	sharedBounds, localBounds map[string]*arrayBounds
+	// passBounds is true if a DIM or REDIM has a lower bound other than 0.
+	passBounds bool
+	// mainOnly holds the package-level variables that a SUB or FUNCTION sees
+	// only if it names them in SHARED.
+	mainOnly map[string]bool
+	// procShared and procLocal hold the names in the SHARED and LOCAL
+	// statements of the procedure being emitted.
+	procShared, procLocal map[string]bool
+	// procStatic tells for the names in STATIC (true) and LOCAL (false)
+	// statements of the procedure whether they keep their value between calls.
+	// The entry "" is for all other variables: SUB name STATIC.
+	procStatic map[string]bool
 
 	// gosubs holds the GOSUB closures of the Go function being emitted.
 	gosubs *gosubScope
@@ -238,13 +269,6 @@ type CodeGenerator struct {
 type hoistedVar struct {
 	name string // mangled Go name
 	typ  string // Go type (e.g. "float32", "string")
-}
-
-// fieldDef records a FIELD variable mapping for post-GET buffer reads.
-type fieldDef struct {
-	fileNum   string // emitted file number expression (e.g. "1")
-	fieldName string // BASIC field name (e.g. "Rone")
-	varName   string // mangled Go variable name (e.g. "Rone_str")
 }
 
 // New creates a fresh CodeGenerator ready for use.
@@ -263,6 +287,9 @@ func New() *CodeGenerator {
 		subFuncNames:     make(map[string]bool),
 		constNames:       make(map[string]bool),
 		paramsByRef:      make(map[string]bool),
+		arrays:           make(map[string]*arrayUse),
+		scalars:          make(map[string]bool),
+		mainOnly:         make(map[string]bool),
 	}
 }
 
@@ -305,10 +332,6 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 	// Pre-pass: collect labels & DATA values.
 	g.collectLabelsAndData(program.Statements)
 
-	// Pre-pass: collect SHARED variables from SUB/FUNCTION bodies.
-	// These will be emitted as package-level var declarations.
-	g.collectSharedVars(program.Statements)
-
 	// Pre-pass: collect all SUB/FUNCTION names so collectMainVariables can
 	// skip hoisting variables that shadow SUB/FUNCTION names.
 	for _, stmt := range program.Statements {
@@ -338,9 +361,20 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 		}
 	}
 
+	// Pre-pass: find the names that are used as arrays and as scalars.
+	g.collectUsage(program)
+	g.collectByRef(program)
+
+	// Pre-pass: collect SHARED variables from SUB/FUNCTION bodies.
+	// These will be emitted as package-level var declarations.
+	g.collectSharedVars(program.Statements)
+
 	// Pre-pass: collect top-level CONST statements and DIM SHARED variables.
 	// These are accessible from SUB/FUNCTION bodies, so they must be package-level.
 	g.collectConstants(program.Statements)
+	g.collectDefFnGlobals(program.Statements)
+	g.collectSharedBounds()
+	g.collectLocalBounds(nil, program.Statements)
 
 	// Pre-populate declared map for shared/package-level variables so they
 	// are not re-declared inside main().
@@ -371,6 +405,7 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 
 	// ---- Emit main body into g.buf ----
 	g.indent = 1
+	g.collectHandlers(program.Statements)
 	g.emitBody(program.Statements)
 	if g.err != nil {
 		return "", g.err
@@ -439,11 +474,18 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 	if g.needErrState {
 		out.WriteString("var errState = rt.NewErrorState()\n")
 	}
+	out.WriteString(g.handlerDecls())
 	if g.needFileManager {
 		out.WriteString("var fm = rt.NewFileManager()\n")
 	}
 	if g.needRng || g.needErrState || g.needFileManager {
 		out.WriteString("\n")
+	}
+
+	// The DATA pool is also shared: READ and RESTORE may stand in a procedure.
+	if hasData {
+		g.emitDataPoolInit(&out)
+		out.WriteString("var dataIdx int\n\n")
 	}
 
 	// main function — delegates to rt.RunMain so the main OS thread is
@@ -459,15 +501,6 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 		out.WriteString("\tdefer fm.FileCloseAll()\n")
 	}
 
-	// Declare DATA pool if needed.
-	if hasData {
-		out.WriteString("\tvar dataPool []interface{}\n")
-		out.WriteString("\t_ = dataPool\n")
-		g.emitDataPoolInit(&out)
-		out.WriteString("\tdataIdx := 0\n")
-		out.WriteString("\t_ = dataIdx\n")
-	}
-
 	// Emit hoisted variable declarations (goto-over-declaration fix).
 	if len(g.hoistedVars) > 0 {
 		out.WriteString("\t// Hoisted variable declarations (avoids goto-over-declaration errors).\n")
@@ -481,7 +514,8 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 		out.WriteString("\n")
 	}
 
-	out.Write(g.buf.Bytes())
+	out.WriteString(g.autoArrayCode(false))
+	out.Write(g.bodyCode())
 	out.WriteString("}\n")
 
 	// Append SUB/FUNCTION declarations.
@@ -594,14 +628,10 @@ func (g *CodeGenerator) collectMainVariables(stmts []ast.Statement) {
 			// Such LetStatements are actually CALL-style invocations parsed as
 			// assignments; hoisting them as int16 vars would shadow the function.
 			if g.subFuncNames[strings.ToUpper(s.Name.Name)] {
-				// But still hoist any identifier arguments in the call.
+				// But still hoist the variables in the arguments of the call.
 				if fc, ok := s.Value.(*ast.FunctionCall); ok {
 					for _, arg := range fc.Args {
-						if ident, ok := arg.(*ast.Identifier); ok {
-							argName := mangleName(ident.Name + ident.TypeSuffix)
-							argT := g.goTypeForIdent(ident.Name + ident.TypeSuffix)
-							g.addHoistedVar(argName, argT)
-						}
+						g.collectExprVars(arg)
 					}
 				}
 				break
@@ -620,18 +650,16 @@ func (g *CodeGenerator) collectMainVariables(stmts []ast.Statement) {
 
 		case *ast.DimStatement:
 			for _, d := range s.Declarations {
-				name := mangleName(d.Name + d.TypeSuffix)
-				if len(d.Dimensions) == 0 {
-					goT := g.goTypeForDecl(d)
-					g.addHoistedVar(name, goT)
-				} else if len(d.Dimensions) == 1 {
-					goT := g.goTypeForDecl(d)
-					g.addHoistedVar(name, "[]"+goT)
-				} else {
-					goT := g.goTypeForDecl(d)
-					g.addHoistedVar(name, "[]"+goT)
+				g.addHoistedVar(g.declName(d), g.goTypeForDim(d))
+			}
+		case *ast.RedimStatement:
+			for _, d := range s.Declarations {
+				if len(d.Dimensions) > 0 {
+					g.addHoistedVar(g.declName(d), g.goTypeForDim(d))
 				}
 			}
+		case *ast.ScopeStatement:
+			g.hoistScopeDecls(s, stmts)
 
 		case *ast.ReadStatement:
 			for _, v := range s.Variables {
@@ -639,6 +667,8 @@ func (g *CodeGenerator) collectMainVariables(stmts []ast.Statement) {
 					name := mangleName(ident.Name + ident.TypeSuffix)
 					goT := g.goTypeForIdent(ident.Name + ident.TypeSuffix)
 					g.addHoistedVar(name, goT)
+				} else {
+					g.collectExprVars(v) // variables in an array index
 				}
 			}
 
@@ -651,12 +681,37 @@ func (g *CodeGenerator) collectMainVariables(stmts []ast.Statement) {
 				}
 			}
 
+		case *ast.MidAssignStatement:
+			g.collectExprVars(s.Target)
+			g.collectExprVars(s.Start)
+			g.collectExprVars(s.Length)
+			g.collectExprVars(s.Value)
+
+		case *ast.DelayStatement:
+			g.collectExprVars(s.Seconds)
+
 		case *ast.FieldStatement:
+			g.collectExprVars(s.FileNum)
 			for _, f := range s.Fields {
-				name := mangleName(f.VarName)
-				goT := g.goTypeForIdent(f.VarName)
-				g.addHoistedVar(name, goT)
+				g.collectExprVars(f.Length)
+				g.collectExprVars(targetOr(f.Target, f.VarName))
 			}
+
+		case *ast.LsetStatement:
+			g.collectExprVars(targetOr(s.Target, s.Variable))
+			g.collectExprVars(s.Value)
+		case *ast.RsetStatement:
+			g.collectExprVars(targetOr(s.Target, s.Variable))
+			g.collectExprVars(s.Value)
+
+		case *ast.GetStatement:
+			g.collectExprVars(s.FileNum)
+			g.collectExprVars(s.RecordOrPos)
+			g.collectExprVars(s.Variable)
+		case *ast.PutStatement:
+			g.collectExprVars(s.FileNum)
+			g.collectExprVars(s.RecordOrPos)
+			g.collectExprVars(s.Variable)
 
 		case *ast.IfStatement:
 			g.collectExprVars(s.Condition)
@@ -673,6 +728,7 @@ func (g *CodeGenerator) collectMainVariables(stmts []ast.Statement) {
 			for _, c := range s.Cases {
 				g.collectMainVariables(c.Body)
 			}
+			g.collectMainVariables(s.ElseBlock)
 			// DefFnDeclaration: do NOT recurse — the body's "FNName = expr" assignment
 		// is scoped to the generated Go function, not to main(). Recursing would
 		// hoist "FNName" as a float variable and shadow the function.
@@ -694,8 +750,7 @@ func (g *CodeGenerator) collectExprVars(expr ast.Expression) {
 			return
 		}
 		// Skip known builtins
-		switch strings.ToUpper(e.Name + e.TypeSuffix) {
-		case "RND", "TIMER", "INKEY$", "DATE$", "TIME$", "ERR", "ERL", "ERADR":
+		if isBuiltinIdent(upper) {
 			return
 		}
 		name := mangleName(e.Name + e.TypeSuffix)
@@ -709,8 +764,10 @@ func (g *CodeGenerator) collectExprVars(expr ast.Expression) {
 	case *ast.GroupExpr:
 		g.collectExprVars(e.Inner)
 	case *ast.FunctionCall:
-		for _, arg := range e.Args {
-			g.collectExprVars(arg)
+		for i, arg := range e.Args {
+			if i > 0 || !isBoundsFunc(e.Name) { // LBOUND(A): an array
+				g.collectExprVars(arg)
+			}
 		}
 	case *ast.ArrayAccess:
 		for _, idx := range e.Indices {
@@ -746,14 +803,9 @@ func (g *CodeGenerator) collectSharedFromBody(body []ast.Statement) {
 		if !ok || scope.Modifier != "SHARED" {
 			continue
 		}
-		for _, v := range scope.Variables {
-			name := mangleName(v)
-			goT := g.goTypeForIdent(v)
-			g.sharedVars[name] = true
-			if !g.packageVarSet[name] {
-				g.packageVarSet[name] = true
-				g.packageVars = append(g.packageVars, hoistedVar{name: name, typ: goT})
-			}
+		for i := range scope.Variables {
+			g.addSharedVar(scope, i)
+			g.mainOnly[g.scopeName(scope, i)] = true
 		}
 	}
 }
@@ -767,19 +819,17 @@ func (g *CodeGenerator) collectConstants(stmts []ast.Statement) {
 		case *ast.ConstStatement:
 			name := mangleName(s.Name)
 			g.constNames[name] = true
-			goT := g.goTypeForIdent(s.Name)
-			g.addPackageVar(name, goT)
+			g.addPackageVar(name, g.constType(s))
+		case *ast.ScopeStatement:
+			if s.IsShared {
+				for i := range s.Variables {
+					g.addSharedVar(s, i)
+				}
+			}
 		case *ast.DimStatement:
 			if s.IsShared {
 				for _, d := range s.Declarations {
-					name := mangleName(d.Name + d.TypeSuffix)
-					goT := g.goTypeForDecl(d)
-					if len(d.Dimensions) > 0 {
-						slicePrefix := strings.Repeat("[]", len(d.Dimensions))
-						g.addPackageVar(name, slicePrefix+goT)
-					} else {
-						g.addPackageVar(name, goT)
-					}
+					g.addPackageVar(g.declName(d), g.goTypeForDim(d))
 				}
 			}
 		}
@@ -788,6 +838,7 @@ func (g *CodeGenerator) collectConstants(stmts []ast.Statement) {
 
 // addPackageVar records a variable for package-level emission, avoiding duplicates.
 func (g *CodeGenerator) addPackageVar(name, goType string) {
+	delete(g.mainOnly, name)
 	if !g.packageVarSet[name] {
 		g.packageVarSet[name] = true
 		g.packageVars = append(g.packageVars, hoistedVar{name: name, typ: goType})
@@ -795,103 +846,10 @@ func (g *CodeGenerator) addPackageVar(name, goType string) {
 	}
 }
 
-// findAssignedParams scans a SUB/FUNCTION body for parameters that are
-// assigned to (via LetStatement or ArrayAssignment). Only non-BYVAL params
-// that are written to need pointer semantics. Returns a set of mangled
-// parameter names that should use by-reference (pointer) passing.
-func (g *CodeGenerator) findAssignedParams(body []ast.Statement, params []ast.Parameter) map[string]bool {
-	// Build a set of non-BYVAL param mangled names for quick lookup.
-	paramNames := make(map[string]bool, len(params))
-	for _, p := range params {
-		if p.IsByVal || p.IsArray {
-			continue
-		}
-		paramNames[mangleName(p.Name)] = true
-	}
-	if len(paramNames) == 0 {
-		return nil
-	}
-	assigned := make(map[string]bool)
-	g.scanAssignedParams(body, paramNames, assigned)
-	return assigned
-}
-
-// scanAssignedParams recursively scans statements for assignments to
-// parameter names, populating the assigned set.
-func (g *CodeGenerator) scanAssignedParams(stmts []ast.Statement, paramNames, assigned map[string]bool) {
-	for _, stmt := range stmts {
-		switch s := stmt.(type) {
-		case *ast.LetStatement:
-			name := mangleName(s.Name.Name + s.Name.TypeSuffix)
-			if paramNames[name] {
-				assigned[name] = true
-			}
-		case *ast.ArrayAssignment:
-			name := mangleName(s.Array.Name + s.Array.TypeSuffix)
-			if paramNames[name] {
-				assigned[name] = true
-			}
-		case *ast.IncrStatement:
-			if id, ok := s.Variable.(*ast.Identifier); ok {
-				name := mangleName(id.Name + id.TypeSuffix)
-				if paramNames[name] {
-					assigned[name] = true
-				}
-			}
-		case *ast.DecrStatement:
-			if id, ok := s.Variable.(*ast.Identifier); ok {
-				name := mangleName(id.Name + id.TypeSuffix)
-				if paramNames[name] {
-					assigned[name] = true
-				}
-			}
-		case *ast.SwapStatement:
-			if id, ok := s.Var1.(*ast.Identifier); ok {
-				name := mangleName(id.Name + id.TypeSuffix)
-				if paramNames[name] {
-					assigned[name] = true
-				}
-			}
-			if id, ok := s.Var2.(*ast.Identifier); ok {
-				name := mangleName(id.Name + id.TypeSuffix)
-				if paramNames[name] {
-					assigned[name] = true
-				}
-			}
-		case *ast.ReadStatement:
-			for _, v := range s.Variables {
-				if id, ok := v.(*ast.Identifier); ok {
-					name := mangleName(id.Name + id.TypeSuffix)
-					if paramNames[name] {
-						assigned[name] = true
-					}
-				}
-			}
-		// Recurse into nested blocks.
-		case *ast.IfStatement:
-			g.scanAssignedParams(s.ThenBlock, paramNames, assigned)
-			for _, clause := range s.ElseIfClauses {
-				g.scanAssignedParams(clause.Body, paramNames, assigned)
-			}
-			g.scanAssignedParams(s.ElseBlock, paramNames, assigned)
-		case *ast.ForStatement:
-			g.scanAssignedParams(s.Body, paramNames, assigned)
-		case *ast.WhileStatement:
-			g.scanAssignedParams(s.Body, paramNames, assigned)
-		case *ast.DoLoopStatement:
-			g.scanAssignedParams(s.Body, paramNames, assigned)
-		case *ast.SelectCaseStatement:
-			for _, c := range s.Cases {
-				g.scanAssignedParams(c.Body, paramNames, assigned)
-			}
-		}
-	}
-}
-
 // addHoistedVar records a variable for hoisting, avoiding duplicates.
 // Variables that are already package-level (SHARED) are skipped.
 func (g *CodeGenerator) addHoistedVar(name, goType string) {
-	if g.sharedVars[name] {
+	if g.sharedVars[name] && !g.hidden(name) {
 		return // already declared at package level
 	}
 	if !g.hoistedSet[name] {
@@ -950,9 +908,9 @@ func (g *CodeGenerator) funcWriteLinef(indent int, format string, args ...any) {
 // ---------------------------------------------------------------------------
 
 func (g *CodeGenerator) emitDataPoolInit(out *bytes.Buffer) {
-	out.WriteString("\tdataPool = []interface{}{\n")
+	out.WriteString("var dataPool = []interface{}{\n")
 	for _, expr := range g.dataPool {
-		out.WriteString("\t\t")
+		out.WriteString("\t")
 		switch e := expr.(type) {
 		case *ast.NumberLiteral:
 			out.WriteString(formatGoNumber(e))
@@ -963,5 +921,5 @@ func (g *CodeGenerator) emitDataPoolInit(out *bytes.Buffer) {
 		}
 		out.WriteString(",\n")
 	}
-	out.WriteString("\t}\n")
+	out.WriteString("}\n")
 }

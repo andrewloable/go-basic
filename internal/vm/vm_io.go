@@ -1,35 +1,47 @@
 package vm
 
-import (
-	"github.com/loabletech/go-basic/internal/runtime"
-)
+import "github.com/loabletech/go-basic/internal/runtime"
 
 // ---------------------------------------------------------------------------
 // I/O opcode handlers
 // ---------------------------------------------------------------------------
 
-func (vm *VM) execPrint() {
-	v := vm.pop()
-	vm.printStr(v.asString())
+// Kinds of PRINT items.
+const (
+	printValue = iota
+	printTab   // TAB(n)
+	printSpc   // SPC(n)
+)
+
+func printItem(p *runtime.Printer, kind byte, v Value) {
+	switch kind {
+	case printTab:
+		p.Tab(int(v.asInt()))
+	case printSpc:
+		p.Spc(int(v.asInt()))
+	default:
+		p.Item(v.printable())
+	}
 }
 
 func (vm *VM) execPrintNewline() {
-	vm.printStr("\n")
+	vm.out.Newline()
 }
 
 func (vm *VM) execPrintTab() {
-	vm.printStr("\t")
+	vm.out.Comma()
 }
 
 func (vm *VM) execPrintSemicolon() {
 	// No-op spacer — prevents newline in PRINT but doesn't emit output.
 }
 
-func (vm *VM) execInput(inst Instruction) {
-	prompt := ""
-	if inst.Operand >= 0 && int(inst.Operand) < len(vm.chunk.Constants) {
-		prompt = vm.chunk.Constants[inst.Operand].Str
+// execInput reads a whole line (LINE INPUT).
+func (vm *VM) execInput(inst Instruction) error {
+	line, err := vm.readLine(inst.Operand)
+	if err != nil {
+		return err
 	}
-	line := runtime.InputPrompt(prompt)
 	vm.push(StringVal(line))
+	return nil
 }

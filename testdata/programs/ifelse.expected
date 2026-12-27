@@ -24,17 +24,23 @@ func basicMain() {
 	// Test IF/THEN/ELSE constructs
 	x = float32(15)
 	if (x > 20) {
-		fmt.Println("x is greater than 20")
+		rt.Out.Item("x is greater than 20")
+		rt.Out.Newline()
 	} else if (x > 10) {
-		fmt.Println("x is greater than 10")
+		rt.Out.Item("x is greater than 10")
+		rt.Out.Newline()
 	} else if (x > 5) {
-		fmt.Println("x is greater than 5")
+		rt.Out.Item("x is greater than 5")
+		rt.Out.Newline()
 	} else {
-		fmt.Println("x is 5 or less")
+		rt.Out.Item("x is 5 or less")
+		rt.Out.Newline()
 	}
 	//  Single-line IF
 	if (x == 15) {
-		fmt.Println("x is exactly 15")
+		rt.Out.Item("x is exactly 15")
+		rt.Out.Newline()
 	}
+	rt.RestoreTerminal()
 	os.Exit(0)
 }

@@ -17,8 +17,8 @@ func TestPrintNoArgs(t *testing.T) {
 		&ast.PrintStatement{},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "fmt.Println()") {
-		t.Errorf("expected fmt.Println(), got:\n%s", out)
+	if !strings.Contains(out, "rt.Out.Newline()") {
+		t.Errorf("expected rt.Out.Newline(), got:\n%s", out)
 	}
 }
 
@@ -32,8 +32,8 @@ func TestPrintWithString(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, `fmt.Println("Hello, World!")`) {
-		t.Errorf("expected fmt.Println with string, got:\n%s", out)
+	if !strings.Contains(out, `rt.Out.Item("Hello, World!")`) {
+		t.Errorf("expected rt.Out.Item with string, got:\n%s", out)
 	}
 }
 
@@ -48,8 +48,8 @@ func TestPrintTrailingSemicolon(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "fmt.Print(") {
-		t.Errorf("expected fmt.Print (no newline), got:\n%s", out)
+	if !strings.Contains(out, "rt.Out.Item(") || strings.Contains(out, "Newline()") {
+		t.Errorf("expected rt.Out.Item without Newline, got:\n%s", out)
 	}
 }
 
@@ -250,8 +250,8 @@ func TestEmitInputFromStdin(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "Scan") || !strings.Contains(out, "Enter value") {
-		t.Errorf("expected Scan and prompt in output, got:\n%s", out)
+	if !strings.Contains(out, `rt.InputSplitLine("Enter value: ? ", x)`) {
+		t.Errorf("expected InputSplitLine and prompt in output, got:\n%s", out)
 	}
 }
 
@@ -264,8 +264,8 @@ func TestEmitInputFromStdinNoPrompt(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "scanner_") {
-		t.Errorf("INPUT no prompt: expected scanner_ in output, got:\n%s", out)
+	if !strings.Contains(out, `rt.InputSplitLine("? ", x)`) {
+		t.Errorf("INPUT no prompt: expected InputSplitLine in output, got:\n%s", out)
 	}
 	if strings.Contains(out, `fmt.Print("`) {
 		t.Errorf("INPUT no prompt: should NOT have fmt.Print prompt, got:\n%s", out)
@@ -281,8 +281,8 @@ func TestEmitInputFromStdinStringVar(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "scanner_.Text()") {
-		t.Errorf("INPUT string var: expected scanner_.Text() in output, got:\n%s", out)
+	if !strings.Contains(out, "rt.StoreInput(&name_str, parts_[0])") {
+		t.Errorf("INPUT string var: expected StoreInput in output, got:\n%s", out)
 	}
 }
 
@@ -316,11 +316,11 @@ func TestEmitInputFromStdinLineInput(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "scanner_") {
-		t.Errorf("LINE INPUT: expected scanner_ in output, got:\n%s", out)
+	if !strings.Contains(out, `rt.InputPrompt("")`) {
+		t.Errorf("LINE INPUT: expected InputPrompt in output, got:\n%s", out)
 	}
-	if !strings.Contains(out, "scanner_.Text()") {
-		t.Errorf("LINE INPUT: expected scanner_.Text() in output, got:\n%s", out)
+	if !strings.Contains(out, "line_str = line_") {
+		t.Errorf("LINE INPUT: expected the assignment in output, got:\n%s", out)
 	}
 }
 
@@ -369,8 +369,8 @@ func TestEmitPrintComma(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "PrintZone") {
-		t.Errorf("PRINT with comma: expected 'PrintZone' in output, got:\n%s", out)
+	if !strings.Contains(out, "rt.Out.Comma()") {
+		t.Errorf("PRINT with comma: expected 'rt.Out.Comma()' in output, got:\n%s", out)
 	}
 }
 
@@ -386,11 +386,11 @@ func TestEmitPrintCommaTrailingSep(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "PrintZone") {
-		t.Errorf("PRINT comma trailing sep: expected 'PrintZone' in output, got:\n%s", out)
+	if !strings.Contains(out, "rt.Out.Comma()") {
+		t.Errorf("PRINT comma trailing sep: expected 'rt.Out.Comma()' in output, got:\n%s", out)
 	}
-	if !strings.Contains(out, "fmt.Print(out_)") {
-		t.Errorf("PRINT comma trailing sep: expected 'fmt.Print(out_)' in output, got:\n%s", out)
+	if strings.Contains(out, "Newline()") {
+		t.Errorf("PRINT comma trailing sep: unexpected Newline() in output, got:\n%s", out)
 	}
 }
 
@@ -406,8 +406,8 @@ func TestEmitPrintMultipleNoSep(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "fmt.Println(") {
-		t.Errorf("PRINT multiple no trailing sep: expected 'fmt.Println(' in output, got:\n%s", out)
+	if !strings.Contains(out, "rt.Out.Newline()") {
+		t.Errorf("PRINT multiple no trailing sep: expected 'rt.Out.Newline()' in output, got:\n%s", out)
 	}
 }
 
@@ -423,8 +423,8 @@ func TestEmitPrintMultipleTrailingSep(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "fmt.Print(") {
-		t.Errorf("PRINT multiple trailing sep: expected 'fmt.Print(' in output, got:\n%s", out)
+	if !strings.Contains(out, "rt.Out.Item(2)") || strings.Contains(out, "Newline()") {
+		t.Errorf("PRINT multiple trailing sep: expected the items without 'Newline()' in output, got:\n%s", out)
 	}
 }
 
@@ -463,8 +463,8 @@ func TestEmitStatementBeep(t *testing.T) {
 func TestEmitStatementCls(t *testing.T) {
 	stmts := []ast.Statement{&ast.ClsStatement{}}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "rt.Cls(0)") {
-		t.Errorf("CLS: expected rt.Cls(0) in output, got:\n%s", out)
+	if !strings.Contains(out, "rt.Cls(-1)") {
+		t.Errorf("CLS: expected rt.Cls(-1) in output, got:\n%s", out)
 	}
 }
 
@@ -628,11 +628,16 @@ func TestEmitStatementResumeEmpty(t *testing.T) {
 
 func TestEmitStatementResumeLabel(t *testing.T) {
 	stmts := []ast.Statement{
+		&ast.LabelStatement{Name: "recoverPoint"},
+		&ast.OnErrorGotoStatement{Target: "h"},
+		&ast.ErrorStatement{Code: &ast.NumberLiteral{Value: 5, OriginalText: "5"}},
+		&ast.EndStatement{},
+		&ast.LabelStatement{Name: "h"},
 		&ast.ResumeStatement{Type: "recoverPoint"},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "goto") {
-		t.Errorf("RESUME label: expected 'goto' in output, got:\n%s", out)
+	if !strings.Contains(out, "case 1: goto label_recoverPoint") {
+		t.Errorf("RESUME label: expected a jump to the label in output, got:\n%s", out)
 	}
 }
 

@@ -12,22 +12,20 @@ var _ = fmt.Sprintf
 var _ = os.Exit
 var _ = rt.Abs
 
+var dataPool = []interface{}{
+	10,
+	20,
+	30,
+	40,
+	50,
+}
+var dataIdx int
+
 func main() {
 	rt.RunMain(basicMain)
 }
 
 func basicMain() {
-	var dataPool []interface{}
-	_ = dataPool
-	dataPool = []interface{}{
-		10,
-		20,
-		30,
-		40,
-		50,
-	}
-	dataIdx := 0
-	_ = dataIdx
 	// Hoisted variable declarations (avoids goto-over-declaration errors).
 	var i float32
 	var x float32
@@ -36,26 +34,29 @@ func basicMain() {
 
 	// Test DATA/READ/RESTORE
 	// DATA (values collected into dataPool)
-	fmt.Println("Reading data:")
+	rt.Out.Item("Reading data:")
+	rt.Out.Newline()
 	{
 		end_0 := float32(5)
 		step_0 := float32(1)
 		for i = float32(1); (step_0 > 0 && i <= end_0) || (step_0 < 0 && i >= end_0) || (step_0 == 0); i += step_0 {
-			{ v_ := dataPool[dataIdx]; dataIdx++; switch tv_ := v_.(type) { case float64: x = float32(tv_); case int: x = float32(float64(tv_)); case string: x = float32(rt.Val(tv_)); default: _ = tv_ } }
-			fmt.Print(x)
+			{ v_ := rt.NextData(dataPool, &dataIdx); switch tv_ := v_.(type) { case float64: x = float32(tv_); case int: x = float32(float64(tv_)); case string: x = float32(rt.DataNumber(tv_)); default: _ = tv_ } }
+			rt.Out.Item(x)
 		}
 	}
-	fmt.Println()
+	rt.Out.Newline()
 	dataIdx = 0 // RESTORE
-	fmt.Println("After RESTORE:")
+	rt.Out.Item("After RESTORE:")
+	rt.Out.Newline()
 	{
 		end_1 := float32(3)
 		step_1 := float32(1)
 		for i = float32(1); (step_1 > 0 && i <= end_1) || (step_1 < 0 && i >= end_1) || (step_1 == 0); i += step_1 {
-			{ v_ := dataPool[dataIdx]; dataIdx++; switch tv_ := v_.(type) { case float64: x = float32(tv_); case int: x = float32(float64(tv_)); case string: x = float32(rt.Val(tv_)); default: _ = tv_ } }
-			fmt.Print(x)
+			{ v_ := rt.NextData(dataPool, &dataIdx); switch tv_ := v_.(type) { case float64: x = float32(tv_); case int: x = float32(float64(tv_)); case string: x = float32(rt.DataNumber(tv_)); default: _ = tv_ } }
+			rt.Out.Item(x)
 		}
 	}
-	fmt.Println()
+	rt.Out.Newline()
+	rt.RestoreTerminal()
 	os.Exit(0)
 }

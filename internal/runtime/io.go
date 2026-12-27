@@ -3,7 +3,7 @@
 // # Compiler Design Note: BASIC's I/O Model
 //
 // Turbo BASIC provides a rich set of console I/O statements that are more
-// powerful than Go's fmt.Println:
+// powerful than Go's fmt.Println. PRINT itself is in print.go.
 //
 //   - PRINT — outputs values separated by commas (zone tabs) or semicolons.
 //   - PRINT USING — formats output using a mini format language.
@@ -25,8 +25,8 @@
 //   - "\033[2J\033[H"   — clear screen and home cursor (CLS)
 //   - "\033[fg;bgm"     — set SGR colour attributes (COLOR)
 //
-// The code generator emits fmt.Print(rt.AnsiLocate(r, c)) etc., so the
-// runtime returns strings and the generated code decides when to write them.
+// The generated code calls Locate, SetColor and Cls, which write these sequences
+// to standard output.
 //
 // # PRINT USING Format Language
 //
@@ -53,38 +53,11 @@
 package runtime
 
 import (
-	"bufio"
 	"fmt"
 	"math"
-	"os"
+	"strconv"
 	"strings"
 )
-
-// zoneWidth is the number of characters per PRINT zone (comma-separated values).
-const zoneWidth = 14
-
-// PrintZone formats a value into the next 14-character print zone.
-//
-// BASIC's PRINT statement separates values with commas or semicolons:
-//   - Semicolon: no gap — values appear immediately adjacent.
-//   - Comma: jump to the next 14-character tab stop (zone).
-//
-// This function handles the comma case. col is the current 0-based column;
-// the function advances to the next multiple of zoneWidth and returns the
-// padded string plus the new column position. The generated code tracks the
-// column itself and passes it to each PrintZone call.
-func PrintZone(col int, value string) (output string, newCol int) {
-	// Advance to the next zone boundary.
-	zone := col / zoneWidth
-	targetCol := zone * zoneWidth
-	if targetCol <= col {
-		targetCol += zoneWidth
-	}
-	padding := targetCol - col
-	out := strings.Repeat(" ", padding) + value
-	newCol = targetCol + len(value)
-	return out, newCol
-}
 
 // PrintUsing formats a value using a BASIC PRINT USING format string.
 // Format characters for numbers:
@@ -109,6 +82,9 @@ func PrintZone(col int, value string) (output string, newCol int) {
 // The format string may contain multiple fields that are reused cyclically if there are
 // more values than fields. Returns the formatted string.
 func PrintUsing(format string, values []interface{}) string {
+	if format == "" {
+		Raise(5)
+	}
 	if len(values) == 0 {
 		return ""
 	}
@@ -125,7 +101,7 @@ func PrintUsing(format string, values []interface{}) string {
 	var fields []int // indices into segments that are format fields
 
 	i := 0
-	fmtRunes := format
+	fmtRunes := format // bytes, not runes: a BASIC character is one byte
 
 	for i < len(fmtRunes) {
 		ch := fmtRunes[i]
@@ -133,7 +109,7 @@ func PrintUsing(format string, values []interface{}) string {
 		// Check for underscore (literal escape).
 		if ch == '_' {
 			if i+1 < len(fmtRunes) {
-				segments = append(segments, segment{isField: false, text: string(fmtRunes[i+1])})
+				segments = append(segments, segment{isField: false, text: fmtRunes[i+1 : i+2]})
 				i += 2
 			} else {
 				segments = append(segments, segment{isField: false, text: "_"})
@@ -190,7 +166,7 @@ func PrintUsing(format string, values []interface{}) string {
 				fields = append(fields, idx)
 			} else {
 				// Not a valid numeric field; treat the first character as literal.
-				segments = append(segments, segment{isField: false, text: string(fmtRunes[fieldStart])})
+				segments = append(segments, segment{isField: false, text: fmtRunes[fieldStart : fieldStart+1]})
 				i = fieldStart + 1
 			}
 			continue
@@ -200,7 +176,7 @@ func PrintUsing(format string, values []interface{}) string {
 		// '-' is a trailing sign indicator only. Treat as literal.
 
 		// Everything else is literal text.
-		segments = append(segments, segment{isField: false, text: string(ch)})
+		segments = append(segments, segment{isField: false, text: fmtRunes[i : i+1]})
 		i++
 	}
 
@@ -631,94 +607,70 @@ func FormatNumber(format string, value float64) string {
 }
 
 // formatScientific formats a number in scientific notation for PRINT USING with ^^^^.
+// Without a sign character in the format, the first digit position is for the sign.
 func formatScientific(absVal float64, negative bool, intDigits, decDigits int,
 	hasDecimal, leadingPlus, trailingPlus, trailingMinus, floatingDollar, asteriskDollar bool) string {
 
-	// Total digit positions before the exponent.
-	totalDigits := intDigits
+	width := intDigits
 	if hasDecimal {
-		totalDigits += decDigits
+		width += 1 + decDigits
+	}
+	// digits is the number of digits before the decimal point.
+	digits := intDigits
+	if !leadingPlus && !trailingPlus && !trailingMinus && digits > 0 {
+		digits--
+	}
+	if digits+decDigits == 0 {
+		digits = 1
 	}
 
-	// Format in scientific notation with the right number of significant digits.
-	// BASIC scientific notation: d.ddd^^^^  where ^^^^ becomes E+nn
-	sigDigits := totalDigits
-	if sigDigits < 1 {
-		sigDigits = 1
+	// Let strconv round to all digits of the field: d.ddde±dd.
+	mantissa, power, _ := strings.Cut(strconv.FormatFloat(absVal, 'e', digits+decDigits-1, 64), "e")
+	mantissa = strings.Replace(mantissa, ".", "", 1)
+	exp, _ := strconv.Atoi(power)
+	if absVal != 0 {
+		exp -= digits - 1
+	}
+	text := strings.TrimLeft(mantissa[:digits], "0")
+	if text == "" {
+		text = "0"
+	}
+	if hasDecimal {
+		text += "." + mantissa[digits:]
 	}
 
-	var expStr string
-	if absVal == 0 {
-		expStr = fmt.Sprintf("%.*fE+00", sigDigits-1, 0.0)
-	} else {
-		exp := int(math.Floor(math.Log10(absVal)))
-		mantissa := absVal / math.Pow(10, float64(exp))
-		// Adjust so we have intDigits digits before the decimal.
-		if intDigits > 1 {
-			mantissa = mantissa * math.Pow(10, float64(intDigits-1))
-			exp = exp - (intDigits - 1)
-		}
-		// Round mantissa.
-		if hasDecimal {
-			factor := math.Pow(10, float64(decDigits))
-			mantissa = math.Round(mantissa*factor) / factor
-		} else {
-			mantissa = math.Round(mantissa)
-		}
-		// Rounding can carry into one more digit (9.99 -> 10.0).
-		if mantissa >= math.Pow(10, math.Max(float64(intDigits), 1)) {
-			mantissa /= 10
-			exp++
-		}
-
-		sign := "+"
-		absExp := exp
-		if exp < 0 {
-			sign = "-"
-			absExp = -exp
-		}
-		if hasDecimal {
-			expStr = fmt.Sprintf("%.*f", decDigits, mantissa)
-		} else {
-			expStr = fmt.Sprintf("%.0f", mantissa)
-		}
-		expStr = fmt.Sprintf("%sE%s%02d", expStr, sign, absExp)
+	sign := ""
+	if leadingPlus {
+		sign = "+"
+		width++
+	}
+	if negative && !trailingPlus && !trailingMinus {
+		sign = "-"
+	}
+	// The zero before the decimal point is dropped when there is no room for it.
+	if len(sign)+len(text) > width && decDigits > 0 {
+		text = strings.TrimPrefix(text, "0")
 	}
 
 	var result strings.Builder
-
-	// Leading sign.
-	if leadingPlus {
-		if negative {
-			result.WriteByte('-')
-		} else {
-			result.WriteByte('+')
-		}
-	} else if negative {
-		result.WriteByte('-')
+	if len(sign)+len(text) > width {
+		result.WriteByte('%')
 	}
-
+	result.WriteString(Spc(width - len(sign) - len(text)))
+	result.WriteString(sign)
 	if floatingDollar || asteriskDollar {
 		result.WriteByte('$')
 	}
+	fmt.Fprintf(&result, "%sE%+03d", text, exp)
 
-	result.WriteString(expStr)
-
-	// Trailing sign.
-	if trailingPlus {
-		if negative {
-			result.WriteByte('-')
-		} else {
-			result.WriteByte('+')
-		}
-	} else if trailingMinus {
-		if negative {
-			result.WriteByte('-')
-		} else {
-			result.WriteByte(' ')
-		}
+	switch {
+	case (trailingPlus || trailingMinus) && negative:
+		result.WriteByte('-')
+	case trailingPlus:
+		result.WriteByte('+')
+	case trailingMinus:
+		result.WriteByte(' ')
 	}
-
 	return result.String()
 }
 
@@ -775,20 +727,6 @@ func FormatString(format string, value string) string {
 	}
 }
 
-// Tab returns spaces needed to move to column n (1-based).
-// currentCol is the current 1-based column. targetCol is the desired 1-based column.
-// If already past targetCol, moves to targetCol on the next line (returns newline + spaces).
-func Tab(currentCol, targetCol int) string {
-	if targetCol < 1 {
-		targetCol = 1
-	}
-	if currentCol < targetCol {
-		return strings.Repeat(" ", targetCol-currentCol)
-	}
-	// Already at or past the target column; go to next line.
-	return "\n" + strings.Repeat(" ", targetCol-1)
-}
-
 // Spc returns a string of n spaces.
 func Spc(n int) string {
 	if n < 0 {
@@ -797,85 +735,31 @@ func Spc(n int) string {
 	return strings.Repeat(" ", n)
 }
 
-// InputPrompt displays a prompt to stdout and reads one line from stdin.
-// BASIC: INPUT "prompt"; var — the runtime prints the prompt then waits.
-// The returned string is the raw line with the trailing newline stripped; the
-// generated code then converts it to the variable's target type.
-func InputPrompt(prompt string) string {
-	fmt.Print(prompt)
-	if IsGraphicsWindowOpen() {
-		return GraphicsReadLine()
-	}
-	reader := bufio.NewReader(os.Stdin)
-	line, err := reader.ReadString('\n')
-	if err != nil {
-		return strings.TrimRight(line, "\r\n")
-	}
-	return strings.TrimRight(line, "\r\n")
-}
-
-// InputScanner is an interface that provides Scan/Text methods for INPUT.
-// When the graphics window is open, a GraphicsLineScanner is used instead
-// of bufio.Scanner so that keyboard input comes from the Ebitengine key buffer.
-type InputScanner interface {
-	Scan() bool
-	Text() string
-}
-
-// GraphicsLineScanner reads one line from the Ebitengine key buffer.
-type GraphicsLineScanner struct {
-	line string
-}
-
-func (s *GraphicsLineScanner) Scan() bool {
-	s.line = GraphicsReadLine()
-	return true
-}
-
-func (s *GraphicsLineScanner) Text() string {
-	return s.line
-}
-
-// NewScanner creates a scanner for INPUT/LINE INPUT statements.
-// When the graphics window is open, returns a GraphicsLineScanner that reads
-// from the Ebitengine key buffer. Otherwise returns a bufio.Scanner for stdin.
-func NewScanner() InputScanner {
-	if IsGraphicsWindowOpen() {
-		return &GraphicsLineScanner{}
-	}
-	return bufio.NewScanner(os.Stdin)
-}
-
-// InputSplitLine reads one line from stdin and splits it on commas.
-//
-// BASIC's INPUT statement accepts multiple variables on a single line:
-//
-//	INPUT a, b, c
-//
-// The user types "1, 2, 3" and BASIC assigns each comma-delimited token to the
-// corresponding variable. The generated code calls InputSplitLine() once and
-// then indexes the returned slice — one element per variable in the INPUT list.
-func InputSplitLine() []string {
-	var line string
-	if IsGraphicsWindowOpen() {
-		line = GraphicsReadLine()
-	} else {
-		scanner := bufio.NewScanner(os.Stdin)
-		scanner.Scan()
-		line = scanner.Text()
-	}
-	parts := strings.Split(line, ",")
-	for i := range parts {
-		parts[i] = strings.TrimSpace(parts[i])
-	}
-	return parts
-}
-
 // AnsiLocate returns the ANSI CSI escape sequence that moves the terminal
 // cursor to the given row and column (both 1-based, matching BASIC's LOCATE).
-// The generated code calls fmt.Print(rt.AnsiLocate(r, c)) for LOCATE r,c.
+// See Locate for the LOCATE statement.
 func AnsiLocate(row, col int) string {
 	return fmt.Sprintf("\033[%d;%dH", row, col)
+}
+
+// Locate implements the BASIC LOCATE statement. A value of -1 means that the
+// argument was left out: that part of the cursor position does not change. A
+// position outside of the screen is error 5.
+func Locate(row, col int) {
+	if row != -1 && (row < 1 || row > maxTextRow()) || col != -1 && (col < 1 || col > 80) {
+		Raise(5)
+	}
+	switch {
+	case row >= 0 && col >= 0:
+		fmt.Print(AnsiLocate(row, col))
+	case col >= 0:
+		fmt.Printf("\033[%dG", col)
+	case row >= 0:
+		fmt.Printf("\033[%dd", row)
+	}
+	if col >= 0 {
+		Out.ResetColumn(col - 1)
+	}
 }
 
 // AnsiCls returns the ANSI escape sequence that clears the terminal screen
@@ -886,36 +770,45 @@ func AnsiCls() string {
 
 // Cls implements the BASIC CLS statement.
 //
-//	CLS 0 (or no arg) — clear everything (graphics framebuffer + text)
-//	CLS 1             — clear graphics framebuffer only
+//	CLS (mode -1)     — clear the graphics viewport if VIEW is active, else everything
+//	CLS 0             — clear everything (graphics framebuffer + text)
+//	CLS 1             — clear the graphics viewport (without VIEW: the framebuffer)
 //	CLS 2             — clear text viewport area of the graphics framebuffer
 //
 // In text mode (SCREEN 0), CLS sends ANSI clear. In graphics modes,
 // CLS clears the appropriate portion of the framebuffer and/or text buffer
 // directly (without going through the pipe, which would trigger a redundant
 // ClearScreen via the text writer's \033[2J handler).
+//
+// Except for CLS 2, the last graphics point moves to the centre of the viewport.
 func Cls(mode int) {
 	s := CurrentScreen
 	if s.Framebuffer != nil {
+		if mode < 0 && !s.ViewportActive {
+			mode = 0
+		}
 		switch mode {
+		case -1:
+			// Text is part of the framebuffer, so this clears it in the viewport too.
+			clearViewport()
+			s.centreLastPoint()
+			if tb := TextBuf.Load(); tb != nil {
+				tb.SetCursor(0, 0)
+			}
+			Out.ResetColumn(0)
 		case 0:
 			// Clear entire framebuffer.
-			for y := 0; y < s.Height; y++ {
-				for x := 0; x < s.Width; x++ {
-					s.Framebuffer[y][x] = 0
-				}
-			}
+			ClearScreen()
+			s.centreLastPoint()
 			// Also clear the text buffer directly (no ANSI pipe).
-			if TextBuf != nil {
-				TextBuf.Clear()
+			if tb := TextBuf.Load(); tb != nil {
+				tb.Clear()
 			}
+			Out.ResetColumn(0)
 		case 1:
 			// Clear graphics only.
-			for y := 0; y < s.Height; y++ {
-				for x := 0; x < s.Width; x++ {
-					s.Framebuffer[y][x] = 0
-				}
-			}
+			clearViewport()
+			s.centreLastPoint()
 		case 2:
 			// Clear the text viewport region of the framebuffer.
 			// VIEW PRINT top TO bottom defines text rows (1-based).
@@ -934,6 +827,8 @@ func Cls(mode int) {
 			if py2 > s.Height {
 				py2 = s.Height
 			}
+			gfxMu.Lock()
+			defer gfxMu.Unlock()
 			for y := py1; y < py2; y++ {
 				for x := 0; x < s.Width; x++ {
 					s.Framebuffer[y][x] = 0
@@ -944,6 +839,7 @@ func Cls(mode int) {
 	}
 	// Text mode (no framebuffer): send ANSI clear.
 	fmt.Print(AnsiCls())
+	Out.ResetColumn(0)
 }
 
 // AnsiColor returns the ANSI SGR escape sequence for the given BASIC color codes.
@@ -963,6 +859,21 @@ func AnsiColor(fg, bg int) string {
 	fgCode := basicToAnsiFg(fg)
 	bgCode := basicToAnsiBg(bg)
 	return fmt.Sprintf("\033[%d;%dm", fgCode, bgCode)
+}
+
+// SetColor implements the BASIC COLOR statement. A value of -1 means that the
+// argument was left out: that color does not change. It also sets the default
+// colors of the graphics statements.
+func SetColor(fg, bg int) {
+	switch {
+	case fg >= 0 && bg >= 0:
+		fmt.Print(AnsiColor(fg, bg))
+	case fg >= 0:
+		fmt.Printf("\033[%dm", basicToAnsiFg(fg))
+	case bg >= 0:
+		fmt.Printf("\033[%dm", basicToAnsiBg(bg))
+	}
+	SetGraphicsColor(fg, bg)
 }
 
 // basicToAnsiFg converts a BASIC color code (0-15) to an ANSI foreground SGR code.

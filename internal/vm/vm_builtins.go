@@ -124,18 +124,18 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 	case BuiltinLeft:
 		n := vm.pop()
 		s := vm.pop()
-		vm.push(StringVal(runtime.Left(s.Str, int(n.asInt()))))
+		vm.push(StringVal(runtime.Left(s.Str, int(n.toLong()))))
 
 	case BuiltinRight:
 		n := vm.pop()
 		s := vm.pop()
-		vm.push(StringVal(runtime.Right(s.Str, int(n.asInt()))))
+		vm.push(StringVal(runtime.Right(s.Str, int(n.toLong()))))
 
 	case BuiltinMid:
 		length := vm.pop()
 		start := vm.pop()
 		s := vm.pop()
-		vm.push(StringVal(runtime.Mid(s.Str, int(start.asInt()), int(length.asInt()))))
+		vm.push(StringVal(runtime.Mid(s.Str, int(start.toLong()), int(length.toLong()))))
 
 	case BuiltinLen:
 		s := vm.pop()
@@ -151,7 +151,7 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 
 	case BuiltinChr:
 		n := vm.pop()
-		result, err := runtime.Chr(int(n.asInt()))
+		result, err := runtime.Chr(int(n.toLong()))
 		if err != nil {
 			return vm.runtimeError("%s", err)
 		}
@@ -159,7 +159,7 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 
 	case BuiltinStr:
 		n := vm.pop()
-		vm.push(StringVal(runtime.Str(n.asFloat())))
+		vm.push(StringVal(runtime.Str(n.printable())))
 
 	case BuiltinVal:
 		s := vm.pop()
@@ -169,7 +169,7 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 		find := vm.pop()
 		s := vm.pop()
 		start := vm.pop()
-		vm.push(IntVal(int64(runtime.Instr(int(start.asInt()), s.Str, find.Str))))
+		vm.push(IntVal(int64(runtime.Instr(int(start.toLong()), s.Str, find.Str))))
 
 	case BuiltinUCase:
 		s := vm.pop()
@@ -193,28 +193,28 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 
 	case BuiltinSpace:
 		n := vm.pop()
-		vm.push(StringVal(runtime.Space(int(n.asInt()))))
+		vm.push(StringVal(runtime.Space(int(n.toLong()))))
 
 	case BuiltinString:
 		char := vm.pop()
 		n := vm.pop()
-		b := byte(char.asInt())
+		b := byte(char.toLong())
 		if char.Type == ValString {
 			b = runtime.FirstByte(char.Str)
 		}
-		vm.push(StringVal(runtime.StringRepeat(int(n.asInt()), b)))
+		vm.push(StringVal(runtime.StringRepeat(int(n.toLong()), b)))
 
 	case BuiltinHex:
 		n := vm.pop()
-		vm.push(StringVal(runtime.Hex(int(n.asInt()))))
+		vm.push(StringVal(runtime.Hex(int(n.toLong()))))
 
 	case BuiltinOct:
 		n := vm.pop()
-		vm.push(StringVal(runtime.Oct(int(n.asInt()))))
+		vm.push(StringVal(runtime.Oct(int(n.toLong()))))
 
 	case BuiltinBin:
 		n := vm.pop()
-		vm.push(StringVal(runtime.Bin(int(n.asInt()))))
+		vm.push(StringVal(runtime.Bin(int(n.toLong()))))
 
 	// --- Binary conversion functions ---
 	case BuiltinMki:
@@ -273,6 +273,77 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 	case BuiltinSpc:
 		n := vm.pop()
 		vm.push(StringVal(runtime.Spc(int(n.asInt()))))
+
+	// --- System ---
+	case BuiltinTimer:
+		vm.push(FloatVal(runtime.Timer()))
+
+	case BuiltinDate:
+		vm.push(StringVal(runtime.DateStr()))
+
+	case BuiltinTime:
+		vm.push(StringVal(runtime.TimeStr()))
+
+	case BuiltinInkey:
+		vm.push(StringVal(runtime.Inkey()))
+
+	case BuiltinCommand:
+		vm.push(StringVal(runtime.CommandStr()))
+
+	case BuiltinEnviron:
+		name := vm.pop()
+		if name.Type != ValString {
+			return vm.runtimeError("ENVIRON$ needs the name of a variable")
+		}
+		vm.push(StringVal(runtime.EnvironGet(name.Str)))
+
+	case BuiltinErr, BuiltinErl:
+		vm.push(IntVal(0))
+
+	case BuiltinPoint:
+		y := vm.pop()
+		x := vm.pop()
+		vm.push(FloatVal(runtime.Point(x.asFloat(), y.asFloat())))
+
+	case BuiltinFre:
+		vm.push(IntVal(int64(runtime.Fre(vm.pop().asFloat()))))
+
+	case BuiltinPeek:
+		vm.push(FloatVal(runtime.Peek(vm.pop().asFloat())))
+
+	// --- Files ---
+	case BuiltinEOF:
+		eof, err := vm.files.Eof(int(vm.pop().asInt()))
+		if err != nil {
+			return vm.runtimeError("%s", err)
+		}
+		vm.push(boolVal(eof))
+
+	case BuiltinLof:
+		size, err := vm.files.Lof(int(vm.pop().asInt()))
+		if err != nil {
+			return vm.runtimeError("%s", err)
+		}
+		vm.push(IntVal(size))
+
+	case BuiltinFreefile:
+		vm.push(IntVal(int64(vm.files.FreeFile())))
+
+	case BuiltinLoc, BuiltinSeek:
+		position := vm.files.Loc
+		if id == BuiltinSeek {
+			position = vm.files.FileSeekPos
+		}
+		pos, err := position(int(vm.pop().asInt()))
+		if err != nil {
+			return vm.runtimeError("%s", err)
+		}
+		vm.push(IntVal(pos))
+
+	case builtinMidSet, builtinDelay, builtinSleep, builtinErase,
+		builtinBinaryPut, builtinBinaryGet, builtinFileSeek, builtinLBound, builtinUBound,
+		builtinDataNumber, builtinOnIndex:
+		return vm.execStatementBuiltin(id)
 
 	default:
 		return vm.runtimeError("unknown built-in function ID %d", id)

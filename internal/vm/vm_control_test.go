@@ -138,7 +138,7 @@ func TestCallRet(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestTypeConversions(t *testing.T) {
-	// ToInt on a float should truncate.
+	// ToInt on a float rounds, as in BASIC.
 	chunk := makeChunk(
 		[]Value{FloatVal(3.99)},
 		[]Instruction{
@@ -149,13 +149,13 @@ func TestTypeConversions(t *testing.T) {
 	)
 	vm, _ := runVM(t, chunk)
 	result := vm.stack[0]
-	if result.Type != ValInt || result.Int != 3 {
-		t.Fatalf("expected Int(3), got %s", result)
+	if result.Type != ValInt || result.Int != 4 {
+		t.Fatalf("expected Int(4), got %s", result)
 	}
 }
 
 func TestExecToLong(t *testing.T) {
-	// OpToLong truncates a float to int.
+	// OpToLong rounds a float.
 	chunk := makeChunk(
 		[]Value{FloatVal(3.9)},
 		[]Instruction{
@@ -165,8 +165,8 @@ func TestExecToLong(t *testing.T) {
 		},
 	)
 	vm, _ := runVM(t, chunk)
-	if vm.stack[0].asInt() != 3 {
-		t.Errorf("execToLong(3.9): expected 3, got %v", vm.stack[0])
+	if vm.stack[0].asInt() != 4 {
+		t.Errorf("execToLong(3.9): expected 4, got %v", vm.stack[0])
 	}
 }
 

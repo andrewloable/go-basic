@@ -9,7 +9,6 @@
 package runtime
 
 import (
-	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -73,6 +72,22 @@ func (tw *textWriter) handleCSI(cmd byte, params string) {
 			}
 		}
 		tw.buf.SetCursor(row-1, col-1) // Convert 1-based to 0-based.
+
+	case 'G', 'd':
+		// Cursor to column (G) or to row (d), 1-based; the other one stays.
+		n := 1
+		if v, err := strconv.Atoi(params); err == nil {
+			n = v
+		}
+		tw.buf.mu.Lock()
+		row, col := tw.buf.CursorR, tw.buf.CursorC
+		tw.buf.mu.Unlock()
+		if cmd == 'G' {
+			col = n - 1
+		} else {
+			row = n - 1
+		}
+		tw.buf.SetCursor(row, col)
 
 	case 'J':
 		// Erase display: \033[2J = clear screen.
@@ -261,6 +276,9 @@ var (
 	// pipeReader is the read end of the pipe.
 	pipeReader *os.File
 
+	// readerDone is closed when the reader goroutine has read the whole pipe.
+	readerDone chan struct{}
+
 	// textWriterActive tracks whether the interceptor is installed.
 	textWriterActive bool
 )
@@ -280,12 +298,17 @@ func InstallTextWriterWithSize(cols, rows int) {
 
 	if textWriterActive {
 		// Already active — just replace the text buffer with new dimensions.
-		TextBuf = NewTextBuffer(cols, rows)
+		TextBuf.Store(NewTextBuffer(cols, rows))
 		return
 	}
 
 	// Create the text buffer.
-	TextBuf = NewTextBuffer(cols, rows)
+	TextBuf.Store(NewTextBuffer(cols, rows))
+
+	// Without a window nothing shows the text buffer: leave stdout as it is.
+	if GraphicsHeadless {
+		return
+	}
 
 	// Create a pipe to intercept stdout.
 	pr, pw, err := os.Pipe()
@@ -300,14 +323,17 @@ func InstallTextWriterWithSize(cols, rows int) {
 	textWriterActive = true
 
 	// Spawn a goroutine to read from the pipe and feed the text writer.
+	done := make(chan struct{})
+	readerDone = done
 	go func() {
+		defer close(done)
 		tw := &textWriter{}
 		buf := make([]byte, 4096)
 		for {
 			n, err := pr.Read(buf)
 			if n > 0 {
 				// Always use the current TextBuf (it may be replaced on mode switch).
-				tw.buf = TextBuf
+				tw.buf = TextBuf.Load()
 				tw.Write(buf[:n])
 			}
 			if err != nil {
@@ -329,15 +355,16 @@ func UninstallTextWriter() {
 	// Restore stdout first so subsequent writes go to the real stdout.
 	os.Stdout = savedStdout
 
-	// Close the pipe to terminate the reader goroutine.
+	// Close the pipe and wait until the reader goroutine has shown the rest of
+	// the output. It never locks textWriterMu, so this cannot deadlock.
 	pipeWriter.Close()
-	// Drain and close the read end.
-	io.Copy(io.Discard, pipeReader)
+	<-readerDone
 	pipeReader.Close()
 
 	savedStdout = nil
 	pipeWriter = nil
 	pipeReader = nil
+	readerDone = nil
 	textWriterActive = false
 }
 

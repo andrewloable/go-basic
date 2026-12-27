@@ -48,8 +48,12 @@ func TestScreenModeFramebuffer(t *testing.T) {
 		if len(s.Palette) != tt.c {
 			t.Errorf("mode %d: palette size=%d want %d", tt.mode, len(s.Palette), tt.c)
 		}
-		if s.CursorX != 0 || s.CursorY != 0 {
-			t.Errorf("mode %d: cursor not reset to (0,0)", tt.mode)
+		wantX, wantY := tt.w/2, tt.h/2 // graphics modes start at the centre
+		if !tt.hasFB {
+			wantX, wantY = 0, 0
+		}
+		if s.CursorX != wantX || s.CursorY != wantY {
+			t.Errorf("mode %d: cursor = (%d,%d), want (%d,%d)", tt.mode, s.CursorX, s.CursorY, wantX, wantY)
 		}
 	}
 }
@@ -59,7 +63,7 @@ func TestScreenModeCursorReset(t *testing.T) {
 	CurrentScreen.CursorX = 100
 	CurrentScreen.CursorY = 50
 	ScreenMode(13) // re-enter same mode
-	if CurrentScreen.CursorX != 0 || CurrentScreen.CursorY != 0 {
+	if CurrentScreen.CursorX != 160 || CurrentScreen.CursorY != 100 {
 		t.Errorf("cursor not reset on ScreenMode: got (%d,%d)", CurrentScreen.CursorX, CurrentScreen.CursorY)
 	}
 }
@@ -85,7 +89,14 @@ func TestClearScreenTextMode(t *testing.T) {
 func TestScreenModeUnknown(t *testing.T) {
 	ScreenMode(13)
 	before := CurrentScreen
-	ScreenMode(99) // unknown mode — should leave screen unchanged
+	func() {
+		defer func() {
+			if e, ok := recover().(*BasicError); !ok || e.Code != 5 {
+				t.Errorf("ScreenMode(99) raised %v, want error 5", e)
+			}
+		}()
+		ScreenMode(99) // unknown mode — should leave screen unchanged
+	}()
 	if CurrentScreen != before {
 		t.Error("unknown ScreenMode should leave CurrentScreen unchanged")
 	}
@@ -201,16 +212,16 @@ func TestViewPort(t *testing.T) {
 	// Set viewport (5,5)-(15,15), no fill or border
 	ViewPort(5, 5, 15, 15, -1, -1)
 
-	// Pset outside viewport: (3,3) should be clipped
-	Pset(3, 3, 1)
+	// Pset outside viewport: screen position (3,3) should be clipped
+	Pset(-2, -2, 1)
 	if CurrentScreen.Framebuffer[3][3] != 0 {
 		t.Errorf("ViewPort: pset at (3,3) outside viewport was not clipped; fb[3][3] = %d", CurrentScreen.Framebuffer[3][3])
 	}
 
-	// Pset inside viewport: (10,10) should succeed
-	Pset(10, 10, 1)
-	if CurrentScreen.Framebuffer[10][10] != 1 {
-		t.Errorf("ViewPort: pset at (10,10) inside viewport not drawn; fb[10][10] = %d", CurrentScreen.Framebuffer[10][10])
+	// Pset inside viewport: (4,4) is relative to the corner (5,5)
+	Pset(4, 4, 1)
+	if CurrentScreen.Framebuffer[9][9] != 1 {
+		t.Errorf("ViewPort: pset at (4,4) inside viewport not drawn; fb[9][9] = %d", CurrentScreen.Framebuffer[9][9])
 	}
 }
 
@@ -532,7 +543,7 @@ func TestRotateDirectionAllAngles(t *testing.T) {
 }
 
 func TestScreenMode(t *testing.T) {
-	cases := []int{0, 1, 2, 7, 8, 9, 10, 11, 12, 13, 99}
+	cases := []int{0, 1, 2, 7, 8, 9, 10, 11, 12, 13}
 	for _, mode := range cases {
 		ScreenMode(mode)
 	}
@@ -710,9 +721,9 @@ func TestViewPortBorderOnly(t *testing.T) {
 	ViewPort(10, 10, 20, 20, -1, 3)
 
 	fb := CurrentScreen.Framebuffer
-	// A pixel on the top border should be color 3
-	if fb[10][15] != 3 {
-		t.Errorf("ViewPortBorderOnly: fb[10][15] = %d, want 3", fb[10][15])
+	// The top border is one pixel outside the viewport
+	if fb[9][15] != 3 || fb[10][15] != 0 {
+		t.Errorf("ViewPortBorderOnly: fb[9][15] = %d, want 3; fb[10][15] = %d, want 0", fb[9][15], fb[10][15])
 	}
 	// Interior should remain 0 (no fill)
 	if fb[15][15] != 0 {

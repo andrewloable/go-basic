@@ -159,8 +159,8 @@ func TestFilePrintLineInput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open output: %v", err)
 	}
-	fm.FilePrint(1, "Line one")
-	fm.FilePrint(1, "Line two")
+	printLine(fm, 1, "Line one")
+	printLine(fm, 1, "Line two")
 	fm.FileClose(1)
 
 	err = fm.FileOpen(1, path, FileModeInput, 0)
@@ -197,12 +197,12 @@ func TestAppendMode(t *testing.T) {
 
 	// Create with some content.
 	fm.FileOpen(1, path, FileModeOutput, 0)
-	fm.FilePrint(1, "First")
+	printLine(fm, 1, "First")
 	fm.FileClose(1)
 
 	// Append more content.
 	fm.FileOpen(1, path, FileModeAppend, 0)
-	fm.FilePrint(1, "Second")
+	printLine(fm, 1, "Second")
 	fm.FileClose(1)
 
 	// Read back both lines.
@@ -453,7 +453,7 @@ func TestEof(t *testing.T) {
 
 	// Write some data.
 	fm.FileOpen(1, path, FileModeOutput, 0)
-	fm.FilePrint(1, "data")
+	printLine(fm, 1, "data")
 	fm.FileClose(1)
 
 	// Read and check EOF.
@@ -898,8 +898,8 @@ func TestGetWriterNonNilBranch(t *testing.T) {
 	defer fm.FileClose(1)
 
 	// Both calls hit the non-nil branch (Writer was set by FileOpen).
-	fm.FilePrint(1, "hello")
-	fm.FilePrint(1, "world")
+	printLine(fm, 1, "hello")
+	printLine(fm, 1, "world")
 }
 
 // ---------------------------------------------------------------------------
@@ -1118,6 +1118,9 @@ func TestRsetValueLongerThanField(t *testing.T) {
 	if len(got) != 3 {
 		t.Errorf("Rset long value: field length = %d, want 3", len(got))
 	}
+	if got != "too" {
+		t.Errorf("Rset long value: field = %q, want \"too\"", got)
+	}
 	fm.FileClose(1)
 }
 
@@ -1147,7 +1150,7 @@ func TestFileWriteNotOpen(t *testing.T) {
 
 func TestFilePrintNotOpen(t *testing.T) {
 	fm := NewFileManager()
-	err := fm.FilePrint(99, " hello")
+	err := printLine(fm, 99, " hello")
 	if err == nil {
 		t.Error("expected error printing to unopened file")
 	}
@@ -1189,7 +1192,7 @@ func TestFileCloseFlushWrittenData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FileOpen: %v", err)
 	}
-	if err := fm.FilePrint(1, "hello\n"); err != nil {
+	if err := printLine(fm, 1, "hello\n"); err != nil {
 		t.Fatalf("FilePrint: %v", err)
 	}
 	if err := fm.FileClose(1); err != nil {
@@ -1411,4 +1414,204 @@ func TestFileCloseNotOpen(t *testing.T) {
 	if err != nil {
 		t.Errorf("FileCloseAll with no open files should return nil, got: %v", err)
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Next record, latest FIELD, file status, KILL / NAME / RMDIR
+// ---------------------------------------------------------------------------
+
+func mustOpen(t *testing.T, fm *FileManager, num int, path string, mode FileMode, recLen int) {
+	t.Helper()
+	if err := fm.FileOpen(num, path, mode, recLen); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { fm.FileCloseAll() })
+}
+
+func TestRandomNextRecord(t *testing.T) {
+	fm := NewFileManager()
+	mustOpen(t, fm, 1, tempFile(t, "next.dat"), FileModeRandom, 4)
+	fm.Field(1, []FieldDef{{Name: "a", Length: 4}})
+	state := func(what string, wantLoc, wantRecs int64) {
+		t.Helper()
+		loc, _ := fm.Loc(1)
+		seek, _ := fm.FileSeekPos(1)
+		lof, _ := fm.Lof(1)
+		if loc != wantLoc || seek != wantLoc+1 || lof != wantRecs*4 {
+			t.Errorf("%s: LOC %d SEEK %d LOF %d, want %d %d %d", what, loc, seek, lof, wantLoc, wantLoc+1, wantRecs*4)
+		}
+	}
+	put := func(v string, rec int) {
+		t.Helper()
+		fm.Lset(1, "a", v)
+		if err := fm.RandomPut(1, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state("after OPEN", 0, 0)
+	put("one", 0)
+	put("two", 0)
+	state("two PUT", 2, 2)
+	put("three", 3)
+	put("four", 0)
+	state("PUT 3 and PUT", 4, 4)
+	if err := fm.RandomGet(1, -1); ErrorCode(err) != 63 {
+		t.Errorf("record -1: %v", err)
+	}
+	state("failed GET", 4, 4)
+	if err := fm.FileSeek(1, 2); err != nil {
+		t.Fatal(err)
+	}
+	state("SEEK 2", 1, 4)
+	if err := fm.RandomGet(1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := fm.GetFieldValue(1, "a"); v != "two " {
+		t.Errorf("GET after SEEK 2 = %q", v)
+	}
+	state("GET", 2, 4)
+}
+
+func TestLsetLatestFieldWins(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 50; i++ {
+		fm := NewFileManager()
+		for num := 1; num <= 2; num++ {
+			if err := fm.FileOpen(num, filepath.Join(dir, string(rune('0'+num))), FileModeRandom, 4); err != nil {
+				t.Fatal(err)
+			}
+		}
+		field := []FieldDef{{Name: "a", Length: 4}}
+		fm.Field(2, append([]FieldDef(nil), field...))
+		fm.Field(1, append([]FieldDef(nil), field...))
+		fm.Lset(0, "a", "L")
+		one, _ := fm.GetFieldValue(1, "a")
+		two, _ := fm.GetFieldValue(2, "a")
+		if one != "L   " || two == one {
+			t.Fatalf("run %d: LSET: file 1 %q, file 2 %q", i, one, two)
+		}
+		fm.Field(2, append([]FieldDef(nil), field...))
+		fm.Rset(0, "a", "R")
+		one, _ = fm.GetFieldValue(1, "a")
+		two, _ = fm.GetFieldValue(2, "a")
+		if one != "L   " || two != "   R" {
+			t.Fatalf("run %d: RSET: file 1 %q, file 2 %q", i, one, two)
+		}
+		fm.FileCloseAll()
+	}
+}
+
+func TestLsetRsetStr(t *testing.T) {
+	for _, tc := range []struct{ old, value, l, r string }{
+		{"12345", "ab", "ab   ", "   ab"},
+		{"123", "abcd", "abc", "abc"},
+		{"", "ab", "", ""},
+	} {
+		if l, r := LsetStr(tc.old, tc.value), RsetStr(tc.old, tc.value); l != tc.l || r != tc.r {
+			t.Errorf("%q in %q: LSET %q RSET %q, want %q %q", tc.value, tc.old, l, r, tc.l, tc.r)
+		}
+	}
+}
+
+func TestFreeFile(t *testing.T) {
+	fm := NewFileManager()
+	dir := t.TempDir()
+	for num := 1; num <= 3; num++ {
+		if got := fm.FreeFile(); got != num {
+			t.Errorf("FreeFile = %d, want %d", got, num)
+		}
+		mustOpen(t, fm, num, filepath.Join(dir, string(rune('0'+num))), FileModeOutput, 0)
+	}
+	fm.FileClose(2)
+	if got := fm.FreeFile(); got != 2 {
+		t.Errorf("FreeFile after CLOSE #2 = %d, want 2", got)
+	}
+}
+
+func TestSequentialPosition(t *testing.T) {
+	fm := NewFileManager()
+	path := tempFile(t, "pos.txt")
+	if err := os.WriteFile(path, []byte("ab\r\ncd\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustOpen(t, fm, 1, path, FileModeInput, 0)
+	fm.FileLineInput(1)
+	if loc, _ := fm.Loc(1); loc != 4 {
+		t.Errorf("Loc after one line = %d, want 4", loc)
+	}
+	fm.FileSeek(1, 1)
+	if v, _ := fm.FileLineInput(1); v != "ab" {
+		t.Errorf("line after SEEK 1 = %q, want \"ab\"", v)
+	}
+	fm.FileClose(1) // APPEND needs the file for itself
+	mustOpen(t, fm, 2, path, FileModeAppend, 0)
+	if pos, _ := fm.FileSeekPos(2); pos != 9 {
+		t.Errorf("FileSeekPos after OPEN FOR APPEND = %d, want 9", pos)
+	}
+	bf, _ := fm.getFile(2)
+	bf.Writer.WriteString("xyz") // buffered only
+	if n, _ := fm.Lof(2); n != 11 {
+		t.Errorf("Lof with buffered data = %d, want 11", n)
+	}
+}
+
+func TestKillRenameRmdir(t *testing.T) {
+	dir := t.TempDir()
+	at := func(name string) string { return filepath.Join(dir, name) }
+	create := func(names ...string) {
+		for _, name := range names {
+			if err := os.WriteFile(at(name), []byte(name), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	code := func(what string, err error, want int) {
+		t.Helper()
+		got := 0
+		if err != nil {
+			got = ErrorCode(err)
+		}
+		if got != want {
+			t.Errorf("%s: code %d (%v), want %d", what, got, err, want)
+		}
+	}
+	left := func(what string, want ...string) {
+		t.Helper()
+		entries, _ := os.ReadDir(dir)
+		var got []string
+		for _, e := range entries {
+			got = append(got, e.Name())
+		}
+		if strings.Join(got, " ") != strings.Join(want, " ") {
+			t.Errorf("%s: left %v, want %v", what, got, want)
+		}
+	}
+	create(".hidden", "a1.tmp", "a2.tmp", "a10.tmp", "b.txt", "noext", "x[1].dat", "x1.dat")
+	if err := os.Mkdir(at("sub.tmp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code("KILL dir", Kill(at("sub.tmp")), 53)
+	code("KILL missing", Kill(at("missing")), 53)
+	code("KILL no match", Kill(at("*.zzz")), 53)
+	code("KILL in missing dir", Kill(filepath.Join(dir, "no", "*.tmp")), 53)
+	code("KILL ?", Kill(at("a?.tmp")), 0)
+	left("KILL ?", ".hidden", "a10.tmp", "b.txt", "noext", "sub.tmp", "x1.dat", "x[1].dat")
+	code("KILL *", Kill(at("*.tmp")), 0)
+	code("KILL [", Kill(at("x[1]*")), 0)
+	left("KILL *", ".hidden", "b.txt", "noext", "sub.tmp", "x1.dat")
+
+	code("NAME onto file", RenameFile(at("b.txt"), at("noext")), 58)
+	code("NAME missing", RenameFile(at("missing"), at("noext")), 53)
+	code("NAME to missing dir", RenameFile(at("b.txt"), filepath.Join(dir, "no", "x")), 76)
+	if data, _ := os.ReadFile(at("noext")); string(data) != "noext" {
+		t.Errorf("NAME replaced the file: %q", data)
+	}
+	code("NAME", RenameFile(at("b.txt"), at("c.txt")), 0)
+
+	code("RMDIR file", Rmdir(at("c.txt")), 76)
+	code("RMDIR missing", Rmdir(at("missing")), 76)
+	code("RMDIR", Rmdir(at("sub.tmp")), 0)
+	left("RMDIR", ".hidden", "c.txt", "noext", "x1.dat")
+	code("KILL *.*", Kill(at("*.*")), 0)
+	left("KILL *.*", ".hidden")
 }

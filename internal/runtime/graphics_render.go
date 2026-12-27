@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"image/color"
 	"os"
+	goruntime "runtime"
 	"sync"
+	"sync/atomic"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
@@ -17,32 +19,40 @@ type graphicsWindow struct {
 }
 
 var (
-	// gfxMu protects framebuffer reads/writes between the BASIC goroutine
-	// and the Ebitengine render goroutine.
+	// gfxMu protects the framebuffer and its palette, the CurrentScreen pointer
+	// and gfxResize. The BASIC goroutine, the Ebitengine loop and the reader
+	// goroutine of the text writer share them. The other fields of Screen belong
+	// to the BASIC goroutine, or do not change after ScreenMode. Only the BASIC
+	// goroutine writes CurrentScreen, so it may read the pointer without the lock.
+	//
+	// Rules, because a mutex is not reentrant:
+	//   - The exported drawing functions lock it, once per statement. The helpers
+	//     (pset, bresenhamLine, toScreen, ...) never do.
+	//   - Unlock with defer: ON ERROR can trap a panic, and the program goes on.
+	//   - Do not print or lock a TextBuffer while holding it. The reader goroutine
+	//     holds TextBuffer.mu when it locks gfxMu, and it must be able to empty
+	//     the pipe behind os.Stdout.
 	gfxMu sync.Mutex
 
 	// gfxWindowCreated is true once ebiten.RunGame has been called.
 	// It stays true forever since RunGame can only be called once per process.
-	gfxWindowCreated bool
+	gfxWindowCreated atomic.Bool
 
 	// gfxActive is true when a graphics SCREEN mode (>0) is active.
 	// When false (text mode), the window shows black but RunGame keeps running.
-	gfxActive bool
+	gfxActive atomic.Bool
 
 	// gfxTextMode is true when SCREEN 0 is being rendered in the Ebitengine window.
 	// In this mode, the TextBuffer is rendered instead of the framebuffer.
-	gfxTextMode bool
+	gfxTextMode atomic.Bool
 
 	// gfxExiting is set when the BASIC program finishes execution,
 	// causing Update() to return ebiten.Termination.
-	gfxExiting bool
+	gfxExiting atomic.Bool
 
-	// gfxNewWidth/Height/Mode hold pending resize requests from the BASIC
-	// goroutine. Update() applies them on the main thread.
-	gfxNewWidth  int
-	gfxNewHeight int
-	gfxNewMode   int
-	gfxResizeReq bool
+	// gfxResize is the pending resize request of the BASIC goroutine, or nil.
+	// Update() applies it on the main thread. gfxMu protects it.
+	gfxResize *resizeRequest
 
 	// gfxKeyBuf is a channel-based key buffer fed by Ebitengine's Update().
 	// The BASIC goroutine reads from it via InkeyFromGraphics().
@@ -80,22 +90,40 @@ var ebitenSpecialKeys = map[ebiten.Key]string{
 	ebiten.KeyF10:      "\x00\x44", // scan 68
 }
 
+// resizeRequest asks for a window for the given SCREEN mode.
+type resizeRequest struct{ width, height, mode int }
+
+// requestResize replaces the pending resize request.
+func requestResize(width, height, mode int) {
+	gfxMu.Lock()
+	defer gfxMu.Unlock()
+	gfxResize = &resizeRequest{width, height, mode}
+}
+
+// takeResize returns the pending resize request, or nil, and removes it.
+func takeResize() *resizeRequest {
+	gfxMu.Lock()
+	defer gfxMu.Unlock()
+	req := gfxResize
+	gfxResize = nil
+	return req
+}
+
 func (g *graphicsWindow) Update() error {
-	if gfxExiting {
+	if gfxExiting.Load() {
 		return ebiten.Termination
 	}
 
 	// Apply pending resize from the BASIC goroutine.
-	if gfxResizeReq {
-		g.width = gfxNewWidth
-		g.height = gfxNewHeight
+	if req := takeResize(); req != nil {
+		g.width = req.width
+		g.height = req.height
 		ebiten.SetWindowSize(g.width*2, g.height*2)
-		ebiten.SetWindowTitle(fmt.Sprintf("BASIC Graphics - SCREEN %d", gfxNewMode))
-		gfxResizeReq = false
+		ebiten.SetWindowTitle(fmt.Sprintf("BASIC Graphics - SCREEN %d", req.mode))
 	}
 
 	// Capture keyboard input when in an active graphics or text mode.
-	if !gfxActive {
+	if !gfxActive.Load() {
 		return nil
 	}
 
@@ -142,30 +170,14 @@ func (g *graphicsWindow) Update() error {
 }
 
 func (g *graphicsWindow) Draw(screen *ebiten.Image) {
-	if !gfxActive {
+	if !gfxActive.Load() {
 		return // inactive — show black
 	}
 
-	if gfxTextMode {
+	if gfxTextMode.Load() {
 		g.drawTextMode(screen)
 		return
 	}
-
-	gfxMu.Lock()
-	s := CurrentScreen
-	fb := s.Framebuffer
-	pal := s.Palette
-	gfxMu.Unlock()
-
-	if fb == nil || len(pal) == 0 {
-		return
-	}
-
-	fbH := len(fb)
-	if fbH == 0 {
-		return
-	}
-	fbW := len(fb[0])
 
 	// Use the screen's actual bounds to determine pixel buffer size.
 	// This avoids panics when Layout() and the framebuffer are temporarily
@@ -177,7 +189,25 @@ func (g *graphicsWindow) Draw(screen *ebiten.Image) {
 		return
 	}
 
+	if pixels := framebufferPixels(screenW, screenH); pixels != nil {
+		screen.WritePixels(pixels)
+	}
+}
+
+// framebufferPixels returns the framebuffer as RGBA pixels for an image of the
+// given size, or nil if there is no framebuffer. It locks gfxMu.
+func framebufferPixels(screenW, screenH int) []byte {
 	pixels := make([]byte, screenW*screenH*4)
+
+	gfxMu.Lock()
+	defer gfxMu.Unlock()
+	fb := CurrentScreen.Framebuffer
+	pal := CurrentScreen.Palette
+	if len(fb) == 0 || len(pal) == 0 {
+		return nil
+	}
+	fbH := len(fb)
+	fbW := len(fb[0])
 
 	// Copy framebuffer into the pixel buffer, clamping to the smaller dimensions.
 	copyW := fbW
@@ -204,12 +234,12 @@ func (g *graphicsWindow) Draw(screen *ebiten.Image) {
 			pixels[off+3] = 0xFF
 		}
 	}
-	screen.WritePixels(pixels)
+	return pixels
 }
 
 // drawTextMode renders the TextBuffer contents using the CP437 bitmap font.
 func (g *graphicsWindow) drawTextMode(screen *ebiten.Image) {
-	tb := TextBuf
+	tb := TextBuf.Load()
 	if tb == nil {
 		return
 	}
@@ -263,7 +293,7 @@ func (g *graphicsWindow) drawTextMode(screen *ebiten.Image) {
 }
 
 func (g *graphicsWindow) Layout(outsideWidth, outsideHeight int) (int, int) {
-	if gfxTextMode {
+	if gfxTextMode.Load() {
 		return 640, 400 // 80×8 cols, 25×16 rows
 	}
 	return g.width, g.height
@@ -285,13 +315,31 @@ func startGraphicsWindow(req gfxStartRequest) {
 
 	game := &graphicsWindow{width: req.width, height: req.height}
 
-	gfxWindowCreated = true
-	gfxActive = true
+	gfxWindowCreated.Store(true)
+	gfxActive.Store(true)
 	close(req.ready)
 
 	if err := ebiten.RunGame(game); err != nil {
 		// Termination is normal when gfxExiting is set.
 	}
+}
+
+// exitOnBasicError ends the program with a message and exit code 1 when a
+// BASIC error was not trapped. It must be deferred. The deferred calls of the
+// program itself have run by then, so its open files are closed.
+func exitOnBasicError() {
+	r := recover()
+	RestoreTerminal() // INKEY$ may have changed it; also when the program ends normally
+	if r == nil {
+		return
+	}
+	err := asBasicError(r)
+	if _, isFault := r.(goruntime.Error); err == nil || isFault && os.Getenv("GOBASIC_DEBUG") == "1" {
+		panic(r) // with the Go stack trace
+	}
+	UninstallTextWriter()
+	fmt.Fprintln(os.Stderr, err.Error())
+	os.Exit(1)
 }
 
 // RunMain runs the BASIC program in a goroutine while keeping the main OS
@@ -300,16 +348,19 @@ func startGraphicsWindow(req gfxStartRequest) {
 func RunMain(basicProgram func()) {
 	if GraphicsHeadless {
 		// In headless mode, no window will ever be created. Run directly.
+		defer exitOnBasicError()
 		basicProgram()
 		return
 	}
 
 	go func() {
+		defer exitOnBasicError()
 		basicProgram()
 		// Clean up text writer if active before exiting.
 		UninstallTextWriter()
+		RestoreTerminal() // before main can return
 		// Signal the Ebitengine window to exit and the main thread to stop.
-		gfxExiting = true
+		gfxExiting.Store(true)
 		close(mainDone)
 	}()
 
@@ -318,6 +369,7 @@ func RunMain(basicProgram func()) {
 	case req := <-gfxStartReq:
 		// Start the Ebitengine window (blocks for program lifetime).
 		startGraphicsWindow(req)
+		RestoreTerminal() // the user may have closed the window
 	case <-mainDone:
 		// Program finished without ever using graphics.
 		return
@@ -355,13 +407,10 @@ func OpenGraphicsWindow() {
 		return
 	}
 
-	if gfxWindowCreated {
+	if gfxWindowCreated.Load() {
 		// Window already exists — resize and reactivate.
-		gfxNewWidth = s.Width
-		gfxNewHeight = s.Height
-		gfxNewMode = s.Mode
-		gfxResizeReq = true
-		gfxActive = true
+		requestResize(s.Width, s.Height, s.Mode)
+		gfxActive.Store(true)
 		return
 	}
 
@@ -379,17 +428,7 @@ func OpenGraphicsWindow() {
 // CloseGraphicsWindow deactivates graphics rendering (for SCREEN 0 / text mode).
 // The Ebitengine window stays open but shows black. RunGame is NOT terminated.
 func CloseGraphicsWindow() {
-	gfxActive = false
-}
-
-// LockFramebuffer acquires the framebuffer mutex. Call before bulk drawing.
-func LockFramebuffer() {
-	gfxMu.Lock()
-}
-
-// UnlockFramebuffer releases the framebuffer mutex.
-func UnlockFramebuffer() {
-	gfxMu.Unlock()
+	gfxActive.Store(false)
 }
 
 // SetPaletteEntry remaps a palette index to a custom RGB color (PALETTE statement).
@@ -429,12 +468,12 @@ func egaToRGB(c int) (r, g, b uint8) {
 // IsGraphicsMode returns true when a graphics SCREEN mode is active and the
 // Ebitengine window should handle keyboard input instead of the terminal.
 func IsGraphicsMode() bool {
-	return gfxActive || gfxTextMode
+	return gfxActive.Load() || gfxTextMode.Load()
 }
 
 // IsTextMode returns true when SCREEN 0 is being rendered in the Ebitengine window.
 func IsTextMode() bool {
-	return gfxTextMode
+	return gfxTextMode.Load()
 }
 
 // IsGraphicsWindowOpen returns true when the Ebitengine window has been created,
@@ -442,7 +481,7 @@ func IsTextMode() bool {
 // When the window exists, keyboard input goes to Ebitengine, so INPUT/LINE INPUT
 // must read from the Ebitengine key buffer instead of stdin.
 func IsGraphicsWindowOpen() bool {
-	return gfxWindowCreated
+	return gfxWindowCreated.Load()
 }
 
 // GraphicsReadLine reads a full line from the Ebitengine key buffer (blocking).
@@ -461,11 +500,11 @@ func GraphicsReadLine() string {
 				// Backspace
 				if len(buf) > 0 {
 					buf = buf[:len(buf)-1]
-					if TextBuf != nil && IsTextWriterActive() {
+					if tb := TextBuf.Load(); tb != nil && IsTextWriterActive() {
 						// Text writer active: move cursor back, overwrite with space, move back.
-						TextBuf.PutChar('\b')
-						TextBuf.PutChar(' ')
-						TextBuf.PutChar('\b')
+						tb.PutChar('\b')
+						tb.PutChar(' ')
+						tb.PutChar('\b')
 					} else {
 						fmt.Print("\x08 \x08") // erase character on terminal
 					}

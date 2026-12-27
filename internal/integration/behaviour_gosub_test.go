@@ -168,7 +168,7 @@ EXIT SUB
 RETURN
 END SUB
 `, want: "M main"},
-		{name: "error_handler_in_region", src: `GOSUB S
+		{name: "error_handler_in_region", vmSkip: vmNoOnError, src: `GOSUB S
 PRINT "back"
 END
 S:
@@ -195,12 +195,10 @@ PRINT "d"
 	})
 }
 
-// A RETURN that is reached without a GOSUB, and an ERROR in a subroutine whose
-// handler is outside it, stop the program.
+// A RETURN that is reached without a GOSUB stops the program.
 func TestBehaviourGosubFatal(t *testing.T) {
 	for name, src := range map[string]string{
 		"return_without_gosub": "PRINT \"a\"\nRETURN\n",
-		"handler_outside":      "ON ERROR GOTO H\nPRINT \"a\"\nGOSUB S\nEND\nH:\nPRINT \"h\"\nEND\nS:\nERROR 5\nRETURN\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			stdout, _, code := execBasic(t, buildBasic(t, src), "")

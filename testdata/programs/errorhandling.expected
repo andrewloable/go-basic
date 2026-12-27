@@ -13,22 +13,47 @@ var _ = os.Exit
 var _ = rt.Abs
 
 var errState = rt.NewErrorState()
+var errh_handler func() int // ON ERROR GOTO handler
 
 func main() {
 	rt.RunMain(basicMain)
 }
 
 func basicMain() {
+	errh_handler = func() int {
+label_handler:
+		if false { goto label_handler }
+		rt.Out.Item("Error caught!")
+		rt.Out.Newline()
+		rt.Out.Item("Error code:")
+		rt.Out.Item(float64(errState.Err()))
+		rt.Out.Newline()
+		errState.ClearError()
+		return rt.ResumeNext // RESUME NEXT
+		return rt.ResumeNext // not reached
+	}
 	// Test error handling
-	errState.SetHandler("label_handler") // ON ERROR GOTO handler
-	fmt.Println("Before error")
-	if _berr := errState.TriggerError(int(5), 0); _berr != nil { goto label_handler }
+	errState.SetHandler("label_handler", errh_handler) // ON ERROR GOTO handler
+	rt.Out.Item("Before error")
+	rt.Out.Newline()
+	errState.Trap(func() {
+		rt.Raise(int(5))
+	})
 	//  Illegal function call
-	fmt.Println("This should not print")
+	rt.Out.Item("This should not print")
+	rt.Out.Newline()
+	rt.RestoreTerminal()
 	os.Exit(0)
 label_handler:
 	if false { goto label_handler }
-	fmt.Println("Error caught!")
-	fmt.Println("Error code:", float64(errState.Err()))
-	errState.ClearError() // RESUME NEXT — clear error and continue
+	rt.Out.Item("Error caught!")
+	rt.Out.Newline()
+	errState.Trap(func() {
+		rt.Out.Item("Error code:")
+		rt.Out.Item(float64(errState.Err()))
+		rt.Out.Newline()
+	})
+	errState.Trap(func() {
+		rt.Raise(20) // RESUME NEXT without error
+	})
 }

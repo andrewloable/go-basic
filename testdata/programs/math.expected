@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"math"
 	"os"
 
 	rt "github.com/loabletech/go-basic/internal/runtime"
@@ -10,7 +9,6 @@ import (
 
 // Suppress unused import warnings.
 var _ = fmt.Sprintf
-var _ = math.Abs
 var _ = os.Exit
 var _ = rt.Abs
 
@@ -20,19 +18,48 @@ func main() {
 
 func basicMain() {
 	// Test math functions
-	fmt.Println("ABS(-5):   ", rt.Abs(float64((-5))))
-	fmt.Println("SGN(-3):   ", rt.Sgn(float64((-3))))
-	fmt.Println("SGN(0):    ", rt.Sgn(float64(0)))
-	fmt.Println("SGN(7):    ", rt.Sgn(float64(7)))
-	fmt.Println("INT(3.7):  ", rt.IntFloor(float64(3.7)))
-	fmt.Println("INT(-3.7): ", rt.IntFloor(float64((-3.7))))
-	fmt.Println("FIX(3.7):  ", rt.Fix(float64(3.7)))
-	fmt.Println("FIX(-3.7): ", rt.Fix(float64((-3.7))))
-	fmt.Println("SQR(16):   ", func() float64 { v_, _ := rt.Sqr(float64(16)); return v_ }())
-	fmt.Println("SIN(0):    ", rt.Sin(float64(0)))
-	fmt.Println("COS(0):    ", rt.Cos(float64(0)))
-	fmt.Println("LOG(1):    ", func() float64 { v_, _ := rt.Log(float64(1)); return v_ }())
-	fmt.Println("EXP(0):    ", rt.Exp(float64(0)))
-	fmt.Println("2^10:      ", math.Pow(2, 10))
+	rt.Out.Item("ABS(-5):   ")
+	rt.Out.Item(float32(rt.Abs(float64((-5)))))
+	rt.Out.Newline()
+	rt.Out.Item("SGN(-3):   ")
+	rt.Out.Item(rt.Sgn(float64((-3))))
+	rt.Out.Newline()
+	rt.Out.Item("SGN(0):    ")
+	rt.Out.Item(rt.Sgn(float64(0)))
+	rt.Out.Newline()
+	rt.Out.Item("SGN(7):    ")
+	rt.Out.Item(rt.Sgn(float64(7)))
+	rt.Out.Newline()
+	rt.Out.Item("INT(3.7):  ")
+	rt.Out.Item(float32(rt.IntFloor(float64(3.7))))
+	rt.Out.Newline()
+	rt.Out.Item("INT(-3.7): ")
+	rt.Out.Item(float32(rt.IntFloor(float64((-3.7)))))
+	rt.Out.Newline()
+	rt.Out.Item("FIX(3.7):  ")
+	rt.Out.Item(float32(rt.Fix(float64(3.7))))
+	rt.Out.Newline()
+	rt.Out.Item("FIX(-3.7): ")
+	rt.Out.Item(float32(rt.Fix(float64((-3.7)))))
+	rt.Out.Newline()
+	rt.Out.Item("SQR(16):   ")
+	rt.Out.Item(float32(rt.Must(rt.Sqr(float64(16)))))
+	rt.Out.Newline()
+	rt.Out.Item("SIN(0):    ")
+	rt.Out.Item(float32(rt.Sin(float64(0))))
+	rt.Out.Newline()
+	rt.Out.Item("COS(0):    ")
+	rt.Out.Item(float32(rt.Cos(float64(0))))
+	rt.Out.Newline()
+	rt.Out.Item("LOG(1):    ")
+	rt.Out.Item(float32(rt.Must(rt.Log(float64(1)))))
+	rt.Out.Newline()
+	rt.Out.Item("EXP(0):    ")
+	rt.Out.Item(float32(rt.Exp(float64(0))))
+	rt.Out.Newline()
+	rt.Out.Item("2^10:      ")
+	rt.Out.Item(float32(rt.Pow(float64(2), float64(10))))
+	rt.Out.Newline()
+	rt.RestoreTerminal()
 	os.Exit(0)
 }

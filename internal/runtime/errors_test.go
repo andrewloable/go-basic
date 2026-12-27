@@ -57,7 +57,7 @@ func TestNewErrorState(t *testing.T) {
 func TestSetHandler(t *testing.T) {
 	es := NewErrorState()
 
-	es.SetHandler("error_handler")
+	es.SetHandler("error_handler", nil)
 	if !es.HandlerActive {
 		t.Error("expected handler to be active after SetHandler")
 	}
@@ -66,7 +66,7 @@ func TestSetHandler(t *testing.T) {
 	}
 
 	// Disable handler.
-	es.SetHandler("")
+	es.SetHandler("", nil)
 	if es.HandlerActive {
 		t.Error("expected handler to be inactive after SetHandler(\"\")")
 	}
@@ -81,7 +81,7 @@ func TestSetHandler(t *testing.T) {
 
 func TestTriggerErrorWithHandler(t *testing.T) {
 	es := NewErrorState()
-	es.SetHandler("on_error")
+	es.SetHandler("on_error", nil)
 
 	err := es.TriggerError(11, 50)
 	if err == nil {
@@ -134,7 +134,7 @@ func TestTriggerErrorWithoutHandler(t *testing.T) {
 
 func TestClearError(t *testing.T) {
 	es := NewErrorState()
-	es.SetHandler("handler")
+	es.SetHandler("handler", nil)
 	es.TriggerError(5, 10)
 
 	if es.Err() == 0 {
@@ -211,7 +211,7 @@ func TestErrorMessageUnknown(t *testing.T) {
 
 func TestErrErl(t *testing.T) {
 	es := NewErrorState()
-	es.SetHandler("h")
+	es.SetHandler("h", nil)
 
 	es.TriggerError(53, 300)
 	if es.Err() != 53 {

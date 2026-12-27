@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -83,7 +84,7 @@ const (
 	PREC_IDIV   // 11 — \   (integer division — tighter than MOD)
 	PREC_MUL    // 12 — * / (multiplicative — tighter than additive)
 	PREC_UNARY  // 13 — unary - (prefix minus; used as the floor when parsing operands of unary ops)
-	PREC_POWER  // 14 — ^   (exponentiation — tightest binary operator; right-associative)
+	PREC_POWER  // 14 — ^   (exponentiation — tightest binary operator; from left to right)
 )
 
 // tokenPrecedence returns the binding power of an infix operator token.
@@ -136,13 +137,14 @@ func (p *Parser) parseExpression(precedence int) ast.Expression {
 	if left == nil {
 		return nil
 	}
+	return p.parseInfixTail(left, precedence)
+}
 
+// parseInfixTail absorbs the infix operators that follow the operand left.
+func (p *Parser) parseInfixTail(left ast.Expression, precedence int) ast.Expression {
 	// Keep consuming infix operators as long as they bind tighter than our floor.
-	// EOL and COLON are statement terminators — they always stop expression parsing.
-	for p.curToken.Type != lexer.TOKEN_EOF &&
-		p.curToken.Type != lexer.TOKEN_EOL &&
-		p.curToken.Type != lexer.TOKEN_COLON &&
-		precedence < tokenPrecedence(p.curToken.Type) {
+	// The end of the statement always stops expression parsing.
+	for !p.atStatementEnd() && precedence < tokenPrecedence(p.curToken.Type) {
 
 		left = p.parseInfixExpression(left)
 		if left == nil {
@@ -176,11 +178,13 @@ func (p *Parser) parsePrefixExpression() ast.Expression {
 	case lexer.TOKEN_LEN_KW, lexer.TOKEN_EOF_KW, lexer.TOKEN_TAB, lexer.TOKEN_SPC,
 		lexer.TOKEN_PEEK, lexer.TOKEN_INP, lexer.TOKEN_TIMER, lexer.TOKEN_INSTAT,
 		lexer.TOKEN_LBOUND, lexer.TOKEN_UBOUND, lexer.TOKEN_SCREEN,
-		lexer.TOKEN_VARPTR, lexer.TOKEN_VARSEG:
+		lexer.TOKEN_VARPTR, lexer.TOKEN_VARSEG, lexer.TOKEN_SEEK:
 		return p.parseBuiltinFunction()
 	// FN name(args) call in expression context
 	case lexer.TOKEN_FN:
 		return p.parseFnCallExpression()
+	case lexer.TOKEN_PERCENT:
+		return p.parseNamedConstUse()
 	default:
 		p.addError("unexpected token in expression: %s (%q)", lexer.TokenName(p.curToken.Type), p.curToken.Literal)
 		p.nextToken()
@@ -195,13 +199,6 @@ func (p *Parser) parseInfixExpression(left ast.Expression) ast.Expression {
 	pos := p.curPos()
 	operator := p.curToken.Literal
 	prec := tokenPrecedence(p.curToken.Type)
-
-	// Right-associative for exponentiation
-	if p.curToken.Type == lexer.TOKEN_CARET {
-		p.nextToken()
-		right := p.parseExpression(prec - 1)
-		return &ast.BinaryExpr{BasePos: pos, Left: left, Operator: operator, Right: right}
-	}
 
 	p.nextToken()
 	right := p.parseExpression(prec)
@@ -248,14 +245,23 @@ func (p *Parser) parseRadixLiteral() ast.Expression {
 	case lexer.TOKEN_BINARY_LIT:
 		base = 2
 	}
-	val, err := strconv.ParseInt(lit, base, 64)
-	if err != nil {
+	// Up to 16 bits is an INTEGER and up to 32 bits a LONG, both with a sign:
+	// &HFFFF is -1. The suffix & makes &HFFFF& the LONG 65535.
+	digits := strings.TrimRight(lit, "%&")
+	val, err := strconv.ParseUint(digits, base, 32)
+	if err != nil || strings.HasSuffix(lit, "%") && val > math.MaxUint16 {
 		p.addError("could not parse radix literal: %q", lit)
 		p.nextToken()
 		return nil
 	}
 	p.nextToken()
-	return &ast.NumberLiteral{BasePos: pos, Value: float64(val), OriginalText: lit, NumType: ast.NumInt}
+	number := &ast.NumberLiteral{BasePos: pos, OriginalText: lit}
+	if val > math.MaxUint16 || digits != lit && strings.HasSuffix(lit, "&") {
+		number.Value, number.NumType = float64(int32(val)), ast.NumLong
+	} else {
+		number.Value, number.NumType = float64(int16(val)), ast.NumInt
+	}
+	return number
 }
 
 // parseStringLiteral parses a string literal.
@@ -297,7 +303,13 @@ func (p *Parser) parseIdentifierExpression() ast.Expression {
 
 	// Check for array access or function call: name(args)
 	var expr ast.Expression
-	if p.curTokenIs(lexer.TOKEN_LPAREN) {
+	if record, fields, ok := p.splitRecord(name); ok {
+		// The lexer reads P.X as one name.
+		if p.curTokenIs(lexer.TOKEN_LPAREN) {
+			p.addError("%s: a field of a TYPE cannot be an array", name)
+		}
+		expr = p.fieldAccess(&ast.Identifier{BasePos: pos, Name: record}, fields)
+	} else if p.curTokenIs(lexer.TOKEN_LPAREN) {
 		p.nextToken() // skip (
 		args := p.parseExpressionList()
 		if !p.curTokenIs(lexer.TOKEN_RPAREN) {
@@ -333,7 +345,7 @@ func (p *Parser) parseIdentifierExpression() ast.Expression {
 	// does not normally use dot notation — it is only valid for TYPE fields.
 	for p.curToken.Type == lexer.TOKEN_ILLEGAL && p.curToken.Literal == "." {
 		p.nextToken() // skip .
-		if !p.curTokenIs(lexer.TOKEN_IDENTIFIER) {
+		if !isWord(p.curToken.Literal) { // a keyword is a valid field name
 			break
 		}
 		fieldName := p.curToken.Literal
@@ -345,7 +357,7 @@ func (p *Parser) parseIdentifierExpression() ast.Expression {
 			}
 		}
 		p.nextToken()
-		fa := &ast.FieldAccessExpression{BasePos: pos, Object: expr, Field: fieldName}
+		fa := p.fieldAccess(expr, fieldName)
 		// Check for subscript on the field: .field(idx)
 		if p.curTokenIs(lexer.TOKEN_LPAREN) {
 			p.nextToken() // skip (
@@ -380,7 +392,11 @@ func (p *Parser) parseUnaryExpression() ast.Expression {
 	pos := p.curPos()
 	op := p.curToken.Literal
 	p.nextToken()
-	operand := p.parseExpression(PREC_UNARY)
+	prec := PREC_UNARY
+	if strings.EqualFold(op, "NOT") {
+		prec = PREC_NOT // NOT A = 1 is NOT (A = 1)
+	}
+	operand := p.parseExpression(prec)
 	return &ast.UnaryExpr{BasePos: pos, Operator: op, Operand: operand}
 }
 
@@ -407,7 +423,7 @@ func (p *Parser) parseBuiltinFunction() ast.Expression {
 func (p *Parser) parseExpressionList() []ast.Expression {
 	var exprs []ast.Expression
 
-	if p.curTokenIs(lexer.TOKEN_RPAREN) || p.curTokenIs(lexer.TOKEN_EOL) || p.curTokenIs(lexer.TOKEN_EOF) {
+	if p.curTokenIs(lexer.TOKEN_RPAREN) || p.atStatementEnd() {
 		return exprs
 	}
 

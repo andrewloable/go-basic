@@ -73,7 +73,7 @@ func transpile(source string) (goSrc string, parseErrs []string, semErrs []strin
 // vmRun compiles the source through the VM backend and executes it, capturing
 // the VM's printed output.  Returns the output string, or an error if
 // compilation or execution fails.
-func vmRun(source string) (output string, err error) {
+func vmRun(source, stdin string) (output string, err error) {
 	l := lexer.New(source)
 	p := parser.New(l)
 	program := p.ParseProgram()
@@ -100,6 +100,7 @@ func vmRun(source string) (output string, err error) {
 
 	var buf strings.Builder
 	machine.SetOutput(&buf)
+	machine.SetInput(strings.NewReader(stdin)) // INPUT must not wait for the keyboard
 
 	if runErr := machine.Run(); runErr != nil {
 		return buf.String(), fmt.Errorf("vm runtime error: %w", runErr)
@@ -142,6 +143,11 @@ func sourceContainsPrint(source string) bool {
 // ---------------------------------------------------------------------------
 // Main integration test
 // ---------------------------------------------------------------------------
+
+// vmUnsupported names the programs that the VM cannot run, with the reason.
+var vmUnsupported = map[string]string{
+	"errorhandling": vmNoOnError,
+}
 
 func TestIntegration(t *testing.T) {
 	dir := testdataDir(t)
@@ -208,14 +214,17 @@ func TestIntegration(t *testing.T) {
 			// Sub-test: VM pipeline
 			// ---------------------------------------------------------------
 			t.Run("vm", func(t *testing.T) {
-				vmOutput, vmErr := vmRun(source)
+				vmOutput, vmErr := vmRun(source, "")
 
-				if vmErr != nil {
-					// Some programs use features the VM doesn't support yet.
-					// Log but don't fail -- the transpile path is the primary
-					// backend.
-					t.Logf("vm error (may be unsupported feature): %v", vmErr)
+				if reason, ok := vmUnsupported[name]; ok {
+					if reason == "" {
+						t.Error("vmUnsupported has no reason")
+					}
+					t.Logf("the VM cannot run this program: %s", reason)
 					return
+				}
+				if vmErr != nil {
+					t.Fatalf("vm error: %v", vmErr)
 				}
 
 				t.Logf("vm output (%d bytes):\n%s", len(vmOutput), vmOutput)
@@ -258,7 +267,7 @@ func TestTranspileAndVMConsistency(t *testing.T) {
 		}
 
 		// VM pipeline.
-		_, vmErr := vmRun(source)
+		_, vmErr := vmRun(source, "")
 		if vmErr == nil {
 			vmOK++
 		} else {

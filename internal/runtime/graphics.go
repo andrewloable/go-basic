@@ -54,6 +54,7 @@
 package runtime
 
 import (
+	"encoding/binary"
 	"math"
 	"strconv"
 	"strings"
@@ -78,6 +79,14 @@ type Screen struct {
 	// Graphics viewport (0,0,0,0 = full screen)
 	ViewX1, ViewY1, ViewX2, ViewY2 int
 	ViewportActive                 bool // true if viewport is set
+	ViewRelative                   bool // VIEW without SCREEN: coordinates start at (ViewX1, ViewY1)
+	// WINDOW: logical coordinates of the edges of the viewport
+	WindowActive                         bool
+	WinLeft, WinRight, WinTop, WinBottom float64
+	// Last point in logical coordinates, more exact than CursorX/CursorY.
+	// Used only with WINDOW, and only while lastExact is true.
+	lastX, lastY float64
+	lastExact    bool
 	// Text scrolling viewport (0,0 = full screen)
 	TextTop, TextBottom int
 	// Draw GML state
@@ -146,14 +155,15 @@ func allocFramebuffer(w, h int) [][]byte {
 }
 
 // CurrentScreen holds the active screen mode. Default is text mode 0 (no framebuffer).
+// Only the BASIC goroutine changes it; see gfxMu for the other goroutines.
 var CurrentScreen = &Screen{Mode: 0, Width: 80, Height: 25, Colors: 16, DrawScale: 1}
 
 // ScreenMode activates the given BASIC SCREEN mode.
 //
 // Each mode specifies a pixel width, height, and colour depth. The function
 // allocates a fresh framebuffer for graphic modes (mode != 0) and sets the
-// default colour palette. Unknown mode numbers are silently ignored, matching
-// Turbo BASIC's behaviour (the current screen remains unchanged).
+// default colour palette. An unknown mode number is error 5. The modes 3
+// (Hercules) and 4 exist in Turbo BASIC but not here: they change nothing.
 //
 // SCREEN 0 is special: it is text mode with no framebuffer. Drawing operations
 // on a nil framebuffer are no-ops.
@@ -173,15 +183,17 @@ func ScreenMode(mode int) {
 	}
 	spec, ok := specs[mode]
 	if !ok {
-		return // unknown mode — leave current screen unchanged
+		if mode != 3 && mode != 4 {
+			Raise(5)
+		}
+		return
 	}
+	Out.ResetColumn(0)
 	s := &Screen{
 		Mode:      mode,
 		Width:     spec.w,
 		Height:    spec.h,
 		Colors:    spec.c,
-		CursorX:   0,
-		CursorY:   0,
 		Palette:   defaultPalette(spec.c),
 		DrawScale: 1,
 		FgColor:   byte(spec.c - 1), // default foreground: highest palette index (e.g. 15 for 16-color)
@@ -189,36 +201,34 @@ func ScreenMode(mode int) {
 	}
 	if mode != 0 {
 		s.Framebuffer = allocFramebuffer(spec.w, spec.h)
+		s.centreLastPoint()
 	}
 
-	if mode == 0 && gfxWindowCreated {
+	if mode == 0 && gfxWindowCreated.Load() {
 		// Switching to text mode while the Ebitengine window is open:
 		// render text in the window instead of closing it.
-		CurrentScreen = s
-		gfxTextMode = true
-		gfxActive = true
+		setCurrentScreen(s)
+		gfxTextMode.Store(true)
+		gfxActive.Store(true)
 		// Resize the window to 640x400 (80 cols × 8px, 25 rows × 16px).
-		gfxNewWidth = 640
-		gfxNewHeight = 400
-		gfxNewMode = 0
-		gfxResizeReq = true
+		requestResize(640, 400, 0)
 		// Reset the text buffer for the fresh SCREEN 0.
-		if TextBuf != nil {
-			TextBuf.Clear()
+		if tb := TextBuf.Load(); tb != nil {
+			tb.Clear()
 		}
 		// Ensure the text writer is installed (intercepts stdout).
 		InstallTextWriter()
 		return
 	}
 
-	if mode != 0 && gfxTextMode {
+	if mode != 0 && gfxTextMode.Load() {
 		// Switching from text mode to a graphics mode.
-		gfxTextMode = false
+		gfxTextMode.Store(false)
 	}
 
 	// Close any existing graphics window before switching modes.
 	CloseGraphicsWindow()
-	CurrentScreen = s
+	setCurrentScreen(s)
 	// Open a graphics window for non-text modes.
 	if mode != 0 {
 		OpenGraphicsWindow()
@@ -233,8 +243,22 @@ func ScreenMode(mode int) {
 	}
 }
 
+// setCurrentScreen replaces CurrentScreen.
+func setCurrentScreen(s *Screen) {
+	gfxMu.Lock()
+	defer gfxMu.Unlock()
+	CurrentScreen = s
+}
+
 // ClearScreen fills the framebuffer with color index 0 (background).
 func ClearScreen() {
+	gfxMu.Lock()
+	defer gfxMu.Unlock()
+	clearFramebuffer()
+}
+
+// clearFramebuffer is ClearScreen for a caller that holds gfxMu.
+func clearFramebuffer() {
 	if CurrentScreen.Framebuffer == nil {
 		return
 	}
@@ -243,6 +267,33 @@ func ClearScreen() {
 			CurrentScreen.Framebuffer[y][x] = 0
 		}
 	}
+}
+
+// clearViewport fills the graphics viewport, or the whole screen when there is
+// none, with color index 0. It locks gfxMu.
+func clearViewport() {
+	gfxMu.Lock()
+	defer gfxMu.Unlock()
+	s := CurrentScreen
+	if !s.ViewportActive {
+		clearFramebuffer()
+		return
+	}
+	for y := s.ViewY1; y <= s.ViewY2; y++ {
+		for x := s.ViewX1; x <= s.ViewX2; x++ {
+			pset(x, y, 0)
+		}
+	}
+}
+
+// centreLastPoint moves the last point to the centre of the viewport, or of the
+// screen when there is none.
+func (s *Screen) centreLastPoint() {
+	s.CursorX, s.CursorY = s.Width/2, s.Height/2
+	if s.ViewportActive {
+		s.CursorX, s.CursorY = (s.ViewX1+s.ViewX2+1)/2, (s.ViewY1+s.ViewY2+1)/2
+	}
+	s.lastExact = false
 }
 
 // clampByte converts a float64 to a byte, clamping to [0, 255].
@@ -257,6 +308,7 @@ func clampByte(v float64) byte {
 }
 
 // pset is an internal helper that sets a pixel with bounds and viewport checking.
+// The caller holds gfxMu.
 func pset(x, y int, color byte) {
 	s := CurrentScreen
 	fb := s.Framebuffer
@@ -277,8 +329,6 @@ func pset(x, y int, color byte) {
 		return
 	}
 	fb[y][x] = color
-	s.CursorX = x
-	s.CursorY = y
 }
 
 // bresenhamLine draws a straight line from (x0,y0) to (x1,y1) using Bresenham's
@@ -327,22 +377,54 @@ func bresenhamLine(x0, y0, x1, y1 int, color byte) {
 
 // Pset sets a pixel at (x, y) to the given color index.
 func Pset(x, y, color float64) {
-	pset(int(x), int(y), clampByte(color))
+	gfxMu.Lock()
+	defer gfxMu.Unlock()
+	ix, iy := toScreen(x, y)
+	pset(ix, iy, clampByte(color))
+	setLastPoint(x, y)
 }
 
-// Point returns the color palette index of the pixel at screen coordinates (x, y).
-// Returns 0 if the framebuffer is nil or the coordinates are out of bounds.
+// Point returns the color palette index of the pixel at coordinates (x, y).
+// Returns -1 outside the screen or the viewport, and 0 if there is no framebuffer.
 func Point(x, y float64) float64 {
+	gfxMu.Lock()
+	defer gfxMu.Unlock()
 	s := CurrentScreen
 	fb := s.Framebuffer
 	if fb == nil {
 		return 0
 	}
-	ix, iy := int(x), int(y)
+	ix, iy := toScreen(x, y)
 	if iy < 0 || iy >= len(fb) || ix < 0 || ix >= len(fb[iy]) {
-		return 0
+		return -1
+	}
+	if s.ViewportActive && (ix < s.ViewX1 || ix > s.ViewX2 || iy < s.ViewY1 || iy > s.ViewY2) {
+		return -1
 	}
 	return float64(fb[iy][ix])
+}
+
+// PointInfo implements POINT(n), which returns a coordinate of the last point.
+// n = 0: physical x, 1: physical y, 2: logical x, 3: logical y. The logical
+// coordinates are those of WINDOW; without WINDOW they equal the physical ones.
+func PointInfo(n int) float64 {
+	s := CurrentScreen
+	px, py := s.CursorX, s.CursorY
+	if s.ViewRelative {
+		px -= s.ViewX1
+		py -= s.ViewY1
+	}
+	switch n {
+	case 0:
+		return float64(px)
+	case 1:
+		return float64(py)
+	case 2:
+		return LastX()
+	case 3:
+		return LastY()
+	}
+	return 0
 }
 
 // SetGraphicsColor sets the foreground and background color for graphics mode.
@@ -371,9 +453,12 @@ func GetBackgroundColor() float64 {
 // DrawLine draws a line or box. boxMode is "", "B", or "BF".
 // Named DrawLine to avoid conflict with Go's bufio.Scanner line reading.
 func DrawLine(x1, y1, x2, y2, color float64, boxMode string) {
-	ix1, iy1 := int(x1), int(y1)
-	ix2, iy2 := int(x2), int(y2)
+	gfxMu.Lock()
+	defer gfxMu.Unlock()
+	ix1, iy1 := toScreen(x1, y1)
+	ix2, iy2 := toScreen(x2, y2)
 	c := clampByte(color)
+	setLastPoint(x2, y2)
 
 	switch boxMode {
 	case "":
@@ -398,6 +483,9 @@ func DrawLine(x1, y1, x2, y2, color float64, boxMode string) {
 		if startX > endX {
 			startX, endX = endX, startX
 		}
+		// The window waits for gfxMu: do not walk over a huge area off the screen.
+		startX, endX = max(startX, 0), min(endX, CurrentScreen.Width-1)
+		startY, endY = max(startY, 0), min(endY, CurrentScreen.Height-1)
 		for row := startY; row <= endY; row++ {
 			for col := startX; col <= endX; col++ {
 				pset(col, row, c)
@@ -407,11 +495,23 @@ func DrawLine(x1, y1, x2, y2, color float64, boxMode string) {
 }
 
 // Circle draws an ellipse or arc.
-// aspect: 1.0 = circle, <1 = wide ellipse, >1 = tall ellipse.
-// start/end are in radians; 0,0 means full circle.
+// aspect: 1.0 = circle, <1 = wide ellipse, >1 = tall ellipse. The generated code
+// passes 1 when the program gives no aspect. BASIC computes that default from the
+// screen mode, because DOS pixels were not square; they are square here.
+// start/end are in radians, counter-clockwise; 0,0 means full circle. A negative
+// start or end stands for its absolute value plus a line from the centre to
+// that end of the arc.
 func Circle(x, y, radius, color, start, end, aspect float64) {
-	cx, cy := int(x), int(y)
+	gfxMu.Lock()
+	defer gfxMu.Unlock()
+	cx, cy := toScreen(x, y)
 	c := clampByte(color)
+	setLastPoint(x, y)
+	if s := CurrentScreen; s.WindowActive {
+		// The radius is measured along the x axis.
+		_, _, w, _ := s.viewArea()
+		radius = math.RoundToEven(radius * w / (s.WinRight - s.WinLeft))
+	}
 
 	rx := radius
 	ry := radius * aspect
@@ -452,8 +552,12 @@ func Circle(x, y, radius, color, start, end, aspect float64) {
 		}
 	} else {
 		// Arc: step from start to end
-		startAngle := start
-		endAngle := end
+		// Angles run counter-clockwise, but the y axis of the screen points down.
+		arcPoint := func(angle float64) (int, int) {
+			return cx + int(math.Round(rx*math.Cos(angle))), cy - int(math.Round(ry*math.Sin(angle)))
+		}
+		startAngle := math.Abs(start)
+		endAngle := math.Abs(end)
 		if endAngle < startAngle {
 			endAngle += 2 * math.Pi
 		}
@@ -462,14 +566,19 @@ func Circle(x, y, radius, color, start, end, aspect float64) {
 			step = 0.01
 		}
 		for angle := startAngle; angle <= endAngle; angle += step {
-			px := cx + int(math.Round(rx*math.Cos(angle)))
-			py := cy + int(math.Round(ry*math.Sin(angle)))
+			px, py := arcPoint(angle)
 			pset(px, py, c)
 		}
 		// Make sure endpoint is drawn
-		px := cx + int(math.Round(rx*math.Cos(endAngle)))
-		py := cy + int(math.Round(ry*math.Sin(endAngle)))
+		px, py := arcPoint(endAngle)
 		pset(px, py, c)
+		if start < 0 {
+			px, py := arcPoint(startAngle)
+			bresenhamLine(cx, cy, px, py, c)
+		}
+		if end < 0 {
+			bresenhamLine(cx, cy, px, py, c)
+		}
 	}
 }
 
@@ -499,17 +608,23 @@ func plotCirclePoints(cx, cy, x, y int, color byte) {
 // 4-directional connectivity means only up/down/left/right neighbours are
 // examined, not diagonals — matching Turbo BASIC's original behaviour.
 func Paint(x, y, fillColor, borderColor float64) {
+	gfxMu.Lock()
+	defer gfxMu.Unlock()
 	s := CurrentScreen
 	fb := s.Framebuffer
 	if fb == nil {
 		return
 	}
-	startX, startY := int(x), int(y)
+	startX, startY := toScreen(x, y)
+	setLastPoint(x, y)
 	fc := clampByte(fillColor)
 	bc := clampByte(borderColor)
 
 	// Bounds check start position
 	if startY < 0 || startY >= len(fb) || startX < 0 || startX >= len(fb[startY]) {
+		return
+	}
+	if s.ViewportActive && (startX < s.ViewX1 || startX > s.ViewX2 || startY < s.ViewY1 || startY > s.ViewY2) {
 		return
 	}
 
@@ -564,10 +679,14 @@ func rotateDirection(dx, dy, angle int) (int, int) {
 
 // Draw executes a GML (Graphics Macro Language) command string.
 func Draw(cmd string) {
+	gfxMu.Lock()
+	defer gfxMu.Unlock()
 	s := CurrentScreen
 	if s.Framebuffer == nil {
 		return
 	}
+
+	s.lastExact = false // the pen moves in screen pixels
 
 	i := 0
 	upper := strings.ToUpper(cmd)
@@ -672,6 +791,10 @@ func Draw(cmd string) {
 					} else {
 						newX = xv
 						newY = yv
+						if s.ViewRelative {
+							newX += s.ViewX1
+							newY += s.ViewY1
+						}
 					}
 					if !noDraw {
 						bresenhamLine(oldX, oldY, newX, newY, s.DrawColor)
@@ -754,58 +877,206 @@ func isDrawMovementCmd(ch byte) bool {
 	return false
 }
 
-// ViewPort sets the graphics viewport.
+// ViewPort sets the graphics viewport (VIEW). Later coordinates are relative to
+// its upper left corner.
 // fillColor >= 0: fill the viewport area with that color.
-// borderColor >= 0: draw a rectangle border around the viewport.
+// borderColor >= 0: draw a border around the viewport, one pixel outside it.
 func ViewPort(x1, y1, x2, y2, fillColor, borderColor float64) {
-	s := CurrentScreen
-	ix1, iy1 := int(x1), int(y1)
-	ix2, iy2 := int(x2), int(y2)
+	setViewPort(x1, y1, x2, y2, fillColor, borderColor, true)
+}
 
-	s.ViewX1 = ix1
-	s.ViewY1 = iy1
-	s.ViewX2 = ix2
-	s.ViewY2 = iy2
-	s.ViewportActive = true
+// ViewPortScreen is ViewPort for VIEW SCREEN: later coordinates stay relative
+// to the screen, and the viewport only clips.
+func ViewPortScreen(x1, y1, x2, y2, fillColor, borderColor float64) {
+	setViewPort(x1, y1, x2, y2, fillColor, borderColor, false)
+}
+
+func setViewPort(x1, y1, x2, y2, fillColor, borderColor float64, relative bool) {
+	gfxMu.Lock()
+	defer gfxMu.Unlock()
+	s := CurrentScreen
+	ViewReset() // the corners are screen coordinates, and the border is not clipped
+
+	// The corners are pixels, not logical coordinates of WINDOW.
+	ix1, ix2 := roundCoord(math.Min(x1, x2)), roundCoord(math.Max(x1, x2))
+	iy1, iy2 := roundCoord(math.Min(y1, y2)), roundCoord(math.Max(y1, y2))
 
 	if fillColor >= 0 {
 		fc := clampByte(fillColor)
-		// Fill the viewport area directly (bypass viewport clipping since we are setting it)
-		fb := s.Framebuffer
-		if fb != nil {
-			startY, endY := iy1, iy2
-			if startY > endY {
-				startY, endY = endY, startY
-			}
-			startX, endX := ix1, ix2
-			if startX > endX {
-				startX, endX = endX, startX
-			}
-			for row := startY; row <= endY; row++ {
-				if row < 0 || row >= len(fb) {
-					continue
-				}
-				for col := startX; col <= endX; col++ {
-					if col < 0 || col >= len(fb[row]) {
-						continue
-					}
-					fb[row][col] = fc
-				}
+		for row := iy1; row <= iy2; row++ {
+			for col := ix1; col <= ix2; col++ {
+				pset(col, row, fc)
 			}
 		}
 	}
 
 	if borderColor >= 0 {
 		bc := clampByte(borderColor)
-		bresenhamLine(ix1, iy1, ix2, iy1, bc) // top
-		bresenhamLine(ix2, iy1, ix2, iy2, bc) // right
-		bresenhamLine(ix2, iy2, ix1, iy2, bc) // bottom
-		bresenhamLine(ix1, iy2, ix1, iy1, bc) // left
+		bresenhamLine(ix1-1, iy1-1, ix2+1, iy1-1, bc) // top
+		bresenhamLine(ix2+1, iy1-1, ix2+1, iy2+1, bc) // right
+		bresenhamLine(ix2+1, iy2+1, ix1-1, iy2+1, bc) // bottom
+		bresenhamLine(ix1-1, iy2+1, ix1-1, iy1-1, bc) // left
 	}
+
+	s.ViewX1, s.ViewY1, s.ViewX2, s.ViewY2 = ix1, iy1, ix2, iy2
+	s.ViewportActive = true
+	s.ViewRelative = relative
+}
+
+// ViewReset removes the graphics viewport (VIEW without arguments).
+func ViewReset() {
+	s := CurrentScreen
+	s.ViewportActive = false
+	s.ViewRelative = false
+	s.lastExact = false
+}
+
+// SetWindow maps logical coordinates to the viewport (WINDOW). The smaller x is
+// at the left. The larger y is at the top, or at the bottom when screen is true
+// (WINDOW SCREEN). An area without width or height is ignored.
+func SetWindow(x1, y1, x2, y2 float64, screen bool) {
+	if x1 == x2 || y1 == y2 {
+		return
+	}
+	s := CurrentScreen
+	s.WindowActive = true
+	s.lastExact = false
+	s.WinLeft, s.WinRight = math.Min(x1, x2), math.Max(x1, x2)
+	s.WinTop, s.WinBottom = math.Max(y1, y2), math.Min(y1, y2)
+	if screen {
+		s.WinTop, s.WinBottom = s.WinBottom, s.WinTop
+	}
+}
+
+// WindowReset switches the logical coordinates off (WINDOW without arguments).
+func WindowReset() {
+	CurrentScreen.WindowActive = false
+	CurrentScreen.lastExact = false
+}
+
+// roundCoord rounds a coordinate to a pixel as BASIC does (see Cint).
+func roundCoord(v float64) int { return int(math.RoundToEven(v)) }
+
+// viewArea returns the upper left corner of the viewport in physical
+// coordinates, and the distances to its right and bottom edges (at least 1).
+// Physical coordinates are pixels as used without WINDOW: relative to the
+// viewport after VIEW, relative to the screen after VIEW SCREEN.
+func (s *Screen) viewArea() (x0, y0, w, h float64) {
+	if !s.ViewportActive {
+		return 0, 0, math.Max(float64(s.Width-1), 1), math.Max(float64(s.Height-1), 1)
+	}
+	if !s.ViewRelative {
+		x0, y0 = float64(s.ViewX1), float64(s.ViewY1)
+	}
+	return x0, y0, math.Max(float64(s.ViewX2-s.ViewX1), 1), math.Max(float64(s.ViewY2-s.ViewY1), 1)
+}
+
+// toPhysical converts logical coordinates to physical pixels, not rounded.
+func (s *Screen) toPhysical(x, y float64) (float64, float64) {
+	if !s.WindowActive {
+		return x, y
+	}
+	x0, y0, w, h := s.viewArea()
+	return x0 + (x-s.WinLeft)*w/(s.WinRight-s.WinLeft), y0 + (y-s.WinTop)*h/(s.WinBottom-s.WinTop)
+}
+
+// toLogical is the inverse of toPhysical.
+func (s *Screen) toLogical(px, py float64) (float64, float64) {
+	if !s.WindowActive {
+		return px, py
+	}
+	x0, y0, w, h := s.viewArea()
+	return s.WinLeft + (px-x0)*(s.WinRight-s.WinLeft)/w, s.WinTop + (py-y0)*(s.WinBottom-s.WinTop)/h
+}
+
+// toScreen converts the coordinates of a drawing statement to a framebuffer
+// position: WINDOW mapping, rounding, then the origin of the viewport.
+func toScreen(x, y float64) (int, int) {
+	s := CurrentScreen
+	px, py := s.toPhysical(x, y)
+	ix, iy := roundCoord(px), roundCoord(py)
+	if s.ViewRelative {
+		ix += s.ViewX1
+		iy += s.ViewY1
+	}
+	return ix, iy
+}
+
+// setLastPoint makes (x, y) the point that STEP and LINE -(x,y) start from.
+func setLastPoint(x, y float64) {
+	s := CurrentScreen
+	s.CursorX, s.CursorY = toScreen(x, y)
+	s.lastX, s.lastY = x, y
+	s.lastExact = true
+}
+
+// lastPoint returns the last point in the coordinates of drawing statements.
+func lastPoint() (float64, float64) {
+	s := CurrentScreen
+	if s.WindowActive && s.lastExact {
+		return s.lastX, s.lastY
+	}
+	px, py := s.CursorX, s.CursorY
+	if s.ViewRelative {
+		px -= s.ViewX1
+		py -= s.ViewY1
+	}
+	return s.toLogical(float64(px), float64(py))
+}
+
+// LastX returns the x coordinate of the last point referenced.
+func LastX() float64 {
+	x, _ := lastPoint()
+	return x
+}
+
+// LastY returns the y coordinate of the last point referenced.
+func LastY() float64 {
+	_, y := lastPoint()
+	return y
+}
+
+// Pmap converts one coordinate between logical (WINDOW) and physical (pixel)
+// coordinates. n = 0: logical x to physical, 1: logical y to physical,
+// 2: physical x to logical, 3: physical y to logical.
+func Pmap(v float64, n int) float64 {
+	s := CurrentScreen
+	switch n {
+	case 0:
+		x, _ := s.toPhysical(v, 0)
+		return math.RoundToEven(x)
+	case 1:
+		_, y := s.toPhysical(0, v)
+		return math.RoundToEven(y)
+	case 2:
+		x, _ := s.toLogical(v, 0)
+		return x
+	case 3:
+		_, y := s.toLogical(0, v)
+		return y
+	}
+	return 0
+}
+
+// maxTextRow returns the last row that LOCATE and VIEW PRINT accept: the most
+// rows that WIDTH can select in the current mode, because WIDTH does nothing here.
+func maxTextRow() int {
+	switch CurrentScreen.Mode {
+	case 0:
+		return 50
+	case 9, 10:
+		return 43
+	case 11, 12:
+		return 60
+	}
+	return 25
 }
 
 // ViewPrint sets the text scrolling viewport (top/bottom row numbers).
 func ViewPrint(top, bottom float64) {
+	if int(top) < 1 || int(bottom) < int(top) || int(bottom) > maxTextRow() {
+		Raise(5)
+	}
 	CurrentScreen.TextTop = int(top)
 	CurrentScreen.TextBottom = int(bottom)
 }
@@ -846,13 +1117,42 @@ func screenPlaneInfo() (bppPerPlane int, planes int) {
 //	          for each row: plane0 bytes, plane1 bytes, ..., planeN bytes
 //	          each plane's row data is padded to byte boundary
 //
-// The slice is automatically grown if needed.
-func GraphicsGet(x1, y1, x2, y2 int, arr *[]int32) {
+// The slice is automatically grown if needed. An array of another element type
+// holds the same bytes.
+func GraphicsGet[T SpriteElement](fx1, fy1, fx2, fy2 float64, arr *[]T) {
+	if arr == nil {
+		return
+	}
+	var data []int32
+	n := graphicsGet(fx1, fy1, fx2, fy2, &data)
+	if n == 0 {
+		return
+	}
+	raw, _ := binary.Append(nil, binary.LittleEndian, data) // cannot fail for fixed-size types
+	var elem T
+	size := binary.Size(elem)
+	needed := (n + size - 1) / size
+	for len(raw) < needed*size {
+		raw = append(raw, 0)
+	}
+	if len(*arr) < needed {
+		*arr = make([]T, needed)
+	}
+	_, _ = binary.Decode(raw, binary.LittleEndian, (*arr)[:needed])
+}
+
+// SpriteElement is an element type of the arrays of GET and PUT.
+type SpriteElement interface{ int16 | int32 | float32 | float64 }
+
+// graphicsGet is GraphicsGet for []int32. It returns the number of bytes used.
+func graphicsGet(fx1, fy1, fx2, fy2 float64, arr *[]int32) int {
 	s := CurrentScreen
 	fb := s.Framebuffer
 	if fb == nil || arr == nil {
-		return
+		return 0
 	}
+	x1, y1 := toScreen(fx1, fy1)
+	x2, y2 := toScreen(fx2, fy2)
 	if x1 > x2 {
 		x1, x2 = x2, x1
 	}
@@ -883,6 +1183,7 @@ func GraphicsGet(x1, y1, x2, y2 int, arr *[]int32) {
 	(*arr)[0] = int32(uint16(w*bppPerPlane)) | (int32(uint16(h)) << 16)
 
 	gfxMu.Lock()
+	defer gfxMu.Unlock()
 	// Data is interleaved per row: for each row, store all planes' bytes.
 	byteOffset := 0 // byte offset within data portion (after header's 4 bytes)
 	for row := y1; row <= y2; row++ {
@@ -925,7 +1226,7 @@ func GraphicsGet(x1, y1, x2, y2 int, arr *[]int32) {
 			}
 		}
 	}
-	gfxMu.Unlock()
+	return 4 + totalDataBytes
 }
 
 // GraphicsPut draws sprite data from an integer array onto the framebuffer.
@@ -936,12 +1237,25 @@ func GraphicsGet(x1, y1, x2, y2 int, arr *[]int32) {
 // for each row: plane0 bytes, plane1 bytes, ..., planeN bytes.
 //
 // action: "PSET", "PRESET", "AND", "OR", "XOR" (default "XOR").
-func GraphicsPut(x, y int, arr []int32, action string) {
+func GraphicsPut[T SpriteElement](fx, fy float64, arr []T, action string) {
+	raw, _ := binary.Append(nil, binary.LittleEndian, arr) // cannot fail for fixed-size types
+	for len(raw)%4 != 0 {
+		raw = append(raw, 0)
+	}
+	data := make([]int32, len(raw)/4)
+	_, _ = binary.Decode(raw, binary.LittleEndian, data)
+	graphicsPut(fx, fy, data, action)
+}
+
+// graphicsPut is GraphicsPut for []int32.
+func graphicsPut(fx, fy float64, arr []int32, action string) {
 	s := CurrentScreen
 	fb := s.Framebuffer
 	if fb == nil || len(arr) < 1 {
 		return
 	}
+
+	x, y := toScreen(fx, fy)
 
 	// Decode QBasic header.
 	header := arr[0]
@@ -1006,6 +1320,7 @@ func GraphicsPut(x, y int, arr []int32, action string) {
 
 	// Second pass: apply pixels to framebuffer.
 	gfxMu.Lock()
+	defer gfxMu.Unlock()
 	for row := 0; row < h; row++ {
 		dy := y + row
 		if dy < 0 || dy >= len(fb) {
@@ -1016,12 +1331,16 @@ func GraphicsPut(x, y int, arr []int32, action string) {
 			if dx < 0 || dx >= len(fb[dy]) {
 				continue
 			}
+			if s.ViewportActive && (dx < s.ViewX1 || dx > s.ViewX2 || dy < s.ViewY1 || dy > s.ViewY2) {
+				continue
+			}
 			pixel := pixels[row][col]
 			switch action {
 			case "PSET":
 				fb[dy][dx] = pixel
 			case "PRESET":
-				fb[dy][dx] = ^pixel
+				// Inverse within the colours of the mode.
+				fb[dy][dx] = byte(s.Colors-1) - pixel&byte(s.Colors-1)
 			case "AND":
 				fb[dy][dx] &= pixel
 			case "OR":
@@ -1031,5 +1350,4 @@ func GraphicsPut(x, y int, arr []int32, action string) {
 			}
 		}
 	}
-	gfxMu.Unlock()
 }

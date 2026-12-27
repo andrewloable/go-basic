@@ -198,8 +198,8 @@ func TestBinaryExprPower(t *testing.T) {
 		},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "math.Pow(") {
-		t.Errorf("expected math.Pow(, got:\n%s", out)
+	if !strings.Contains(out, "rt.Pow(") {
+		t.Errorf("expected rt.Pow(, got:\n%s", out)
 	}
 }
 
@@ -598,9 +598,9 @@ func TestEmitBinaryExprAllOps(t *testing.T) {
 		{"-", "-"},
 		{"*", "*"},
 		{"/", "/"},
-		{"\\", "int("},   // integer division
-		{"MOD", "% int("}, // modulo (Go uses %)
-		{"^", "math.Pow"},
+		{"\\", "rt.IDiv("},
+		{"MOD", "rt.Mod("},
+		{"^", "rt.Pow"},
 		{"=", "=="},
 		{"<>", "!="},
 		{"<", " < "},
@@ -831,13 +831,13 @@ func TestEmitFunctionCallTabSpc(t *testing.T) {
 	num := &ast.NumberLiteral{Value: 10, OriginalText: "10"}
 
 	out := generate(t, makeCallPrint("TAB", num))
-	if !strings.Contains(out, "rt.Spc(") {
-		t.Errorf("TAB: expected rt.Spc( in output, got:\n%s", out)
+	if !strings.Contains(out, "rt.Out.Tab(int(10))") {
+		t.Errorf("TAB: expected rt.Out.Tab( in output, got:\n%s", out)
 	}
 
 	out = generate(t, makeCallPrint("SPC", num))
-	if !strings.Contains(out, "rt.Spc(") {
-		t.Errorf("SPC: expected rt.Spc( in output, got:\n%s", out)
+	if !strings.Contains(out, "rt.Out.Spc(int(10))") {
+		t.Errorf("SPC: expected rt.Out.Spc( in output, got:\n%s", out)
 	}
 }
 

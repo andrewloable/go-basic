@@ -29,18 +29,18 @@ package runtime
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 )
 
 // Left returns the leftmost n characters of s.
 // BASIC: LEFT$(s, n) — no index adjustment needed; counts from the left edge.
-// If n > len(s), returns s unchanged. If n < 0, returns "".
+// If n > len(s), returns s unchanged. A negative n is error 5.
 func Left(s string, n int) string {
 	if n < 0 {
-		return ""
+		Raise(5)
 	}
 	if n >= len(s) {
 		return s
@@ -50,10 +50,10 @@ func Left(s string, n int) string {
 
 // Right returns the rightmost n characters of s.
 // BASIC: RIGHT$(s, n) — counts from the right edge; no 1-based adjustment needed.
-// If n > len(s), returns s unchanged. If n < 0, returns "".
+// If n > len(s), returns s unchanged. A negative n is error 5.
 func Right(s string, n int) string {
 	if n < 0 {
-		return ""
+		Raise(5)
 	}
 	if n >= len(s) {
 		return s
@@ -61,30 +61,39 @@ func Right(s string, n int) string {
 	return s[len(s)-n:]
 }
 
+// ToEnd is the length argument of Mid when the BASIC program gives none.
+const ToEnd = math.MaxInt32
+
 // Mid returns a substring starting at 1-based position start with the given length.
 // BASIC: MID$(s, start[, length]) — the central string function in BASIC programs.
 //
 // Key index translation: BASIC start=1 maps to Go index 0 (idx = start - 1).
-// When length is -1, the caller wants "from start to end of string."
-// If start < 1, it is treated as 1. If start > len(s), returns "".
+// Without a length the caller passes ToEnd: "from start to end of string."
+// If start > len(s), returns "". A start below 1 or a negative length is error 5.
 func Mid(s string, start, length int) string {
-	if start < 1 {
-		start = 1
+	if start < 1 || length < 0 {
+		Raise(5)
 	}
 	if start > len(s) {
 		return ""
 	}
 	// Convert to 0-based index.
 	idx := start - 1
-	if length < 0 {
-		// Return from start to end.
-		return s[idx:]
+	return s[idx : idx+min(length, len(s)-idx)]
+}
+
+// MidSet returns s with a part replaced by the start of v.
+// BASIC: MID$(s, start[, length]) = v — the length of s never changes. A length
+// of -1 means that it was not given. A bad position is error 5.
+func MidSet(s string, start, length int, v string) string {
+	if start < 1 || start > len(s) || length < -1 {
+		panic(&BasicError{Code: 5, Message: ErrorMessage(5)})
 	}
-	end := idx + length
-	if end > len(s) {
-		end = len(s)
+	n := min(len(v), len(s)-start+1)
+	if length >= 0 {
+		n = min(n, length)
 	}
-	return s[idx:end]
+	return s[:start-1] + v[:n] + s[start-1+n:]
 }
 
 // Instr finds the first occurrence of find in s beginning at 1-based position start.
@@ -95,10 +104,10 @@ func Mid(s string, start, length int) string {
 //  1. Convert input start (1-based) to Go slice index (0-based): idx = start - 1.
 //  2. Convert the result of strings.Index (0-based) back to 1-based: return idx+pos+1.
 //
-// If start is 0, it defaults to 1 (permissive BASIC compatibility).
+// A start below 1 is error 5.
 func Instr(start int, s, find string) int {
-	if start <= 0 {
-		start = 1
+	if start < 1 {
+		Raise(5)
 	}
 	if start > len(s) {
 		return 0
@@ -123,7 +132,7 @@ func Len(s string) int {
 // BASIC raises "Illegal function call" in that case rather than returning 0.
 func Asc(s string) (int, error) {
 	if len(s) == 0 {
-		return 0, errors.New("illegal function call: empty string")
+		return 0, newError(5)
 	}
 	return int(s[0]), nil
 }
@@ -133,7 +142,7 @@ func Asc(s string) (int, error) {
 // Returns an error if n is outside [0, 255].
 func Chr(n int) (string, error) {
 	if n < 0 || n > 255 {
-		return "", errors.New("illegal function call: argument out of range (0-255)")
+		return "", newError(5)
 	}
 	// Not string(byte(n)): that gives the two-byte UTF-8 text for 128-255.
 	return string([]byte{byte(n)}), nil
@@ -143,22 +152,12 @@ func Chr(n int) (string, error) {
 // BASIC: STR$(n) — positive numbers include a leading space where a minus sign
 // would appear; this is a quirk of BASIC's formatting convention preserved here
 // for fidelity. Inverse of VAL.
-func Str(n float64) string {
-	// BASIC behavior: positive numbers have a leading space where the sign would be.
-	if n == 0 {
-		// Avoid "-0".
-		return " 0"
-	}
-	if n < 0 {
-		return fmt.Sprintf("%g", n)
-	}
-	return fmt.Sprintf(" %g", n)
-}
+func Str(n any) string { return NumStr(n) }
 
 // Val converts a string to a float64, consuming as many numeric characters as
 // possible from the left and ignoring the rest.
 // BASIC: VAL(s$) — stops at the first character that cannot be part of a number.
-// Handles leading whitespace, optional sign, decimal point, and E notation.
+// Handles leading whitespace, optional sign, decimal point, and E or D notation.
 // Returns 0 for strings with no numeric prefix.
 //
 // Implementing VAL is a mini-lexer exercise: the function hand-rolls a numeric
@@ -172,6 +171,10 @@ func Val(s string) float64 {
 	}
 	if i >= len(s) {
 		return 0
+	}
+
+	if s[i] == '&' {
+		return radixVal(s[i+1:])
 	}
 
 	start := i
@@ -202,8 +205,8 @@ func Val(s string) float64 {
 		return 0
 	}
 
-	// Exponent part (E or e notation).
-	if i < len(s) && (s[i] == 'E' || s[i] == 'e') {
+	// Exponent part: E, or D for a DOUBLE.
+	if i < len(s) && strings.IndexByte("EeDd", s[i]) >= 0 {
 		j := i + 1
 		if j < len(s) && (s[j] == '+' || s[j] == '-') {
 			j++
@@ -220,13 +223,47 @@ func Val(s string) float64 {
 	}
 
 	// Parse the valid numeric portion.
-	numStr := s[start:i]
+	numStr := strings.NewReplacer("D", "E", "d", "E").Replace(s[start:i])
 	var result float64
 	_, err := fmt.Sscanf(numStr, "%g", &result)
 	if err != nil {
 		return 0
 	}
 	return result
+}
+
+// radixVal returns the value of a number after &: H is hexadecimal, B is binary
+// and O or no letter is octal. As in BASIC, a value of 16 bits is an INTEGER
+// and one of 32 bits a LONG, so &HFFFF is -1.
+func radixVal(s string) float64 {
+	base := 8
+	if s != "" {
+		switch s[0] {
+		case 'H', 'h':
+			base, s = 16, s[1:]
+		case 'B', 'b':
+			base, s = 2, s[1:]
+		case 'O', 'o':
+			s = s[1:]
+		}
+	}
+	end := 0
+	for end < len(s) {
+		if _, err := strconv.ParseUint(s[end:end+1], base, 8); err != nil {
+			break
+		}
+		end++
+	}
+	n, err := strconv.ParseUint(s[:end], base, 64)
+	switch {
+	case err != nil:
+		return 0
+	case n <= math.MaxUint16:
+		return float64(int16(n))
+	case n <= math.MaxUint32:
+		return float64(int32(n))
+	}
+	return float64(n)
 }
 
 // Hex returns the uppercase hexadecimal string for n, with no "0x" prefix.
@@ -303,20 +340,20 @@ func Trim(s string) string {
 	})
 }
 
-// Space returns a string of n spaces. If n < 0, returns "".
+// Space returns a string of n spaces. A negative n is error 5.
 func Space(n int) string {
 	if n < 0 {
-		return ""
+		Raise(5)
 	}
 	return strings.Repeat(" ", n)
 }
 
 // StringRepeat returns a string of n repetitions of the byte char.
 // Corresponds to BASIC's STRING$(n, char) function.
-// If n < 0, returns "".
+// A negative n is error 5.
 func StringRepeat(n int, char byte) string {
 	if n < 0 {
-		return ""
+		Raise(5)
 	}
 	return strings.Repeat(string([]byte{char}), n)
 }
@@ -368,7 +405,7 @@ func Mkd(n float64) string {
 // Corresponds to BASIC's CVI function.
 func Cvi(s string) (int16, error) {
 	if len(s) < 2 {
-		return 0, errors.New("illegal function call: string too short for CVI (need 2 bytes)")
+		return 0, newError(5)
 	}
 	v := binary.LittleEndian.Uint16([]byte(s[:2]))
 	return int16(v), nil
@@ -378,7 +415,7 @@ func Cvi(s string) (int16, error) {
 // Corresponds to BASIC's CVL function.
 func Cvl(s string) (int32, error) {
 	if len(s) < 4 {
-		return 0, errors.New("illegal function call: string too short for CVL (need 4 bytes)")
+		return 0, newError(5)
 	}
 	v := binary.LittleEndian.Uint32([]byte(s[:4]))
 	return int32(v), nil
@@ -388,7 +425,7 @@ func Cvl(s string) (int32, error) {
 // Corresponds to BASIC's CVS function.
 func Cvs(s string) (float32, error) {
 	if len(s) < 4 {
-		return 0, errors.New("illegal function call: string too short for CVS (need 4 bytes)")
+		return 0, newError(5)
 	}
 	bits := binary.LittleEndian.Uint32([]byte(s[:4]))
 	return math.Float32frombits(bits), nil
@@ -398,7 +435,7 @@ func Cvs(s string) (float32, error) {
 // Corresponds to BASIC's CVD function.
 func Cvd(s string) (float64, error) {
 	if len(s) < 8 {
-		return 0, errors.New("illegal function call: string too short for CVD (need 8 bytes)")
+		return 0, newError(5)
 	}
 	bits := binary.LittleEndian.Uint64([]byte(s[:8]))
 	return math.Float64frombits(bits), nil

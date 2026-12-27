@@ -19,21 +19,14 @@
 //
 // # Implementation Strategy
 //
-// Because Go does not have a setjmp equivalent, the generated code implements
-// BASIC error handling using a combination of:
+// Go has no setjmp, so the generated code turns every ON ERROR GOTO target into
+// a closure, as it does for a GOSUB target. In a program with ON ERROR GOTO,
+// each statement that can fail runs inside Trap. A fault is a Go panic with a
+// *BasicError. Trap recovers it and calls the handler closure, which returns
+// what the RESUME statement asked for: continue, retry, or jump to a label.
 //
-//  1. ErrorState — a struct that holds the handler label, last error, ERR, and ERL.
-//  2. TriggerError — called at every potential error site; if a handler is active
-//     it returns the error (and generated code checks the return value to jump to
-//     the handler label via a Go switch on a state variable); otherwise it panics.
-//  3. defer + recover — in the generated program's main function, a deferred
-//     function catches panics from unhandled BASIC errors and prints them.
-//
-// This is an example of the N-way control flow problem in transpilers: the source
-// language has control flow primitives (GOTO, ON ERROR, RESUME) that do not map
-// cleanly to the target language. The solution is to encode the control flow
-// state explicitly in a runtime variable and translate each jump to a Go switch
-// or for-loop that checks that variable.
+// Without an active handler the panic reaches RunMain, which prints the message
+// and ends the program with exit code 1.
 //
 // # Error Code Table
 //
@@ -43,7 +36,13 @@
 
 package runtime
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"syscall"
+)
 
 // basicErrorMessages maps standard BASIC error codes to their messages.
 var basicErrorMessages = map[int]string{
@@ -63,19 +62,24 @@ var basicErrorMessages = map[int]string{
 	24: "Device timeout",
 	25: "Device fault",
 	27: "Out of paper",
+	50: "FIELD overflow",
 	52: "Bad file number",
 	53: "File not found",
 	54: "Bad file mode",
 	55: "File already open",
+	57: "Device I/O error",
 	58: "File already exists",
+	59: "Bad record length",
 	61: "Disk full",
 	62: "Input past end of file",
 	63: "Bad record number",
 	64: "Bad filename",
 	67: "Too many files",
 	68: "Device unavailable",
+	70: "Permission denied",
 	71: "Disk not ready",
 	72: "Disk media error",
+	75: "Path/File access error",
 	76: "Path not found",
 }
 
@@ -99,22 +103,83 @@ func (e *BasicError) Error() string {
 	return fmt.Sprintf("Error %d: %s", e.Code, e.Message)
 }
 
+// newError returns a BasicError with the standard message for code.
+func newError(code int) *BasicError {
+	return &BasicError{Code: code, Message: ErrorMessage(code)}
+}
+
+// validCode returns code, the argument of an ERROR statement, or 5 (Illegal
+// function call) if it is not from 1 to 255.
+func validCode(code int) int {
+	if code < 1 || code > 255 {
+		return 5
+	}
+	return code
+}
+
+// ErrorCode returns the BASIC error number for an error of a file operation.
+func ErrorCode(err error) int {
+	var be *BasicError
+	switch {
+	case errors.As(err, &be):
+		return be.Code
+	case errors.Is(err, fs.ErrNotExist):
+		return 53
+	case errors.Is(err, syscall.ENOTDIR):
+		return 76
+	case errors.Is(err, syscall.ENOSPC):
+		return 61
+	case errors.Is(err, fs.ErrExist):
+		return 58
+	case errors.Is(err, fs.ErrPermission):
+		return 70
+	case errors.Is(err, io.EOF):
+		return 62
+	}
+	return 57
+}
+
+// Must returns v, the result of a function in a BASIC expression, or raises the
+// error.
+func Must[T any](v T, err error) T {
+	if err != nil {
+		panic(newError(ErrorCode(err)))
+	}
+	return v
+}
+
+// PathError converts the error of an operation on a directory (MKDIR, CHDIR,
+// RMDIR, or the directory of a new file). A missing name is "Path not found"
+// there, and an existing or non-empty directory is an access error.
+func PathError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, fs.ErrNotExist):
+		return newError(76)
+	case errors.Is(err, fs.ErrExist):
+		return newError(75)
+	}
+	return err
+}
+
 // ErrorState holds the mutable global state that BASIC's error handling model
 // requires. There is exactly one ErrorState per generated program, created at
 // startup and passed (via pointer) to every generated function that can raise
 // an error.
 //
 // Fields mirror the BASIC programmer's view:
-//   - HandlerActive / HandlerLabel — set by "ON ERROR GOTO label".
+//   - HandlerActive / HandlerLabel / handler — set by "ON ERROR GOTO label".
 //   - LastError / LastERR / LastERL — readable via the ERR and ERL variables.
-//   - ResumeLabel — set by the RESUME statement so the handler can jump back.
 type ErrorState struct {
 	HandlerActive bool        // true when ON ERROR GOTO has been executed
 	HandlerLabel  string      // the label to jump to on error
 	LastError     *BasicError // the most recently triggered error (nil if none)
 	LastERL       int         // line number of the last error (BASIC's ERL)
 	LastERR       int         // error code of the last error (BASIC's ERR)
-	ResumeLabel   string      // label to jump back to for a bare RESUME statement
+	Line          int         // last line number passed; set only in programs that use ERL
+	depth         int         // number of Trap calls whose statement is running
+	handler       func() int  // the closure for HandlerLabel; see Trap
 }
 
 // NewErrorState creates a fresh error state.
@@ -125,17 +190,10 @@ func NewErrorState() *ErrorState {
 // TriggerError creates a BasicError, records it in the ErrorState, and either
 // returns it (when a handler is active) or panics (when no handler is set).
 //
-// Generated code calls this at every potential error site:
-//
-//	if err := _es.TriggerError(5, 42); err != nil {
-//	    _gotoLabel = "errorHandler"
-//	    goto _dispatch
-//	}
-//
-// The nil-vs-non-nil return value is the bridge between BASIC's ON ERROR model
-// and Go's structured control flow. When no handler is active, panicking lets
-// Go's own stack unwinding and a top-level recover() print a clean error message.
+// Programs without ON ERROR GOTO raise their errors with it; the others use
+// Raise inside Trap.
 func (es *ErrorState) TriggerError(code int, line int) *BasicError {
+	code = validCode(code)
 	msg := ErrorMessage(code)
 	err := &BasicError{
 		Code:    code,
@@ -153,14 +211,15 @@ func (es *ErrorState) TriggerError(code int, line int) *BasicError {
 	panic(err)
 }
 
-// SetHandler sets the ON ERROR GOTO target. Pass "" to disable (ON ERROR GOTO 0).
-func (es *ErrorState) SetHandler(label string) {
-	if label == "" {
-		es.HandlerActive = false
-		es.HandlerLabel = ""
-	} else {
-		es.HandlerActive = true
-		es.HandlerLabel = label
+// SetHandler sets the ON ERROR GOTO target and its closure. Pass "" and nil to
+// disable trapping (ON ERROR GOTO 0). Inside a handler, that makes the error
+// that is being handled fatal, as in BASIC.
+func (es *ErrorState) SetHandler(label string, handler func() int) {
+	es.HandlerActive = label != ""
+	es.HandlerLabel = label
+	es.handler = handler
+	if label == "" && es.LastError != nil {
+		panic(es.LastError)
 	}
 }
 
