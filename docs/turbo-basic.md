@@ -1301,6 +1301,7 @@ All other words without a blank are names, as in QuickBASIC: `PRINT5`, `FORI`, `
 
 - The result of `INTEGER` arithmetic overflows only when it is stored in an `INTEGER`: with `A% = 30000`, `PRINT A% + A%` prints 60000. QuickBASIC stops with "Overflow".
 - A literal such as `.1` is `DOUBLE` when it is stored in a `DOUBLE`: after `X# = .1`, `PRINT X#` prints `.1`. QBasic prints `.1000000014901161`.
+- The quotient of two `INTEGER` values is `DOUBLE` when it is stored in a `DOUBLE`: after `X# = 1 / 3`, `PRINT X#` prints `.3333333333333333`. In QuickBASIC it has the precision of a `SINGLE`.
 - A new `STRING * n` variable holds blanks. In QuickBASIC it holds `CHR$(0)`.
 - An assignment to a `FIELD` variable (`A$ = "x"` instead of `LSET A$ = "x"`) does not detach it from the record buffer: the next `GET` changes it again.
 

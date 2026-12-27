@@ -38,6 +38,18 @@ go test ./...
 
 The integration tests build and run many generated programs, so they take much longer than the other packages.
 
+### Tests with real devices
+
+Tests with a real window, keyboard and sound card are skipped unless `GOBASIC_DEVICE_TESTS` is `1`. CI runs them on every push:
+
+```sh
+GOBASIC_DEVICE_TESTS=1 go test -p 1 -run 'TestWindow|TestGorilla|TestSound|TestProgramWithDevices' . ./internal/integration
+```
+
+On Linux they need `xvfb`, `xdotool`, `openbox`, `imagemagick`, `pulseaudio`, `pulseaudio-utils` and `libasound2-plugins`. The other systems run only `TestProgramWithDevices`, which opens a window for a moment.
+
+The window tests compare the window with the pictures in `testdata/window`. After a wanted change, run them with `-args -update-pictures` and look at every changed picture.
+
 ## Code Coverage
 
 ```sh

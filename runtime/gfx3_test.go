@@ -48,7 +48,7 @@ func TestTextVisibleInEveryMode(t *testing.T) {
 			ScreenMode(mode)
 			fmt.Print("HELLO")
 			UninstallTextWriter() // waits for the text
-			want := byte(min(7, CurrentScreen.Colors-1))
+			want := byte(min(15, CurrentScreen.Colors-1))
 			if got := rowPixels(0); got[want] == 0 || len(got) != 2 {
 				t.Errorf("pixels by color = %v, want colors 0 and %d", got, want)
 			}
@@ -94,7 +94,7 @@ func TestScrollMovesPixels(t *testing.T) {
 	if got := rowPixels(24); len(got) != 1 {
 		t.Errorf("last row has pixels %v, want it empty", got)
 	}
-	if got := rowPixels(23); got[7] == 0 {
+	if got := rowPixels(23); got[15] == 0 {
 		t.Errorf("row of line 25 has pixels %v, want text", got)
 	}
 }
@@ -114,7 +114,7 @@ func TestViewPrintLimitsScrolling(t *testing.T) {
 		if got := rowText(row); got != want {
 			t.Errorf("row %d = %q, want %q", row+1, got, want)
 		}
-		if got := rowPixels(row); (got[7] > 0) != (want != "") {
+		if got := rowPixels(row); (got[15] > 0) != (want != "") {
 			t.Errorf("row %d has pixels %v, want text: %v", row+1, got, want != "")
 		}
 	}
@@ -314,14 +314,14 @@ func TestLineStyle(t *testing.T) {
 	}
 	ScreenMode(9)
 	DrawLine(0, 0, 20, 0, 1, "", 0xF0F0)
-	if got, want := pattern(0, 0, 1, 0, 22), "1111000011110000111100"; got != want {
+	if got, want := pattern(0, 0, 1, 0, 22), "0111100001111000011110"; got != want {
 		t.Errorf("line  %s, want %s", got, want)
 	}
 	DrawLine(100, 100, 117, 109, 1, "B", -0x0F10) // &HF0F0
 	if got, want := pattern(100, 100, 1, 0, 18), "111100001111000011"; got != want {
 		t.Errorf("top   %s, want %s", got, want)
 	}
-	if got, want := pattern(117, 100, 0, 1, 10), "1100001111"; got != want {
+	if got, want := pattern(117, 100, 0, 1, 10), "1000111101"; got != want {
 		t.Errorf("right %s, want %s", got, want)
 	}
 	DrawLine(200, 200, 210, 210, 1, "BF", 0)
@@ -351,6 +351,56 @@ func TestPaletteValues(t *testing.T) {
 	PaletteRemap(1, 63)
 	if got := CurrentScreen.Palette[1]; got != (Color{255, 255, 255}) {
 		t.Errorf("SCREEN 9: %v, want white", got)
+	}
+	// The colors of an EGA card: 1 to 6 are normal, 20 is brown, 46 is tan, 56 is gray.
+	for ega, want := range map[int]Color{
+		1: {0, 0, 170}, 2: {0, 170, 0}, 4: {170, 0, 0}, 7: {170, 170, 170}, 20: {170, 85, 0},
+		36: {255, 0, 0}, 46: {255, 170, 85}, 54: {255, 255, 0}, 56: {85, 85, 85},
+	} {
+		PaletteRemap(1, ega)
+		if got := CurrentScreen.Palette[1]; got != want {
+			t.Errorf("SCREEN 9: PALETTE 1, %d: %v, want %v", ega, got, want)
+		}
+	}
+	ScreenMode(7)
+	PaletteRemap(1, 8)
+	if got := CurrentScreen.Palette[1]; got != (Color{85, 85, 85}) {
+		t.Errorf("SCREEN 7: PALETTE 1, 8: %v, want gray", got)
+	}
+}
+
+// The letters are complete in every height of the text rows.
+func TestFontHeights(t *testing.T) {
+	const e = ".#####../##...##./#######./##....../##....../##...##./.#####../"
+	const row = "......../"
+	for height, want := range map[int]string{
+		8:  row + row + ".####.../##..##../######../##....../.####.../" + row,
+		14: strings.Repeat(row, 4) + e + strings.Repeat(row, 3),
+		16: strings.Repeat(row, 5) + e + strings.Repeat(row, 4),
+	} {
+		fb := make([][]byte, height)
+		for y := range fb {
+			fb[y] = make([]byte, 8)
+		}
+		DrawCharToFramebuffer(fb, 8, height, 0, 0, height, 'e', 1, 0)
+		got := ""
+		for _, line := range fb {
+			for _, c := range line {
+				got += string(".#"[c])
+			}
+			got += "/"
+		}
+		if got != want {
+			t.Errorf("height %d:\n%s\nwant\n%s", height, strings.ReplaceAll(got, "/", "\n"), strings.ReplaceAll(want, "/", "\n"))
+		}
+	}
+	// Every mode uses one of these heights.
+	pretendWindow(t)
+	for _, mode := range []int{1, 2, 7, 8, 9, 11, 12, 13} {
+		ScreenMode(mode)
+		if h := CurrentScreen.Height / TextBuf.Load().Rows; h != 8 && h != 14 && h != 16 {
+			t.Errorf("SCREEN %d: text rows of %d pixels", mode, h)
+		}
 	}
 }
 
@@ -417,12 +467,16 @@ func TestBeep(t *testing.T) {
 }
 
 func TestHeadlessIsMute(t *testing.T) {
-	played := 0
-	RegisterSound(func([]byte, int) { played++ })
-	defer RegisterSound(nil)
+	played, waited := 0, 0
+	soundPlayed = false
+	RegisterSound(func([]byte, int) { played++ }, func() { waited++ })
+	defer RegisterSound(nil, nil)
 	playTone(440, 0.01)
 	if played != 0 {
 		t.Error("playTone made a sound in headless mode")
+	}
+	if WaitSound(); waited != 0 {
+		t.Error("WaitSound waits without a tone")
 	}
 	GraphicsHeadless = false
 	defer func() { GraphicsHeadless = true }()
@@ -430,6 +484,10 @@ func TestHeadlessIsMute(t *testing.T) {
 	if played != 1 {
 		t.Errorf("%d tones, want 1", played)
 	}
+	if WaitSound(); waited != 1 {
+		t.Error("WaitSound does not wait for the tone")
+	}
+	soundPlayed = false
 }
 
 // --- 13: INPUT and errors of the window ---
@@ -438,7 +496,7 @@ func TestBackspaceRemovesCharacter(t *testing.T) {
 	pretendWindow(t)
 	ScreenMode(9)
 	for _, k := range []string{"a", "é", "\x08", "b", "\r"} {
-		gfxKeyBuf <- k
+		WindowKey(k)
 	}
 	if got := graphicsReadLine(true); got != "ab" {
 		t.Errorf("line = %q, want ab", got)

@@ -157,19 +157,16 @@ func Str(n any) string { return NumStr(n) }
 // Val converts a string to a float64, consuming as many numeric characters as
 // possible from the left and ignoring the rest.
 // BASIC: VAL(s$) — stops at the first character that cannot be part of a number.
-// Handles leading whitespace, optional sign, decimal point, and E or D notation.
+// Ignores blanks; handles an optional sign, decimal point, and E or D notation.
 // Returns 0 for strings with no numeric prefix.
 //
 // Implementing VAL is a mini-lexer exercise: the function hand-rolls a numeric
 // scanner rather than using strconv.ParseFloat so it can apply BASIC's exact
 // stop-on-first-non-digit rule (which differs from Go's ParseFloat error model).
 func Val(s string) float64 {
-	// Skip leading whitespace.
+	s = blanks.Replace(s)
 	i := 0
-	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
-		i++
-	}
-	if i >= len(s) {
+	if s == "" {
 		return 0
 	}
 
@@ -224,13 +221,15 @@ func Val(s string) float64 {
 
 	// Parse the valid numeric portion.
 	numStr := strings.NewReplacer("D", "E", "d", "E").Replace(s[start:i])
-	var result float64
-	_, err := fmt.Sscanf(numStr, "%g", &result)
+	result, err := strconv.ParseFloat(numStr, 64)
 	if err != nil {
-		return 0
+		Raise(6) // the syntax is right, so the number is too large
 	}
 	return result
 }
+
+// blanks removes the characters that VAL ignores, also inside a number.
+var blanks = strings.NewReplacer(" ", "", "\t", "", "\n", "")
 
 // radixVal returns the value of a number after &: H is hexadecimal, B is binary
 // and O or no letter is octal. As in BASIC, a value of 16 bits is an INTEGER
@@ -254,45 +253,47 @@ func radixVal(s string) float64 {
 		}
 		end++
 	}
-	n, err := strconv.ParseUint(s[:end], base, 64)
+	if end == 0 {
+		return 0
+	}
+	n, err := strconv.ParseUint(s[:end], base, 32)
 	switch {
 	case err != nil:
-		return 0
+		Raise(6)
 	case n <= math.MaxUint16:
 		return float64(int16(n))
-	case n <= math.MaxUint32:
-		return float64(int32(n))
 	}
-	return float64(n)
+	return float64(int32(n))
 }
 
 // Hex returns the uppercase hexadecimal string for n, with no "0x" prefix.
-// BASIC: HEX$(n) — negative values are treated as unsigned 16-bit, matching
-// Turbo BASIC's behaviour on the 16-bit DOS platform.
+// BASIC: HEX$(n); see unsigned for negative values.
 func Hex(n int) string {
-	if n < 0 {
-		// Turbo BASIC treats negative numbers as unsigned 16-bit.
-		return fmt.Sprintf("%X", uint16(n))
-	}
-	return fmt.Sprintf("%X", n)
+	return fmt.Sprintf("%X", unsigned(n))
 }
 
 // Oct returns the octal string for n, with no "0o" prefix.
 // BASIC: OCT$(n) — like HEX$, negatives are treated as unsigned 16-bit.
 func Oct(n int) string {
-	if n < 0 {
-		return fmt.Sprintf("%o", uint16(n))
-	}
-	return fmt.Sprintf("%o", n)
+	return fmt.Sprintf("%o", unsigned(n))
 }
 
 // Bin returns the binary string representation of an integer.
 // Output has no prefix. Turbo BASIC extension.
 func Bin(n int) string {
-	if n < 0 {
-		return fmt.Sprintf("%b", uint16(n))
+	return fmt.Sprintf("%b", unsigned(n))
+}
+
+// unsigned returns the bits of a number for HEX$, OCT$ and BIN$: 16 bits for a
+// negative INTEGER and 32 for a negative LONG. Another number is error 6.
+func unsigned(n int) uint32 {
+	switch {
+	case n < math.MinInt32 || n > math.MaxInt32:
+		Raise(6)
+	case n < 0 && n >= math.MinInt16:
+		return uint32(uint16(n))
 	}
-	return fmt.Sprintf("%b", n)
+	return uint32(n)
 }
 
 // UCase converts the ASCII letters of a string to uppercase. All other bytes
@@ -358,11 +359,11 @@ func StringRepeat(n int, char byte) string {
 	return strings.Repeat(string([]byte{char}), n)
 }
 
-// FirstByte returns the first byte of s, or 0 if s is empty.
+// FirstByte returns the first byte of s. An empty string is error 5.
 // Used for STRING$(n, s$), which repeats the first character of s$.
 func FirstByte(s string) byte {
-	if len(s) == 0 {
-		return 0
+	if s == "" {
+		Raise(5)
 	}
 	return s[0]
 }

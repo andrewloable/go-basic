@@ -5,6 +5,7 @@ package runtime
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -65,6 +66,8 @@ func TestPastedKeys(t *testing.T) {
 		{"escape", "\x1b", []string{"\x1b"}},
 		{"escape_then_text", "\x1bOK\x1b\x1b", []string{"\x1b", "O", "K", "\x1b", "\x1b"}},
 		{"long", "123456789012", []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "1", "2"}},
+		{"accents", "é€ñx", []string{"\x82", "?", "\xa4", "x"}},
+		{"code_page_437", "\x82a", []string{"\x82", "a"}},
 		{"enter_backspace", "\r\x7f\x03", []string{"\r", "\x08", "\x03"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -135,6 +138,32 @@ func TestTypedAheadIsShown(t *testing.T) {
 		n, _ := keyboard.Read(buf)
 		if got := string(buf[:n]); got != "42\r\n" {
 			t.Errorf("the terminal shows %q", got)
+		}
+	})
+}
+
+// SHELL after INKEY$ gives the command a normal terminal, and INKEY$ works again
+// after it. SLEEP waits for a key.
+func TestShellAndSleepAfterInkey(t *testing.T) {
+	state := t.TempDir() + "/state"
+	withTerminal(t, func(keyboard *os.File) {
+		Inkey()
+		if err := ShellStatement("stty -a > " + state); err != nil {
+			t.Error(err)
+		}
+		data, _ := os.ReadFile(state)
+		if s := " " + strings.Join(strings.Fields(string(data)), " ") + " "; !strings.Contains(s, " icanon ") || !strings.Contains(s, " echo ") {
+			t.Errorf("the terminal of the command: %s", s)
+		}
+		_, _ = keyboard.WriteString("a")
+		if got := keys(1); !slices.Equal(got, []string{"a"}) {
+			t.Errorf("INKEY$ after SHELL = %q", got)
+		}
+		begin := time.Now()
+		time.AfterFunc(300*time.Millisecond, func() { _, _ = keyboard.WriteString("b") })
+		SleepKey()
+		if d := time.Since(begin); d < 200*time.Millisecond {
+			t.Errorf("SLEEP waited only %v", d)
 		}
 	})
 }

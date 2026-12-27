@@ -36,8 +36,8 @@ func TestPrintAndDrawingOrder(t *testing.T) {
 	for i := range 200 {
 		Locate(1, 1)
 		Out.Item("\xdb\xdb")
-		if got := Point(3, 3); got != 7 {
-			t.Fatalf("round %d: Point = %v after PRINT, want 7", i, got)
+		if got := Point(3, 3); got != 15 {
+			t.Fatalf("round %d: Point = %v after PRINT, want 15", i, got)
 		}
 		DrawLine(0, 0, 20, 13, 2, "BF")
 		if got := Point(3, 3); got != 2 {

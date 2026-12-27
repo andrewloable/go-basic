@@ -40,7 +40,7 @@ func TestPointInfo(t *testing.T) {
 	}
 	ScreenMode(9)
 	Pset(10, 20, 3)
-	check(10, 20, 10, 20, 0)
+	check(10, 20, 10, 20)
 
 	SetWindow(0, 0, 1, 1, false)
 	Pset(1, 0.25, 3)

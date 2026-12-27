@@ -102,6 +102,17 @@ func bufferedKey() string {
 	switch b[0] {
 	case 127: // DEL, the Backspace key
 		key = "\x08"
+	default:
+		// A character of a UTF-8 terminal, which Inkey makes one byte.
+		for i := 2; i <= utf8.UTFMax && b[0] >= utf8.RuneSelf; i++ {
+			if b, err = stdin.Peek(i); err != nil {
+				break
+			}
+			if utf8.Valid(b) {
+				key, n = string(b), i
+				break
+			}
+		}
 	case 27:
 		n = escapeLength()
 		b, _ = stdin.Peek(n)

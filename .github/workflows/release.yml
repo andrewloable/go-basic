@@ -1,0 +1,38 @@
+name: Release check
+
+# After the tag of a release is pushed, other people must be able to install it and
+# to build transpiled programs with it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOPROXY: direct
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: source
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: source/go.mod
+          cache: false
+      - name: Install the tool
+        run: |
+          go install "github.com/andrewloable/go-basic@$GITHUB_REF_NAME"
+          test "$(go-basic version)" = "go-basic $GITHUB_REF_NAME"
+      - name: Build a transpiled program as its own module
+        run: |
+          mkdir "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app"
+          go mod init myapp
+          go-basic transpile "$GITHUB_WORKSPACE/source/examples/hello.bas" -o main.go
+          go get "github.com/andrewloable/go-basic@$GITHUB_REF_NAME"
+          go mod tidy
+          go build -o myapp .
+          test "$(./myapp)" = "HELLO WORLD"

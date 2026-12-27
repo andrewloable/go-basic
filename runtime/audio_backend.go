@@ -11,11 +11,16 @@ const (
 // program was built without the package runtime/sound.
 var playPCM func(pcm []byte, sampleRate int)
 
+// waitPCM waits until all samples of playPCM have been heard.
+var waitPCM func()
+
 // RegisterSound is called by the package runtime/sound when the program starts.
 // The runtime does not import that package, because its audio library makes
 // every program larger and needs cgo on Linux. The generated code of a program
 // that uses sound does.
-func RegisterSound(play func(pcm []byte, sampleRate int)) { playPCM = play }
+func RegisterSound(play func(pcm []byte, sampleRate int), wait func()) {
+	playPCM, waitPCM = play, wait
+}
 
 // sineWavePCM generates 16-bit signed PCM samples for a sine wave tone.
 func sineWavePCM(freqHz, durationSec float64) []byte {
@@ -65,4 +70,16 @@ func playTone(freqHz, durationSec float64) {
 	}
 
 	playPCM(sineWavePCM(freqHz, durationSec), audioSampleRate)
+	soundPlayed = true
+}
+
+// soundPlayed is true if a tone went to playPCM.
+var soundPlayed bool
+
+// WaitSound waits until the last tone has been heard. Without it, the end of the
+// program would cut off what the audio device still has in its buffer.
+func WaitSound() {
+	if soundPlayed {
+		waitPCM()
+	}
 }

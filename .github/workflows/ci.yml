@@ -40,13 +40,28 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libc6-dev libgl1-mesa-dev libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev libxxf86vm-dev libasound2-dev pkg-config xvfb
+          sudo apt-get install -y libc6-dev libgl1-mesa-dev libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev libxxf86vm-dev libasound2-dev pkg-config xvfb xdotool openbox imagemagick pulseaudio pulseaudio-utils libasound2-plugins
           Xvfb :99 -screen 0 1024x768x24 > /dev/null 2>&1 &
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
 
       - run: go build ./...
       - run: go vet ./...
       - run: go test -timeout 75m ./...
+
+      # Real windows, keys and sound. They measure times, so nothing else runs
+      # at the same time. On Linux each program gets its own virtual screen and
+      # sound card.
+      - name: Device tests
+        env:
+          GOBASIC_DEVICE_TESTS: "1"
+        run: go test -p 1 -v -timeout 20m -run 'TestWindow|TestGorilla|TestSound|TestProgramWithDevices' . ./internal/integration
+      - name: Keep the pictures of failed window tests
+        if: failure() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-pictures
+          path: /tmp/gobasic-*.png
+          if-no-files-found: ignore
 
       - name: Run a text program without a display
         if: runner.os == 'Linux'
@@ -90,3 +105,41 @@ jobs:
         run: go test -run='^$' -fuzz='^FuzzLexer$' -fuzztime=20s ./internal/lexer
       - name: Fuzz the parser
         run: go test -run='^$' -fuzz='^FuzzParser$' -fuzztime=20s ./internal/parser
+
+  # The files of a release, built as in docs/build.md, start on every system and
+  # compile programs outside of the repository.
+  binaries:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libc6-dev libgl1-mesa-dev libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev libxxf86vm-dev libasound2-dev pkg-config xvfb
+      - run: CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/tool/go-basic.exe" .
+      - name: Compile and run programs with it
+        run: |
+          cp examples/hello.bas examples/circle_draw.bas "$RUNNER_TEMP/tool"
+          cd "$RUNNER_TEMP/tool"
+          ./go-basic.exe version
+          ./go-basic.exe compile hello.bas -o hello.exe
+          test "$(./hello.exe | tr -d '\r')" = "HELLO WORLD"
+          ./go-basic.exe compile circle_draw.bas -o circle.exe
+          if [ "$RUNNER_OS" = Linux ]; then
+            GOBASIC_HEADLESS= xvfb-run -a ./circle.exe
+          else
+            GOBASIC_HEADLESS= ./circle.exe
+          fi

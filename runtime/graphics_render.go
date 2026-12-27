@@ -5,10 +5,8 @@ import (
 	"math"
 	"os"
 	goruntime "runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
-	"unicode/utf8"
 )
 
 var (
@@ -97,27 +95,31 @@ func WindowResize() (width, height, mode int, ok bool) {
 	return req.width, req.height, req.mode, true
 }
 
-// WindowKey adds a key, in the form of INKEY$, to the key buffer. The key is lost
+// WindowKey adds a key, in the form of INKEY$ or a UTF-8 character, to the key
+// buffer. The key is lost
 // if the buffer is full.
 func WindowKey(key string) {
 	select {
-	case gfxKeyBuf <- key:
+	case gfxKeyBuf <- keyChar(key):
 	default:
 	}
 }
 
 // WindowPixels returns the picture as RGBA pixels for a window of the given size,
-// or nil if there is nothing to show. Without a change it returns the picture of the
+// or nil if there is nothing to show. If changed is false, it is the picture of the
 // last call again. The slice is valid until the next call; only the window may call
 // it.
-func WindowPixels(width, height int) []byte {
+func WindowPixels(width, height int) (pixels []byte, changed bool) {
+	windowPicture.drawn = false
 	switch {
 	case width <= 0 || height <= 0 || !gfxActive.Load():
-		return nil
+		return nil, false
 	case gfxTextMode.Load():
-		return textPixels(width, height)
+		pixels = textPixels(width, height)
+	default:
+		pixels = framebufferPixels(width, height)
 	}
-	return framebufferPixels(width, height)
+	return pixels, windowPicture.drawn
 }
 
 // windowPicture is the last result of WindowPixels. source is the Screen or the
@@ -126,6 +128,7 @@ var windowPicture struct {
 	pixels        []byte
 	width, height int
 	source        any
+	drawn         bool // the last call of WindowPixels has drawn it
 }
 
 // pictureOf returns the pixels of windowPicture. draw is true if the caller must
@@ -141,7 +144,7 @@ func pictureOf(source any, width, height int, changed bool) (pixels []byte, draw
 	} else {
 		clear(p.pixels)
 	}
-	p.source, p.width, p.height = source, width, height
+	p.source, p.width, p.height, p.drawn = source, width, height, true
 	return p.pixels, true
 }
 
@@ -295,6 +298,7 @@ func exitOnBasicError() {
 	}
 	UninstallTextWriter()
 	fmt.Fprintln(os.Stderr, err.Error())
+	WaitSound()
 	os.Exit(1)
 }
 
@@ -307,12 +311,14 @@ func RunMain(basicProgram func()) {
 		// In headless mode or without the package runtime/window, no window will ever be created. Run directly.
 		defer exitOnBasicError()
 		basicProgram()
+		WaitSound()
 		return
 	}
 
 	go func() {
 		defer exitOnBasicError()
 		basicProgram()
+		WaitSound()
 		// Clean up text writer if active before exiting.
 		UninstallTextWriter()
 		RestoreTerminal() // before main can return
@@ -402,12 +408,17 @@ func SetPaletteEntry(index int, r, g, b uint8) {
 
 // PaletteRemap remaps a palette index using an EGA color number (0-63).
 // This is the standard QBasic PALETTE statement: PALETTE index, egaColor.
-// EGA colors encode 2-bit RGB values in the format: xxRGBrgb
-// where R,G,B are high bits and r,g,b are low bits.
+// See egaToRGB. The CGA modes and SCREEN 7 and 8 have only the colors 0 to 15 of the
+// standard palette.
 // In the VGA modes 11 to 13 the color is red + 256*green + 65536*blue, each from
 // 0 to 63; another value is error 5.
+// In every mode -1 changes nothing, and a color or an attribute that the mode does
+// not have is error 5.
 func PaletteRemap(index, egaColor int) {
-	if egaColor < 0 {
+	if index < 0 || index >= CurrentScreen.Colors || egaColor < -1 {
+		Raise(5)
+	}
+	if egaColor == -1 {
 		return
 	}
 	if CurrentScreen.Mode >= 11 {
@@ -419,6 +430,13 @@ func PaletteRemap(index, egaColor int) {
 		return
 	}
 	if egaColor > 63 {
+		Raise(5)
+	}
+	if CurrentScreen.Mode < 9 {
+		if egaColor < 16 {
+			c := defaultPalette(16)[egaColor]
+			SetPaletteEntry(index, c.R, c.G, c.B)
+		}
 		return
 	}
 	r, g, b := egaToRGB(egaColor)
@@ -446,15 +464,10 @@ func PaletteReset() {
 }
 
 // egaToRGB converts a 6-bit EGA color number (0-63) to 8-bit RGB.
-// EGA color encoding: bits 5-3 = high RGB, bits 2-0 = low rgb
-// Format: bit5=R' bit4=G' bit3=B' bit2=r bit1=g bit0=b
-// Each channel = (high_bit * 2 + low_bit) * 85 → 0, 85, 170, 255
+// The bits are rgbRGB: a capital letter adds 170 to its channel, a small one 85.
 func egaToRGB(c int) (r, g, b uint8) {
-	// Extract 2-bit color channels from the EGA color number.
-	rBit := ((c>>5)&1)<<1 | ((c >> 2) & 1) // R' and r
-	gBit := ((c>>4)&1)<<1 | ((c >> 1) & 1) // G' and g
-	bBit := ((c>>3)&1)<<1 | (c & 1)        // B' and b
-	return uint8(rBit * 85), uint8(gBit * 85), uint8(bBit * 85)
+	channel := func(shift int) uint8 { return uint8(c>>shift&1*170 + c>>(shift+3)&1*85) }
+	return channel(2), channel(1), channel(0)
 }
 
 // IsGraphicsMode returns true when a graphics SCREEN mode is active and the
@@ -494,15 +507,8 @@ func graphicsReadLine(newline bool) string {
 			if k == "\x08" || k == "\x7f" {
 				// Backspace
 				if len(buf) > 0 {
-					_, size := utf8.DecodeLastRune(buf)
-					buf = buf[:len(buf)-size]
-					// The text buffer has a cell for each byte, a terminal for each
-					// character.
-					cells := 1
-					if IsTextWriterActive() {
-						cells = size
-					}
-					writeScreen(strings.Repeat("\b \b", cells))
+					buf = buf[:len(buf)-1] // WindowKey makes each character one byte
+					writeScreen("\b \b")
 				}
 				continue
 			}

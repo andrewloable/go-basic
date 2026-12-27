@@ -9,14 +9,14 @@ import (
 // the picture counts.
 func TestWindowPixelsOnlyAfterChange(t *testing.T) {
 	pretendWindow(t)
-	show := func() []byte { return bytes.Clone(WindowPixels(640, 400)) }
+	show := func() []byte { pixels, _ := WindowPixels(640, 400); return bytes.Clone(pixels) }
 	idle := func(name string) {
 		t.Helper()
 		show()
-		pixels := WindowPixels(640, 400)
+		pixels, _ := WindowPixels(640, 400)
 		old := pixels[3]
 		pixels[3] = 77 // stays if the picture is not converted again
-		if again := WindowPixels(640, 400); &again[0] != &pixels[0] || again[3] != 77 {
+		if again, changed := WindowPixels(640, 400); changed || &again[0] != &pixels[0] || again[3] != 77 {
 			t.Errorf("%s: the picture is converted again without a change", name)
 		}
 		pixels[3] = old
@@ -33,7 +33,8 @@ func TestWindowPixelsOnlyAfterChange(t *testing.T) {
 			before := show()
 			step.do()
 			syncText()
-			if bytes.Equal(before, show()) {
+			after, changed := WindowPixels(640, 400)
+			if !changed || bytes.Equal(before, after) {
 				t.Errorf("%s: the window shows the old picture", step.name)
 			}
 		}
@@ -74,7 +75,7 @@ func TestWindowPixelsOnlyAfterChange(t *testing.T) {
 		{"SCREEN 0 to 9", func() { ScreenMode(9); Pset(1, 1, 2) }},
 		{"SCREEN 9 to 0", func() { ScreenMode(0); writeScreen("y") }},
 	})
-	if got := len(WindowPixels(320, 200)); got != 320*200*4 {
-		t.Errorf("%d bytes after a change of the size", got)
+	if got, changed := WindowPixels(320, 200); len(got) != 320*200*4 || !changed {
+		t.Errorf("%d bytes after a change of the size", len(got))
 	}
 }

@@ -46,6 +46,7 @@ package runtime
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -193,7 +194,7 @@ func (fm *FileManager) FileOpen(num int, name string, mode FileMode, recLen int)
 		}
 	}
 	if mode == FileModeInput {
-		bf.Reader = bufio.NewReader(f)
+		bf.Reader = bufio.NewReader(&textReader{file: f})
 	}
 	if mode == FileModeOutput || mode == FileModeAppend {
 		bf.Writer = bufio.NewWriter(f)
@@ -278,6 +279,25 @@ func (fm *FileManager) getFile(num int) (*BasicFile, error) {
 }
 
 // --- Sequential I/O ---
+
+// textReader reads a file that is open for INPUT. As in DOS, the character 26
+// (Ctrl-Z) is the end of the text.
+type textReader struct {
+	file  io.Reader
+	ended bool
+}
+
+func (r *textReader) Read(p []byte) (int, error) {
+	if r.ended {
+		return 0, io.EOF
+	}
+	n, err := r.file.Read(p)
+	if i := bytes.IndexByte(p[:n], 26); i >= 0 {
+		r.ended = true
+		return i, io.EOF
+	}
+	return n, err
+}
 
 // FileInput reads the next comma- or newline-delimited token from a sequential file.
 // BASIC: INPUT #num, var — reads one value per call; the caller (generated code)
@@ -423,15 +443,25 @@ func (fm *FileManager) FileLineInput(num int) (string, error) {
 		return "", fmt.Errorf("file #%d not open for input: %w", num, newError(54))
 	}
 
-	line, err := bf.Reader.ReadString('\n')
-	if err == io.EOF && line != "" {
-		err = nil // last line without a line end
+	// A line ends with CR LF, or with one of them.
+	var line []byte
+	for {
+		ch, err := bf.Reader.ReadByte()
+		switch {
+		case err == io.EOF && len(line) > 0:
+			return string(line), nil // last line without a line end
+		case err != nil:
+			return string(line), err
+		case ch == '\r':
+			if next, err := bf.Reader.Peek(1); err == nil && next[0] == '\n' {
+				bf.Reader.Discard(1)
+			}
+			return string(line), nil
+		case ch == '\n':
+			return string(line), nil
+		}
+		line = append(line, ch)
 	}
-	line = strings.TrimRight(line, "\r\n")
-	if err != nil {
-		return line, err
-	}
-	return line, nil
 }
 
 // Printer returns the Printer of a file that is open for writing.
@@ -586,19 +616,11 @@ func (fm *FileManager) RandomGet(num int, rec int) error {
 		return err
 	}
 
-	// Clear the buffer
-	for i := range bf.FieldBuf {
-		bf.FieldBuf[i] = ' '
-	}
-
 	n, err := bf.Handle.Read(bf.FieldBuf)
 	if err != nil && err != io.EOF {
 		return err
 	}
-	// Pad remainder with spaces if short read
-	for i := n; i < bf.RecLen; i++ {
-		bf.FieldBuf[i] = ' '
-	}
+	clear(bf.FieldBuf[n:]) // a record that is not in the file has zero bytes
 	bf.lastRec = rec
 	bf.pastEnd = n < bf.RecLen
 	bf.refresh(0, bf.RecLen)
@@ -757,8 +779,8 @@ func (fm *FileManager) Eof(num int) (bool, error) {
 
 // Loc returns the current record/byte position for the given file number.
 // For random files, returns the last record number read/written, and for binary
-// files the byte position. For sequential files it is the number of the 128-byte
-// block of the last byte read or written, 0 before the first one.
+// files the byte position. For sequential files it is the number of 128-byte blocks:
+// the ones that were read from, or that are full if the file is written.
 func (fm *FileManager) Loc(num int) (int64, error) {
 	bf, err := fm.getFile(num)
 	if err != nil {
@@ -770,7 +792,10 @@ func (fm *FileManager) Loc(num int) (int64, error) {
 	}
 	pos, err := bf.pos()
 	if bf.Mode != FileModeBinary {
-		pos = (pos + 127) / 128
+		if bf.Reader != nil {
+			pos += 127
+		}
+		pos /= 128
 	}
 	return pos, err
 }
@@ -850,7 +875,7 @@ func (bf *BasicFile) seek(pos int64) (err error) {
 	} else {
 		_, err = bf.Handle.Seek(pos-1, io.SeekStart)
 		if bf.Reader != nil {
-			bf.Reader.Reset(bf.Handle) // drop data read ahead at the old position
+			bf.Reader.Reset(&textReader{file: bf.Handle}) // drop data read ahead at the old position
 		}
 	}
 	return err

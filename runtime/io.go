@@ -304,8 +304,8 @@ func parseNumericField(format string, pos *int) string {
 		hasHash = true // allow scientific notation fields
 	}
 
-	// Trailing sign: + or -
-	if i < len(format) && (format[i] == '+' || format[i] == '-') {
+	// Trailing sign: + or -. After a leading + it belongs to the next field.
+	if !strings.HasPrefix(field.String(), "+") && i < len(format) && (format[i] == '+' || format[i] == '-') {
 		// Only append if the field has content (to avoid consuming a standalone + or -).
 		if field.Len() > 0 {
 			field.WriteByte(format[i])
@@ -794,6 +794,9 @@ func AnsiCls() string {
 //
 // Except for CLS 2, the last graphics point moves to the centre of the viewport.
 func Cls(mode int) {
+	if mode > 2 {
+		Raise(5)
+	}
 	syncText()
 	s := CurrentScreen
 	if s.Framebuffer != nil {
@@ -878,15 +881,28 @@ func AnsiColor(fg, bg int) string {
 // SetColor implements the BASIC COLOR statement. A value of -1 means that the
 // argument was left out: that color does not change. It also sets the default
 // colors of the graphics statements. In SCREEN 1 the arguments are the background
-// color and the palette.
+// color and the palette, and in SCREEN 7 to 10 the background is a color of PALETTE.
 func SetColor(fg, bg int) {
-	if CurrentScreen.Mode == 1 {
+	m := CurrentScreen.Mode
+	if m == 2 || m == 1 && max(fg, bg) > 255 || m >= 7 && m != 11 && fg >= CurrentScreen.Colors ||
+		(m == 7 || m == 8) && bg > 15 {
+		Raise(5)
+	}
+	if m == 1 {
 		setCGAColors(fg, bg)
 		return
 	}
 	syncText()
+	if m >= 7 && m <= 10 && bg >= 0 {
+		// The background is the color of attribute 0, on the whole screen.
+		PaletteRemap(0, bg)
+		bg = -1
+	}
 	textColored = textColored || fg >= 0 || bg >= 0
 	switch {
+	case CurrentScreen.Mode != 0 && IsTextWriterActive():
+		// Not with ANSI codes: SCREEN 13 has 256 colors.
+		TextBuf.Load().changeColor(fg, bg)
 	case fg >= 0 && bg >= 0:
 		writeScreen(AnsiColor(fg, bg))
 	case fg >= 0:

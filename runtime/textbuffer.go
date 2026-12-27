@@ -16,8 +16,8 @@ import (
 // TextCell represents a single character cell in the text buffer.
 type TextCell struct {
 	Char byte // CP437 character code
-	Fg   byte // foreground color index (0-15)
-	Bg   byte // background color index (0-15)
+	Fg   byte // foreground color index
+	Bg   byte // background color index
 }
 
 // TextBuffer holds a grid of text cells with cursor state.
@@ -28,6 +28,7 @@ type TextBuffer struct {
 	CursorR      int          // 0-based cursor row
 	CursorC      int          // 0-based cursor column
 	CurFg, CurBg byte         // current color state
+	full         bool         // the last row is full: the next character goes to a new row
 	changed      bool         // since the window converted the cells
 	top, bottom  int          // 0-based first and last row of the scroll region (VIEW PRINT)
 }
@@ -71,6 +72,7 @@ func (tb *TextBuffer) Clear() {
 	}
 	tb.CursorR = tb.top
 	tb.CursorC = 0
+	tb.full = false
 }
 
 // clearRegion resets the cells of the scroll region to spaces.
@@ -93,6 +95,7 @@ func (tb *TextBuffer) setRegion(top, bottom int) {
 	tb.top = min(max(top, 0), tb.Rows-1)
 	tb.bottom = min(max(bottom, tb.top), tb.Rows-1)
 	tb.CursorR, tb.CursorC = tb.top, 0
+	tb.full = false
 }
 
 // SetCursor moves the cursor to the given 0-based row and column.
@@ -113,6 +116,7 @@ func (tb *TextBuffer) SetCursor(row, col int) {
 	}
 	tb.CursorR = row
 	tb.CursorC = col
+	tb.full = false
 }
 
 // SetColor sets the current foreground and background color indices.
@@ -121,6 +125,18 @@ func (tb *TextBuffer) SetColor(fg, bg byte) {
 	defer tb.mu.Unlock()
 	tb.CurFg = fg
 	tb.CurBg = bg
+}
+
+// changeColor is SetColor without a color that is negative.
+func (tb *TextBuffer) changeColor(fg, bg int) {
+	tb.mu.Lock()
+	defer tb.mu.Unlock()
+	if fg >= 0 {
+		tb.CurFg = byte(fg)
+	}
+	if bg >= 0 {
+		tb.CurBg = byte(bg)
+	}
 }
 
 // PutChar writes a character at the current cursor position and advances the cursor.
@@ -134,6 +150,12 @@ func (tb *TextBuffer) PutChar(ch byte) {
 // putCharLocked is the internal implementation (caller must hold tb.mu).
 func (tb *TextBuffer) putCharLocked(ch byte) {
 	tb.changed = true
+	if tb.full {
+		tb.full = false
+		if ch != '\r' && ch != '\b' {
+			tb.nextRowLocked()
+		}
+	}
 	switch ch {
 	case '\n':
 		tb.nextRowLocked()
@@ -162,7 +184,11 @@ func (tb *TextBuffer) putCharLocked(ch byte) {
 			tb.renderCellToFB(tb.CursorR, tb.CursorC, ch, tb.CurFg, tb.CurBg)
 		}
 		tb.CursorC++
-		if tb.CursorC >= tb.Cols {
+		switch {
+		case tb.CursorC < tb.Cols:
+		case tb.CursorR == tb.bottom:
+			tb.full = true // a full last row does not scroll yet
+		default:
 			tb.nextRowLocked()
 		}
 	}

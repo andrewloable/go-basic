@@ -342,6 +342,7 @@ func (p *Parser) parseCaseValues() []ast.CaseValue {
 		if p.curTokenIs(lexer.TOKEN_IS) {
 			// CASE IS > value
 			p.nextToken() // skip IS
+			p.joinRelational()
 			cv.IsComparison = true
 			cv.Comparison = p.curToken.Literal
 			p.nextToken() // skip operator

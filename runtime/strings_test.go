@@ -675,11 +675,11 @@ func TestHighBytesKept(t *testing.T) {
 }
 
 func TestFirstByte(t *testing.T) {
-	if got := FirstByte(""); got != 0 {
-		t.Errorf("FirstByte(\"\") = %d, want 0", got)
+	if got := FirstByte("abc"); got != 'a' {
+		t.Errorf("FirstByte(abc) = %d", got)
 	}
-	if got := FirstByte("\xc8a"); got != 200 {
-		t.Errorf("FirstByte = %d, want 200", got)
+	if code := raised(t, func() { FirstByte("") }); code != 5 {
+		t.Errorf("an empty string: error %d, want 5", code)
 	}
 }
 

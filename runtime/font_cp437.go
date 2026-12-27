@@ -528,17 +528,18 @@ var cp437Font = [256][16]byte{
 
 // DrawCharToFramebuffer renders a single CP437 character glyph into a palette-indexed
 // framebuffer ([][]byte). px and py are the top-left pixel coordinates. charH is the
-// character height in pixels (the 16-row glyph is scaled to fit charH rows).
+// character height in pixels: 8, 14 or 16. The 14-row font is the 16-row font
+// without its first and last row, which only line characters use.
 // fg and bg are palette indices.
 func DrawCharToFramebuffer(fb [][]byte, screenW, screenH, px, py, charH int, ch, fg, bg byte) {
-	glyph := &cp437Font[ch]
-	for row := 0; row < charH; row++ {
-		// Map the output row to a glyph row (scale 16-row font to charH).
-		glyphRow := row * 16 / charH
-		if glyphRow >= 16 {
-			glyphRow = 15
-		}
-		bits := glyph[glyphRow]
+	glyph := cp437Font[ch][:]
+	switch charH {
+	case 8:
+		glyph = font8[ch][:]
+	case 14:
+		glyph = glyph[1:15]
+	}
+	for row, bits := range glyph {
 		y := py + row
 		if y < 0 || y >= screenH {
 			continue

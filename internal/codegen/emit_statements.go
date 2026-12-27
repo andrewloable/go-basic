@@ -101,17 +101,11 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 	case *ast.RestoreStatement:
 		g.emitRestore(s)
 	case *ast.EndStatement:
-		g.imports["os"] = true
-		g.writeLine("rt.RestoreTerminal()")
-		g.writeLine("os.Exit(0)")
+		g.emitEnd("os.Exit(0)")
 	case *ast.StopStatement:
-		g.imports["os"] = true
-		g.writeLine("rt.RestoreTerminal()")
-		g.writeLine("os.Exit(0) // STOP")
+		g.emitEnd("os.Exit(0) // STOP")
 	case *ast.SystemStatement:
-		g.imports["os"] = true
-		g.writeLine("rt.RestoreTerminal()")
-		g.writeLine("os.Exit(0) // SYSTEM")
+		g.emitEnd("os.Exit(0) // SYSTEM")
 	case *ast.LineNumberStatement:
 		g.emitLineNumber(s)
 	case *ast.LabelStatement:
@@ -735,4 +729,14 @@ func (g *CodeGenerator) emitOnComputedGoto(s *ast.OnComputedGotoStatement) {
 	}
 	g.indent--
 	g.writeLine("}")
+}
+
+// emitEnd ends the program with the Go statement exit.
+func (g *CodeGenerator) emitEnd(exit string) {
+	g.imports["os"] = true
+	if g.sound {
+		g.writeLine("rt.WaitSound()")
+	}
+	g.writeLine("rt.RestoreTerminal()")
+	g.writeLine(exit)
 }

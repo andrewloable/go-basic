@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // deviceModules are in every program with a window or sound.
@@ -95,5 +97,33 @@ func TestProgramsWithoutDisplay(t *testing.T) {
 	out, err := run("SCREEN 9\n")
 	if err == nil || !strings.Contains(out, "needs a display") || strings.Contains(out, "panic") {
 		t.Errorf("graphics program: %q, error %v, want a message about the display", out, err)
+	}
+}
+
+// A program with graphics and sound runs with the real devices of this computer. A
+// window appears for a moment.
+func TestProgramWithDevices(t *testing.T) {
+	if os.Getenv("GOBASIC_DEVICE_TESTS") != "1" {
+		t.Skip("GOBASIC_DEVICE_TESTS is not 1")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "p.exe")
+	checkCompile(t, compile(writeBas(t, "p.bas", "SCREEN 9\nLINE (10,10)-(50,50), 4, BF\nPRINT \"hi\"\nSOUND 440, 4\nSCREEN 0\nPRINT \"text\"\nSCREEN 13\nPSET (1,1), 7\nDELAY .5\n"+
+		"OPEN \"out\" FOR OUTPUT AS #1\nPRINT #1, POINT(1,1); INKEY$\n"), bin))
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin)
+	cmd.Dir = dir
+	for _, v := range os.Environ() {
+		if !strings.HasPrefix(v, "GOBASIC_HEADLESS=") {
+			cmd.Env = append(cmd.Env, v)
+		}
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "out"))
+	if got := strings.TrimSpace(string(data)); err != nil || got != "7" {
+		t.Errorf("got %q (%v), want 7", got, err)
 	}
 }

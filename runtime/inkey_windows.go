@@ -162,9 +162,6 @@ func eventKey(rec inputRecord) string {
 		case 3: // Ctrl+C
 			return "\x03"
 		default:
-			if ch < 256 {
-				return string([]byte{byte(ch)}) // a BASIC character is one byte
-			}
 			return string(rune(ch))
 		}
 	}

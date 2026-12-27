@@ -150,6 +150,7 @@ import (
 //	              functions appear at package level rather than nested inside it.
 type CodeGenerator struct {
 	program          *ast.Program
+	window, sound    bool // see deviceUse
 	table            *semantic.SymbolTable
 	buf              bytes.Buffer
 	indent           int
@@ -361,6 +362,7 @@ func New() *CodeGenerator {
 func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTable) (string, error) {
 	g.program = program
 	g.table = table
+	g.window, g.sound = deviceUse(program)
 
 	// Pre-pass: collect labels & DATA values.
 	g.collectLabelsAndData(program.Statements)
@@ -464,11 +466,10 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 	}
 	out.WriteString("\n")
 	out.WriteString("\trt \"github.com/andrewloable/go-basic/runtime\"\n")
-	window, sound := deviceUse(program)
-	if sound {
+	if g.sound {
 		out.WriteString("\t_ \"github.com/andrewloable/go-basic/runtime/sound\"\n")
 	}
-	if window {
+	if g.window {
 		out.WriteString("\t_ \"github.com/andrewloable/go-basic/runtime/window\"\n")
 	}
 	out.WriteString(")\n\n")

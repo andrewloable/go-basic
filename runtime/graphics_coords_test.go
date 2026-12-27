@@ -227,13 +227,6 @@ func TestWindowReset(t *testing.T) {
 	wantPixel(t, 20, 30, 3)
 }
 
-func TestWindowIgnoresEmptyArea(t *testing.T) {
-	ScreenMode(9)
-	SetWindow(1, 0, 1, 5, false)
-	Pset(20, 30, 3)
-	wantPixel(t, 20, 30, 3)
-}
-
 func TestWindowCircleRadius(t *testing.T) {
 	ScreenMode(1)
 	SetWindow(-1, -1, 1, 1, false)

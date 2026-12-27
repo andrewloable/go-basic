@@ -7,6 +7,7 @@ package window
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
@@ -20,7 +21,10 @@ func init() { rt.RegisterWindow(run) }
 // run opens the window and returns when the user closes it or the program ends.
 func run(width, height, mode int) error {
 	setWindow(width, height, mode)
+	ebiten.SetWindowClosingHandled(true) // by Update
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
+	// Together with Draw, this lets Ebitengine rest while the picture does not change.
+	ebiten.SetScreenClearedEveryFrame(false)
 	// The normal end, ebiten.Termination, is no error here.
 	return ebiten.RunGame(&graphicsWindow{width: width, height: height})
 }
@@ -31,10 +35,16 @@ func setWindow(width, height, mode int) {
 	ebiten.SetWindowTitle(fmt.Sprintf("BASIC Graphics - SCREEN %d", mode))
 }
 
+// exit ends the process at the end of the program, or when the user closes the window.
+// The window is not destroyed first: the threads of a software renderer can still
+// draw on it then, and crash. Tests replace it.
+var exit = os.Exit
+
 // graphicsWindow implements ebiten.Game to render the BASIC framebuffer.
 type graphicsWindow struct {
 	width  int
 	height int
+	shown  *ebiten.Image // the image that has the last picture, or nil
 }
 
 // specialKeys maps Ebitengine key codes to the strings of INKEY$: two-byte scan
@@ -67,7 +77,9 @@ var specialKeys = map[ebiten.Key]string{
 }
 
 func (g *graphicsWindow) Update() error {
-	if rt.WindowClosing() {
+	if rt.WindowClosing() || ebiten.IsWindowBeingClosed() {
+		rt.RestoreTerminal() // the program may still run
+		exit(0)
 		return ebiten.Termination
 	}
 
@@ -96,8 +108,14 @@ func (g *graphicsWindow) Draw(screen *ebiten.Image) {
 	// Use the actual size of the image. Layout and the framebuffer can differ for
 	// a moment when the mode changes (e.g. SCREEN 9 → SCREEN 0 → SCREEN 9).
 	size := screen.Bounds().Size()
-	if pixels := rt.WindowPixels(size.X, size.Y); pixels != nil {
+	pixels, changed := rt.WindowPixels(size.X, size.Y)
+	switch {
+	case pixels == nil && g.shown != nil:
+		screen.Clear()
+		g.shown = nil
+	case pixels != nil && (changed || g.shown != screen):
 		screen.WritePixels(pixels)
+		g.shown = screen
 	}
 }
 

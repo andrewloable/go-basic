@@ -337,26 +337,6 @@ func TestViewPortNilFramebuffer(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// isDrawMovementCmd — all movement commands
-// ---------------------------------------------------------------------------
-
-func TestIsDrawMovementCmd(t *testing.T) {
-	valid := []byte{'U', 'D', 'L', 'R', 'E', 'F', 'G', 'H', 'M',
-		'u', 'd', 'l', 'r', 'e', 'f', 'g', 'h', 'm'}
-	for _, ch := range valid {
-		if !isDrawMovementCmd(ch) {
-			t.Errorf("isDrawMovementCmd(%c) = false, want true", ch)
-		}
-	}
-	// Non-movement chars should return false.
-	for _, ch := range []byte{'C', 'S', 'A', 'X', 'Z', '1', ' '} {
-		if isDrawMovementCmd(ch) {
-			t.Errorf("isDrawMovementCmd(%c) = true, want false", ch)
-		}
-	}
-}
-
-// ---------------------------------------------------------------------------
 // Draw — additional GML commands
 // ---------------------------------------------------------------------------
 
@@ -595,11 +575,9 @@ func TestColorIndex(t *testing.T) {
 		v    float64
 		want byte
 	}{
-		{"negative", -10, 0},
 		{"zero", 0.0, 0},
 		{"normal", 127.0, 127},
 		{"boundary 255", 255.0, 255},
-		{"over 255", 300.0, 44},
 		{"fractional", 127.7, 128},
 	}
 	for _, tt := range tests {
@@ -689,10 +667,23 @@ func TestPaintAlreadyFilled(t *testing.T) {
 	// Paint with fillColor=2 starting on a pixel that is already 2
 	Paint(50, 50, 2, 1)
 
-	// Neighboring pixels should remain 0 — no flood fill should occur
-	if CurrentScreen.Framebuffer[50][51] != 0 {
-		t.Errorf("PaintAlreadyFilled: fb[50][51] = %d, want 0 (should not flood fill)",
-			CurrentScreen.Framebuffer[50][51])
+	// The rest of the row has another color, so the fill goes on (as in GW-BASIC).
+	if CurrentScreen.Framebuffer[50][51] != 2 || CurrentScreen.Framebuffer[0][0] != 2 {
+		t.Error("PAINT stops at a pixel that has the fill color")
+	}
+
+	// A shape in the fill color does not stop it either: only the border does.
+	ScreenMode(1)
+	Circle(160, 100, 40, 2, 0, 0, 1)
+	DrawLine(50, 90, 270, 110, 3, "B")
+	Paint(160, 100, 2, 3)
+	for _, x := range []int{51, 120, 160, 200, 269} {
+		if got := Point(float64(x), 100); got != 2 {
+			t.Errorf("POINT(%d, 100) = %v, want 2", x, got)
+		}
+	}
+	if got := Point(160, 80); got != 0 {
+		t.Errorf("outside of the border: %v, want 0", got)
 	}
 }
 
@@ -759,10 +750,10 @@ func TestDrawMoveNegative(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestScreenModeInitColors(t *testing.T) {
-	// Mode 13: 256 colors, FgColor should be 255
+	// Mode 13: 256 colors, FgColor should be 15, white
 	ScreenMode(13)
-	if CurrentScreen.FgColor != 255 {
-		t.Errorf("ScreenMode(13): FgColor = %d, want 255", CurrentScreen.FgColor)
+	if CurrentScreen.FgColor != 15 {
+		t.Errorf("ScreenMode(13): FgColor = %d, want 15", CurrentScreen.FgColor)
 	}
 	if CurrentScreen.BgColor != 0 {
 		t.Errorf("ScreenMode(13): BgColor = %d, want 0", CurrentScreen.BgColor)

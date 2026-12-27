@@ -1,6 +1,7 @@
 package window
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -13,6 +14,8 @@ import (
 // a window. The drawing is on an image that is never shown.
 func TestProgramInWindow(t *testing.T) {
 	rt.GraphicsHeadless = false
+	exit = func(int) {}
+	defer func() { exit = os.Exit }()
 	defer func() { rt.GraphicsHeadless = true }()
 	defer rt.RegisterWindow(run)
 	var sizes [][2]int

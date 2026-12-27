@@ -172,6 +172,10 @@ func (p *Parser) parsePrefixExpression() ast.Expression {
 		return p.parseGroupExpression()
 	case lexer.TOKEN_MINUS:
 		return p.parseUnaryExpression()
+	case lexer.TOKEN_PLUS: // +5 is 5
+		pos := p.curPos()
+		p.nextToken()
+		return &ast.GroupExpr{BasePos: pos, Inner: p.parseExpression(PREC_UNARY)}
 	case lexer.TOKEN_NOT:
 		return p.parseUnaryExpression()
 	// Built-in functions that look like keywords
@@ -197,12 +201,34 @@ func (p *Parser) parsePrefixExpression() ast.Expression {
 // The left operand has already been parsed and is passed in as `left`.
 func (p *Parser) parseInfixExpression(left ast.Expression) ast.Expression {
 	pos := p.curPos()
+	p.joinRelational()
 	operator := p.curToken.Literal
 	prec := tokenPrecedence(p.curToken.Type)
 
 	p.nextToken()
 	right := p.parseExpression(prec)
 	return &ast.BinaryExpr{BasePos: pos, Left: left, Operator: operator, Right: right}
+}
+
+// joinRelational makes one operator of two such as => or > =, which old listings
+// have for >=. The order of the two characters does not matter.
+func (p *Parser) joinRelational() {
+	isPart := func(t lexer.TokenType) bool {
+		return t == lexer.TOKEN_LT || t == lexer.TOKEN_GT || t == lexer.TOKEN_EQ
+	}
+	a, b := p.curToken.Type, p.peekToken.Type
+	if a == b || !isPart(a) || !isPart(b) {
+		return
+	}
+	p.nextToken()
+	switch {
+	case a != lexer.TOKEN_EQ && b != lexer.TOKEN_EQ:
+		p.curToken.Type, p.curToken.Literal = lexer.TOKEN_NE, "<>"
+	case a == lexer.TOKEN_LT || b == lexer.TOKEN_LT:
+		p.curToken.Type, p.curToken.Literal = lexer.TOKEN_LE, "<="
+	default:
+		p.curToken.Type, p.curToken.Literal = lexer.TOKEN_GE, ">="
+	}
 }
 
 // parseNumberLiteral parses an integer, long, single, or double literal.

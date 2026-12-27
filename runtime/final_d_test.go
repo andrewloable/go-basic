@@ -46,13 +46,13 @@ func TestScreen1Color(t *testing.T) {
 			t.Errorf("drawing colors = %v, %d, %v, want 3, 3, 0", fg, CurrentScreen.DrawColor, GetBackgroundColor())
 		}
 	}
-	check(0, 3, 5, 7)
+	check(0, 11, 13, 15)
 	SetColor(1, 0)
-	check(1, 2, 4, 6)
+	check(1, 10, 12, 14)
 	SetColor(-1, 1)
-	check(1, 3, 5, 7)
+	check(1, 11, 13, 15)
 	SetColor(4, -1)
-	check(4, 3, 5, 7)
+	check(4, 11, 13, 15)
 	if textColored {
 		t.Error("COLOR in SCREEN 1 changed the text colors")
 	}

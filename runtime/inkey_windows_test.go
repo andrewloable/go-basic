@@ -17,6 +17,7 @@ func TestNextKeySkipsOtherEvents(t *testing.T) {
 		key(1, 0x1C, 13),    // Enter
 		key(0, 0x1C, 13),    //
 		{EventType: 0x0004}, // window size
+		key(1, 0x03, 'é'),
 	}
 	read := func() (rec inputRecord, ok bool) {
 		if len(events) == 0 {
@@ -25,8 +26,8 @@ func TestNextKeySkipsOtherEvents(t *testing.T) {
 		rec, events = events[0], events[1:]
 		return rec, true
 	}
-	for _, want := range []string{"A", "\x00\x48", "\r", "", ""} {
-		if got := nextKey(read); got != want {
+	for _, want := range []string{"A", "\x00\x48", "\r", "\x82", ""} {
+		if got := keyChar(nextKey(read)); got != want {
 			t.Errorf("key %q, want %q", got, want)
 		}
 	}

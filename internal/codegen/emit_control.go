@@ -105,9 +105,8 @@ func (g *CodeGenerator) emitIf(s *ast.IfStatement) {
 // The emitted loop handles all three cases with a single compound condition:
 //
 //	for counter = start;
-//	    (step > 0 && counter <= end) ||
-//	    (step < 0 && counter >= end) ||
-//	    (step == 0);           // runs exactly once when step == 0
+//	    (step >= 0 && counter <= end) ||
+//	    (step < 0 && counter >= end);
 //	    counter += step { … }
 //
 // To avoid re-evaluating the STEP and END expressions on every iteration
@@ -127,17 +126,15 @@ func (g *CodeGenerator) emitIf(s *ast.IfStatement) {
 //      begins (not on every iteration).
 //   2. The loop direction determines the termination condition: upward-counting
 //      loops use <=, downward-counting loops use >=.
-//   3. A STEP of zero is defined to run the body exactly once (some dialects
-//      treat it as infinite; Turbo BASIC uses the once-semantics).
+//   3. A STEP of zero counts as upward: the loop runs while counter <= end.
 //
 // Go's "for init; cond; post" loop evaluates the condition before each
 // iteration, which matches BASIC. But Go has no built-in support for
 // direction-aware stepping. The solution used here is a compound boolean
 // condition that encodes all three cases simultaneously:
 //
-//   (step > 0 && counter <= end) ||
-//   (step < 0 && counter >= end) ||
-//   (step == 0)
+//   (step >= 0 && counter <= end) ||
+//   (step < 0 && counter >= end)
 //
 // This is a common pattern when mapping a richer source construct to a more
 // primitive target construct: encode the richer semantics as explicit logic in
@@ -194,10 +191,9 @@ func (g *CodeGenerator) emitFor(s *ast.ForStatement) {
 	endExpr = g.convertTo(counterType, endExpr, s.End)
 	stepExpr = g.convertTo(counterType, stepExpr, step)
 	init := fmt.Sprintf("%s = %s", target, g.convertTo(counterType, startExpr, s.Start))
-	cond := fmt.Sprintf("(%s > 0 && %s <= %s) || (%s < 0 && %s >= %s) || (%s == 0)",
+	cond := fmt.Sprintf("(%s >= 0 && %s <= %s) || (%s < 0 && %s >= %s)",
 		stepVar, target, endVar,
-		stepVar, target, endVar,
-		stepVar)
+		stepVar, target, endVar)
 	// The conversion to the type of the counter can raise "Overflow".
 	converts := strings.Contains(init+endExpr+stepExpr, "rt.To") || strings.Contains(init+endExpr+stepExpr, "rt.Overflow")
 	if g.trapping && (converts || !g.cannotFail(s.Start, s.End, s.Step)) {
