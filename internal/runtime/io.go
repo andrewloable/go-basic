@@ -216,19 +216,11 @@ func PrintUsing(format string, values []interface{}) string {
 
 	for valIdx < len(values) {
 		// Output segments from the current position in the segment list.
-		// On the first pass, start from segment 0.
-		// On subsequent passes (cycling), start from the first field.
+		// Every pass through the format starts from segment 0, so that literal
+		// text before the first field is repeated when the format is reused.
 		var startSeg, endSeg int
-		if fieldIdx < len(fields) {
-			if valIdx == 0 && fieldIdx == 0 {
-				startSeg = 0
-			} else {
-				startSeg = fields[fieldIdx]
-			}
-		} else {
-			// Cycle: reset field index, output from first field.
-			fieldIdx = 0
-			startSeg = fields[0]
+		if fieldIdx > 0 {
+			startSeg = fields[fieldIdx]
 		}
 
 		// Find the end of this field's segment range (up to but not including next field or end).
@@ -396,12 +388,12 @@ func FormatNumber(format string, value float64) string {
 
 	// Count integer # and commas.
 	intDigits := 0
-	hasComma := false
+	commas := 0
 	for i < len(format) && (format[i] == '#' || format[i] == ',') {
 		if format[i] == '#' {
 			intDigits++
 		} else {
-			hasComma = true
+			commas++
 		}
 		i++
 	}
@@ -484,7 +476,7 @@ func FormatNumber(format string, value float64) string {
 	}
 
 	// Apply thousands separator if requested.
-	if hasComma && len(intPart) > 3 {
+	if commas > 0 && len(intPart) > 3 {
 		intPart = addThousandsSep(intPart)
 	}
 
@@ -498,7 +490,7 @@ func FormatNumber(format string, value float64) string {
 
 	// Calculate the total field width for the numeric portion.
 	// The field width is determined by the total # positions, decimal point, and commas.
-	fieldWidth := totalIntDigits
+	fieldWidth := totalIntDigits + commas
 	if hasDecimal {
 		fieldWidth += 1 + decDigits // dot + fractional digits
 	}
@@ -520,9 +512,20 @@ func FormatNumber(format string, value float64) string {
 		}
 	}
 
-	// Check for overflow: the digit string (without sign) must fit in fieldWidth.
+	// Without a sign field, the minus sign takes one position of the field.
+	signWidth := 0
+	if negative && !leadingPlus && !trailingPlus && !trailingMinus {
+		signWidth = 1
+	}
+
+	// The zero before the decimal point is dropped when there is no room for it.
+	if len(digitStr)+signWidth > fieldWidth && intPart == "0" && decDigits > 0 {
+		digitStr = "." + decPart
+	}
+
+	// Check for overflow: the digit string and the sign must fit in fieldWidth.
 	overflow := false
-	if len(digitStr) > fieldWidth {
+	if len(digitStr)+signWidth > fieldWidth {
 		overflow = true
 	}
 
@@ -556,7 +559,7 @@ func FormatNumber(format string, value float64) string {
 	}
 
 	// Calculate padding.
-	padLen := fieldWidth - len(digitStr)
+	padLen := fieldWidth - len(digitStr) - signWidth
 
 	// Build the leading portion.
 	if leadingPlus || (!trailingPlus && !trailingMinus && negative) {
@@ -662,6 +665,11 @@ func formatScientific(absVal float64, negative bool, intDigits, decDigits int,
 		} else {
 			mantissa = math.Round(mantissa)
 		}
+		// Rounding can carry into one more digit (9.99 -> 10.0).
+		if mantissa >= math.Pow(10, math.Max(float64(intDigits), 1)) {
+			mantissa /= 10
+			exp++
+		}
 
 		sign := "+"
 		absExp := exp
@@ -746,7 +754,7 @@ func FormatString(format string, value string) string {
 	switch {
 	case format == "!":
 		if len(value) > 0 {
-			return string(value[0])
+			return string([]byte{value[0]})
 		}
 		return " "
 

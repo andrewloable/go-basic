@@ -39,29 +39,37 @@ func basicMain() {
 	a[int(9)] = float32(45)
 	a[int(10)] = float32(7)
 	fmt.Println("Before sort:")
-	end_0 := float32(10)
-	step_0 := float32(1)
-	for i = float32(1); (step_0 > 0 && i <= end_0) || (step_0 < 0 && i >= end_0) || (step_0 == 0); i += step_0 {
-		fmt.Print(a[int(i)])
+	{
+		end_0 := float32(10)
+		step_0 := float32(1)
+		for i = float32(1); (step_0 > 0 && i <= end_0) || (step_0 < 0 && i >= end_0) || (step_0 == 0); i += step_0 {
+			fmt.Print(a[int(i)])
+		}
 	}
 	fmt.Println()
 	//  Bubble sort
-	end_1 := float32(9)
-	step_1 := float32(1)
-	for i = float32(1); (step_1 > 0 && i <= end_1) || (step_1 < 0 && i >= end_1) || (step_1 == 0); i += step_1 {
-		end_2 := float32((10 - i))
-		step_2 := float32(1)
-		for j = float32(1); (step_2 > 0 && j <= end_2) || (step_2 < 0 && j >= end_2) || (step_2 == 0); j += step_2 {
-			if (a[int(j)] > a[int((j + 1))]) {
-				a[int(j)], a[int((j + 1))] = a[int((j + 1))], a[int(j)]
+	{
+		end_1 := float32(9)
+		step_1 := float32(1)
+		for i = float32(1); (step_1 > 0 && i <= end_1) || (step_1 < 0 && i >= end_1) || (step_1 == 0); i += step_1 {
+			{
+				end_2 := float32((10 - i))
+				step_2 := float32(1)
+				for j = float32(1); (step_2 > 0 && j <= end_2) || (step_2 < 0 && j >= end_2) || (step_2 == 0); j += step_2 {
+					if (a[int(j)] > a[int((j + 1))]) {
+						a[int(j)], a[int((j + 1))] = a[int((j + 1))], a[int(j)]
+					}
+				}
 			}
 		}
 	}
 	fmt.Println("After sort:")
-	end_3 := float32(10)
-	step_3 := float32(1)
-	for i = float32(1); (step_3 > 0 && i <= end_3) || (step_3 < 0 && i >= end_3) || (step_3 == 0); i += step_3 {
-		fmt.Print(a[int(i)])
+	{
+		end_3 := float32(10)
+		step_3 := float32(1)
+		for i = float32(1); (step_3 > 0 && i <= end_3) || (step_3 < 0 && i >= end_3) || (step_3 == 0); i += step_3 {
+			fmt.Print(a[int(i)])
+		}
 	}
 	fmt.Println()
 	os.Exit(0)

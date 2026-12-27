@@ -18,57 +18,46 @@ func TestCheckExamplesBuild(t *testing.T) {
 		t.Fatalf("no .bas files found: %v", err)
 	}
 
-	// Resolve the module root (where go.mod lives) as an absolute path.
-	// The replace directive in go.mod must use an absolute path because
-	// the temp dir is not relative to the project root.
-	moduleRoot, err2 := filepath.Abs(filepath.Join("..", ".."))
-	if err2 != nil {
-		t.Fatalf("failed to resolve module root: %v", err2)
+	// All programs are built by one "go build" command, which is much faster
+	// than one command each. The directory must be inside the module, because
+	// the generated code imports an internal package.
+	root := moduleRoot(t)
+	parent, err := os.MkdirTemp(root, "_build_*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(parent) })
+	if err := os.Mkdir(filepath.Join(parent, "bin"), 0o755); err != nil {
+		t.Fatal(err)
 	}
 
-	ok, fail := 0, 0
+	args := []string{"build", "-o", filepath.Join(parent, "bin") + string(filepath.Separator)}
 	for _, f := range files {
-		src, _ := os.ReadFile(f)
-		goSrc, _, _, genErr := transpile(string(src))
 		name := strings.TrimSuffix(filepath.Base(f), ".bas")
-		if genErr != nil {
-			t.Errorf("[%s] codegen error: %v", name, genErr)
-			fail++
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		goSrc, _, _, err := transpile(string(src))
+		if err != nil {
+			t.Errorf("[%s] codegen error: %v", name, err)
 			continue
 		}
-
-		// Write the generated Go to a temp package INSIDE the project module.
-		// This is required because the generated code imports internal/runtime,
-		// and Go's internal package restriction only allows imports from within
-		// the same module tree.
-		tmpDir, merr := os.MkdirTemp(moduleRoot, "_build_"+name+"_*")
-		if merr != nil {
-			t.Errorf("[%s] mkdir error: %v", name, merr)
-			fail++
-			continue
+		dir := filepath.Join(parent, name)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
 		}
-		defer os.RemoveAll(tmpDir)
-
-		goFile := filepath.Join(tmpDir, "main.go")
-		if werr := os.WriteFile(goFile, []byte(goSrc), 0644); werr != nil {
-			t.Errorf("[%s] write error: %v", name, werr)
-			fail++
-			continue
+		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(goSrc), 0o644); err != nil {
+			t.Fatal(err)
 		}
-		cmd := exec.Command("go", "build", ".")
-		cmd.Dir = tmpDir
-		out, berr := cmd.CombinedOutput()
-		if berr != nil {
-			t.Errorf("[%s] go build failed:\n%s", name, strings.TrimSpace(string(out)))
-			fail++
-			continue
-		}
-		ok++
+		args = append(args, "./"+filepath.Base(parent)+"/"+name)
 	}
-	t.Logf("Build OK: %d/%d", ok, ok+fail)
-	if fail > 0 {
-		t.Errorf("%d files failed to build", fail)
+	cmd := exec.Command("go", args...)
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("go build failed: %v\n%s", err, out)
 	}
+	t.Logf("built %d of %d examples", len(args)-3, len(files))
 }
 
 func TestCheckExamplesCompileSyntax(t *testing.T) {

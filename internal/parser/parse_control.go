@@ -80,21 +80,41 @@ func (p *Parser) parseIfStatement() ast.Statement {
 	} else {
 		// Single-line IF
 		stmt.IsSingleLine = true
-		thenStmt := p.parseStatement()
-		if thenStmt != nil {
-			stmt.ThenBlock = []ast.Statement{thenStmt}
-		}
+		stmt.ThenBlock = p.parseInlineStatements()
 
 		if p.curTokenIs(lexer.TOKEN_ELSE) {
 			p.nextToken() // skip ELSE
-			elseStmt := p.parseStatement()
-			if elseStmt != nil {
-				stmt.ElseBlock = []ast.Statement{elseStmt}
-			}
+			stmt.ElseBlock = p.parseInlineStatements()
 		}
 	}
 
 	return stmt
+}
+
+// parseInlineStatements reads one branch of a single-line IF: every
+// colon-separated statement up to ELSE, a comment, or the end of the line.
+// A branch that starts with a line number is an implicit GOTO (THEN 50).
+//
+// ELSE is left for the caller, so in nested single-line IFs it binds to the
+// nearest IF.
+func (p *Parser) parseInlineStatements() []ast.Statement {
+	var stmts []ast.Statement
+	if p.curTokenIs(lexer.TOKEN_INTEGER) {
+		stmts = append(stmts, &ast.GotoStatement{BasePos: p.curPos(), Target: p.curToken.Literal})
+		p.nextToken()
+	}
+	for {
+		switch p.curToken.Type {
+		case lexer.TOKEN_EOL, lexer.TOKEN_EOF, lexer.TOKEN_ELSE, lexer.TOKEN_COMMENT:
+			return stmts
+		case lexer.TOKEN_COLON:
+			p.nextToken()
+		default:
+			if s := p.parseStatement(); s != nil {
+				stmts = append(stmts, s)
+			}
+		}
+	}
 }
 
 // parseForStatement handles FOR counter = start TO end [STEP step] … NEXT.

@@ -1,6 +1,7 @@
 package semantic
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/loabletech/go-basic/internal/ast"
@@ -72,12 +73,23 @@ func (r *Resolver) resolveDim(s *ast.DimStatement) {
 			symType = SymArray
 		}
 
-		if existing := r.Table.LookupLocal(name); existing != nil {
+		existing := r.Table.LookupLocal(name)
+		if existing != nil && existing.Type == SymLabel {
+			// A label has its own namespace: the declaration replaces it.
+			delete(r.Table.CurrentScope.Symbols, strings.ToUpper(name))
+			existing = nil
+		}
+		if !r.markDim(name, dims > 0, existing) {
 			r.addError(d.BasePos.Line, d.BasePos.Column,
 				"duplicate DIM of %q in scope %s", name, r.Table.CurrentScope.Name)
 			continue
 		}
+		if existing != nil && existing.Type == SymArray && dims > 0 {
+			existing.ArrayDims = dims
+			existing.DataType = dt
+		}
 
+		// Define keeps an existing symbol, such as the scalar A for DIM A(10).
 		_ = r.Table.Define(name, &Symbol{
 			Name:      name,
 			Type:      symType,
@@ -103,6 +115,8 @@ func (r *Resolver) resolveRedim(s *ast.RedimStatement) {
 		name := d.Name + d.TypeSuffix
 		dt := r.resolveElementType(d.ElementType, d.TypeSuffix, d.Name)
 		dims := len(d.Dimensions)
+
+		r.dims[r.dimKeyFor(name, true, r.Table.LookupLocal(name))] = true
 
 		// REDIM replaces existing dimension info.
 		if existing := r.Table.Lookup(name); existing != nil {
@@ -169,34 +183,28 @@ func (r *Resolver) resolveDoLoop(s *ast.DoLoopStatement) {
 
 func (r *Resolver) resolveIf(s *ast.IfStatement) {
 	r.resolveExpression(s.Condition)
-	for _, stmt := range s.ThenBlock {
-		r.resolveStatement(stmt)
-	}
+	before, after := r.dims, maps.Clone(r.dims)
+	r.resolveBranch(s.ThenBlock, before, after)
 	for _, clause := range s.ElseIfClauses {
 		r.resolveExpression(clause.Condition)
-		for _, stmt := range clause.Body {
-			r.resolveStatement(stmt)
-		}
+		r.resolveBranch(clause.Body, before, after)
 	}
-	for _, stmt := range s.ElseBlock {
-		r.resolveStatement(stmt)
-	}
+	r.resolveBranch(s.ElseBlock, before, after)
+	r.dims = after
 }
 
 func (r *Resolver) resolveSelectCase(s *ast.SelectCaseStatement) {
 	r.resolveExpression(s.TestExpr)
+	before, after := r.dims, maps.Clone(r.dims)
 	for _, c := range s.Cases {
 		for _, cv := range c.Values {
 			r.resolveExpressionIfNotNil(cv.Value)
 			r.resolveExpressionIfNotNil(cv.EndValue)
 		}
-		for _, stmt := range c.Body {
-			r.resolveStatement(stmt)
-		}
+		r.resolveBranch(c.Body, before, after)
 	}
-	for _, stmt := range s.ElseBlock {
-		r.resolveStatement(stmt)
-	}
+	r.resolveBranch(s.ElseBlock, before, after)
+	r.dims = after
 }
 
 func (r *Resolver) resolvePrint(s *ast.PrintStatement) {
@@ -237,6 +245,7 @@ func (r *Resolver) resolveSubDecl(s *ast.SubDeclaration) {
 			Line:     p.BasePos.Line,
 			Column:   p.BasePos.Column,
 		})
+		r.markArrayParam(p)
 	}
 	for _, stmt := range s.Body {
 		r.resolveStatement(stmt)
@@ -260,6 +269,7 @@ func (r *Resolver) resolveFunctionDecl(s *ast.FunctionDeclaration) {
 			Line:     p.BasePos.Line,
 			Column:   p.BasePos.Column,
 		})
+		r.markArrayParam(p)
 	}
 	// The function name itself is a local variable that holds the return value.
 	// TUTORIAL — BASIC's return-value mechanism
@@ -306,6 +316,7 @@ func (r *Resolver) resolveDefFn(s *ast.DefFnDeclaration) {
 			Line:     p.BasePos.Line,
 			Column:   p.BasePos.Column,
 		})
+		r.markArrayParam(p)
 	}
 	r.resolveExpressionIfNotNil(s.SingleLineExpr)
 	for _, stmt := range s.Body {

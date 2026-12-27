@@ -8,7 +8,8 @@ import (
 	"unicode"
 )
 
-// SoundBackend is the function called by Sound to produce a tone. It defaults
+// SoundBackend is the function called by Sound and Play to produce a tone. It
+// starts the tone and returns at once; the caller waits. It defaults
 // to a no-op stub. Programs or tests can replace it with a real audio driver.
 var SoundBackend func(freqHz float64, durationSec float64) = func(float64, float64) {}
 
@@ -24,7 +25,7 @@ func Sound(freq, duration float64) {
 	}
 	durationSec := duration / 18.2
 	SoundBackend(freq, durationSec)
-	// Sleep to simulate blocking behavior expected by BASIC programs.
+	// The backend does not wait, so this sleep alone gives the timing.
 	sleepFn(time.Duration(durationSec * float64(time.Second)))
 }
 
@@ -56,8 +57,9 @@ func newMMLState() mmlState {
 	return mmlState{octave: 4, length: 4, tempo: 120, musicStyle: 7.0 / 8.0}
 }
 
-// noteDurationSec computes note duration in seconds from length (1,2,4,8,16,32,64)
-// and whether it is dotted.
+// noteDurationSec computes the full time of a note or rest in seconds from
+// length (1,2,4,8,16,32,64) and whether it is dotted. The music style is not
+// included: it only shortens the audible part of a note.
 func (s mmlState) noteDurationSec(length int, dotted bool) float64 {
 	// One beat = 60/tempo seconds. length=4 means quarter note = 1 beat.
 	beatSec := 60.0 / float64(s.tempo)
@@ -65,7 +67,7 @@ func (s mmlState) noteDurationSec(length int, dotted bool) float64 {
 	if dotted {
 		dur *= 1.5
 	}
-	return dur * s.musicStyle
+	return dur
 }
 
 // Play interprets a BASIC MML (Music Macro Language) command string and
@@ -199,9 +201,10 @@ func Play(cmd string) {
 				i++
 			}
 			freq := mmlNoteFreq(note, sharps, s.octave)
-			dur := s.noteDurationSec(length, dotted)
-			SoundBackend(freq, dur)
-			sleepFn(time.Duration(dur * float64(time.Second)))
+			full := s.noteDurationSec(length, dotted)
+			// MN and MS shorten the tone; the rest of the note's time is silent.
+			SoundBackend(freq, full*s.musicStyle)
+			sleepFn(time.Duration(full * float64(time.Second)))
 
 		default:
 			i++ // skip unknown character

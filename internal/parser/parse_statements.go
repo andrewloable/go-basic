@@ -112,7 +112,8 @@ type printExprResult struct {
 func (p *Parser) parsePrintExprList() printExprResult {
 	var r printExprResult
 	for !p.curTokenIs(lexer.TOKEN_EOL) && !p.curTokenIs(lexer.TOKEN_EOF) &&
-		!p.curTokenIs(lexer.TOKEN_COLON) && !p.curTokenIs(lexer.TOKEN_COMMENT) {
+		!p.curTokenIs(lexer.TOKEN_COLON) && !p.curTokenIs(lexer.TOKEN_COMMENT) &&
+		!p.curTokenIs(lexer.TOKEN_ELSE) {
 		expr := p.parseExpression(PREC_LOWEST)
 		if expr != nil {
 			r.Expressions = append(r.Expressions, expr)

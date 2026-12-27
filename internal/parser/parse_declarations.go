@@ -403,7 +403,7 @@ func (p *Parser) parseDataValue() ast.Expression {
 			if sb.Len() > 0 {
 				sb.WriteByte(' ')
 			}
-			sb.WriteString(p.curToken.Literal)
+			sb.WriteString(p.curRaw)
 			p.nextToken()
 		}
 		raw := strings.TrimSpace(sb.String())

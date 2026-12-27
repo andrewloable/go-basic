@@ -109,6 +109,8 @@ go-basic compile <file.bas> -o <output>      Compile with custom output name
 go-basic help                                Show detailed help
 ```
 
+Parse and semantic errors are printed as `file.bas:LINE:COL: message` and stop the command with exit code 1. Add `--force` to print them as warnings and continue; the generated program can then be incomplete.
+
 ### Commands
 
 #### `compile` — Compile a BASIC program to a native binary

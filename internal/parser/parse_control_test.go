@@ -633,3 +633,18 @@ func TestParseEndWithColon(t *testing.T) {
 	_ = errs
 	_ = prog
 }
+
+func TestRegressionInlineIfMultiStatement(t *testing.T) {
+	prog, errs := parse("IF A THEN B = 1: C = 2")
+	expectNoErrors(t, errs)
+	if len(prog.Statements) != 1 {
+		t.Fatalf("expected 1 statement, got %d", len(prog.Statements))
+	}
+	ifs, ok := prog.Statements[0].(*ast.IfStatement)
+	if !ok {
+		t.Fatalf("expected IfStatement, got %T", prog.Statements[0])
+	}
+	if len(ifs.ThenBlock) != 2 {
+		t.Errorf("expected 2 then statements, got %d", len(ifs.ThenBlock))
+	}
+}

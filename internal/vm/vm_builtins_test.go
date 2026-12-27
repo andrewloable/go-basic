@@ -482,3 +482,10 @@ func TestBuiltinInstr3Args(t *testing.T) {
 		t.Errorf("INSTR 3-arg = %q, expected 5 or 8", output)
 	}
 }
+
+func TestBuiltinStringRepeatStringArg(t *testing.T) {
+	out := compileAndRun(t, "B$ = \"xy\"\nPRINT STRING$(3, B$); LEN(STRING$(3, 200))")
+	if got := strings.Join(strings.Fields(out), " "); got != "xxx 3" {
+		t.Errorf("got %q, want %q", got, "xxx 3")
+	}
+}

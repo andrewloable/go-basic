@@ -198,7 +198,11 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 	case BuiltinString:
 		char := vm.pop()
 		n := vm.pop()
-		vm.push(StringVal(runtime.StringRepeat(int(n.asInt()), byte(char.asInt()))))
+		b := byte(char.asInt())
+		if char.Type == ValString {
+			b = runtime.FirstByte(char.Str)
+		}
+		vm.push(StringVal(runtime.StringRepeat(int(n.asInt()), b)))
 
 	case BuiltinHex:
 		n := vm.pop()

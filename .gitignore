@@ -29,3 +29,17 @@ config.yaml
 
 # Dolt database files (added by bd init)
 *.db
+
+# Release and local builds
+dist/
+/go-basic
+.go-basic-build/
+
+# Temporary directories of the integration tests
+_behaviour_*/
+_build_*/
+
+# Local tool state: issue tracker and personal Claude settings
+.beads/
+.beads.gate.lock
+.claude/settings.local.json

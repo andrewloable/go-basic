@@ -97,7 +97,7 @@ func Inkey() string {
 		case 3: // Ctrl+C — propagate as ctrl character
 			return "\x03"
 		default:
-			return string(b[0])
+			return string([]byte{b[0]})
 		}
 	}
 
@@ -106,7 +106,7 @@ func Inkey() string {
 		return parseEscapeSequence(b[1:])
 	}
 
-	return string(b[0])
+	return string([]byte{b[0]})
 }
 
 // parseEscapeSequence maps an ANSI escape sequence to a QBasic-compatible

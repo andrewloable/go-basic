@@ -135,7 +135,8 @@ func Chr(n int) (string, error) {
 	if n < 0 || n > 255 {
 		return "", errors.New("illegal function call: argument out of range (0-255)")
 	}
-	return string(byte(n)), nil
+	// Not string(byte(n)): that gives the two-byte UTF-8 text for 128-255.
+	return string([]byte{byte(n)}), nil
 }
 
 // Str converts a number to its string representation.
@@ -257,14 +258,28 @@ func Bin(n int) string {
 	return fmt.Sprintf("%b", n)
 }
 
-// UCase converts a string to uppercase.
+// UCase converts the ASCII letters of a string to uppercase. All other bytes
+// stay as they are, so binary strings (MKI$ results) are not damaged.
 func UCase(s string) string {
-	return strings.ToUpper(s)
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'a' && c <= 'z' {
+			b[i] = c - 'a' + 'A'
+		}
+	}
+	return string(b)
 }
 
-// LCase converts a string to lowercase.
+// LCase converts the ASCII letters of a string to lowercase. All other bytes
+// stay as they are, so binary strings (MKI$ results) are not damaged.
 func LCase(s string) string {
-	return strings.ToLower(s)
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c - 'A' + 'a'
+		}
+	}
+	return string(b)
 }
 
 // LTrim removes leading spaces from a string.
@@ -303,7 +318,16 @@ func StringRepeat(n int, char byte) string {
 	if n < 0 {
 		return ""
 	}
-	return strings.Repeat(string(char), n)
+	return strings.Repeat(string([]byte{char}), n)
+}
+
+// FirstByte returns the first byte of s, or 0 if s is empty.
+// Used for STRING$(n, s$), which repeats the first character of s$.
+func FirstByte(s string) byte {
+	if len(s) == 0 {
+		return 0
+	}
+	return s[0]
 }
 
 // Mki converts an int16 to a 2-byte little-endian binary string.

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/loabletech/go-basic/internal/ast"
+	"github.com/loabletech/go-basic/internal/semantic"
 )
 
 // ---------------------------------------------------------------------------
@@ -429,10 +430,13 @@ func TestLabelStatement(t *testing.T) {
 func TestEmitGosub(t *testing.T) {
 	stmts := []ast.Statement{
 		&ast.GosubStatement{Target: "mySub"},
+		&ast.EndStatement{},
+		&ast.LabelStatement{Name: "mySub"},
+		&ast.ReturnStatement{},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "goto") {
-		t.Errorf("expected 'goto' in emitted GOSUB, got:\n%s", out)
+	if !strings.Contains(out, "gosub_mySub = func() {") || !strings.Contains(out, "\tgosub_mySub()\n") {
+		t.Errorf("expected a closure and its call in emitted GOSUB, got:\n%s", out)
 	}
 }
 
@@ -441,8 +445,8 @@ func TestEmitReturn(t *testing.T) {
 		&ast.ReturnStatement{},
 	}
 	out := generate(t, stmts)
-	if !strings.Contains(out, "return") {
-		t.Errorf("expected 'return' in emitted RETURN, got:\n%s", out)
+	if !strings.Contains(out, `panic("RETURN without GOSUB")`) {
+		t.Errorf("expected a panic in emitted RETURN outside a subroutine, got:\n%s", out)
 	}
 }
 
@@ -468,6 +472,9 @@ func TestEmitOnComputedGosub(t *testing.T) {
 			Expr:    &ast.NumberLiteral{Value: 2, OriginalText: "2"},
 			Targets: []string{"sub1", "sub2", "sub3"},
 		},
+		&ast.LabelStatement{Name: "sub1"},
+		&ast.LabelStatement{Name: "sub2"},
+		&ast.LabelStatement{Name: "sub3"},
 	}
 	out := generate(t, stmts)
 	if !strings.Contains(out, "_on_idx") {
@@ -707,5 +714,34 @@ func TestCollectMainVariablesWithDefFn(t *testing.T) {
 	out := generate(t, stmts)
 	if !strings.Contains(out, "FNtest") || !strings.Contains(out, "func") {
 		t.Errorf("Expected FNtest function in output, got:\n%s", out)
+	}
+}
+
+func TestGosubErrors(t *testing.T) {
+	at := func(line int) ast.Position { return ast.Position{Line: line} }
+	tests := []struct {
+		name  string
+		stmts []ast.Statement
+		want  string
+	}{
+		{"goto_leaves_subroutine", []ast.Statement{
+			&ast.LabelStatement{Name: "Top"},
+			&ast.GosubStatement{BasePos: at(2), Target: "S"},
+			&ast.EndStatement{},
+			&ast.LabelStatement{Name: "S"},
+			&ast.GotoStatement{BasePos: at(5), Target: "Top"},
+			&ast.ReturnStatement{},
+		}, "line 5: GOTO Top leaves GOSUB S: not supported"},
+		{"unknown_target", []ast.Statement{
+			&ast.GosubStatement{BasePos: at(1), Target: "Nope"},
+		}, "line 1: GOSUB Nope: no such label at the top level of this program part"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := New().Generate(&ast.Program{Statements: tc.stmts}, semantic.NewSymbolTable())
+			if err == nil || err.Error() != tc.want {
+				t.Errorf("got error %v, want %q", err, tc.want)
+			}
+		})
 	}
 }

@@ -17,27 +17,27 @@ func main() {
 }
 
 func basicMain() {
-	var gosubReturnAddr int
-	_ = gosubReturnAddr
-
+	var gosub_greet func()
+	gosub_greet = func() {
+		fmt.Println("Hello from GOSUB!")
+		return // RETURN
+	}
+	_ = gosub_greet
 	// Test GOTO and labels
 	fmt.Println("Start")
 	goto label_skip
 	fmt.Println("This should not print")
 label_skip:
+	if false { goto label_skip }
 	fmt.Println("After skip")
 	//  Test GOSUB/RETURN
-	gosubReturnAddr = 1
-	goto label_greet // GOSUB
-	label_gosubReturn_1:
+	gosub_greet()
 	fmt.Println("Back from GOSUB")
 	goto label_done
-label_greet:
 	fmt.Println("Hello from GOSUB!")
-	switch gosubReturnAddr { // RETURN
-	case 1: goto label_gosubReturn_1
-	}
+	panic("RETURN without GOSUB")
 label_done:
+	if false { goto label_done }
 	fmt.Println("Done")
 	os.Exit(0)
 }

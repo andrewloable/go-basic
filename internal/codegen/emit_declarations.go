@@ -351,9 +351,7 @@ func (g *CodeGenerator) emitSubDecl(s *ast.SubDeclaration) {
 			g.writeLinef("_ = %s", hv.name)
 		}
 	}
-	for _, stmt := range s.Body {
-		g.emitStatement(stmt)
-	}
+	g.emitBody(s.Body)
 	g.funcBuf.Write(g.buf.Bytes())
 	g.buf = origBuf
 	g.indent = origIndent
@@ -431,9 +429,7 @@ func (g *CodeGenerator) emitFuncDecl(s *ast.FunctionDeclaration) {
 			g.writeLinef("_ = %s", hv.name)
 		}
 	}
-	for _, stmt := range s.Body {
-		g.emitStatement(stmt)
-	}
+	g.emitBody(s.Body)
 	g.funcBuf.Write(g.buf.Bytes())
 	g.buf = origBuf
 	g.indent = origIndent
@@ -519,9 +515,7 @@ func (g *CodeGenerator) emitDefFn(s *ast.DefFnDeclaration) {
 				g.writeLinef("var %s %s", hv.name, hv.typ)
 			}
 		}
-		for _, stmt := range s.Body {
-			g.emitStatement(stmt)
-		}
+		g.emitBody(s.Body)
 		g.funcBuf.Write(g.buf.Bytes())
 		g.buf = origBuf
 		g.indent = origIndent

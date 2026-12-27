@@ -23,10 +23,12 @@ func basicMain() {
 
 	// Classic BASIC with line numbers
 	fmt.Println("Line numbered program")
-	end_0 := float32(5)
-	step_0 := float32(1)
-	for I = float32(1); (step_0 > 0 && I <= end_0) || (step_0 < 0 && I >= end_0) || (step_0 == 0); I += step_0 {
-		fmt.Println("Count:", I)
+	{
+		end_0 := float32(5)
+		step_0 := float32(1)
+		for I = float32(1); (step_0 > 0 && I <= end_0) || (step_0 < 0 && I >= end_0) || (step_0 == 0); I += step_0 {
+			fmt.Println("Count:", I)
+		}
 	}
 	fmt.Println("Done")
 	os.Exit(0)

@@ -489,12 +489,9 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 		return fmt.Sprintf("rt.Space(int(%s))", g.oneArg(args))
 	case "STRING$":
 		// Second arg: can be char code (numeric) or a string (use first byte).
-		// byte(string) is invalid in Go; use (s)[0] indexing for string literals.
-		if len(fc.Args) >= 2 {
-			if _, isStr := fc.Args[1].(*ast.StringLiteral); isStr {
-				// STRING$(n, "*") → rt.StringRepeat(int(n), ("*")[0])
-				return fmt.Sprintf("rt.StringRepeat(int(%s), (%s)[0])", g.argN(args, 0), g.argN(args, 1))
-			}
+		// byte(string) is invalid in Go; rt.FirstByte also accepts an empty string.
+		if len(fc.Args) >= 2 && g.isStringExpr(fc.Args[1]) {
+			return fmt.Sprintf("rt.StringRepeat(int(%s), rt.FirstByte(%s))", g.argN(args, 0), g.argN(args, 1))
 		}
 		return fmt.Sprintf("rt.StringRepeat(int(%s), byte(%s))", g.argN(args, 0), g.argN(args, 1))
 

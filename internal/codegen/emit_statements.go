@@ -202,16 +202,6 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 			lbl := g.labelName(s.Target)
 			g.writeLinef("errState.SetHandler(\"%s\") // ON ERROR GOTO %s", lbl, s.Target)
 			g.onErrorLabel = lbl
-			// Emit a dead-code guard so Go's "label defined and not used" check is
-			// satisfied even when the label is never the target of a syntactic goto
-			// (e.g. when no ERROR n statement exists to emit one).  The guard is
-			// harmless when a real goto already exists.
-			key := strings.ToUpper(s.Target)
-			if g.onErrorTargets[key] {
-				g.writeLine("if false { goto " + lbl + " } // ON ERROR GOTO reachability guard")
-				// Clear so emitLabel/emitLineNumber don't emit a second guard.
-				delete(g.onErrorTargets, key)
-			}
 		}
 	case *ast.OnComputedGotoStatement:
 		g.emitOnComputedGoto(s)
@@ -295,7 +285,11 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 		// TriggerError panics if no handler is active, or stores the error for
 		// the ON ERROR GOTO handler to examine via ERR/ERL.
 		g.needErrState = true
-		if g.onErrorLabel != "" {
+		if g.onErrorLabel != "" && g.inGosub() && !g.gosubs.current.hasGoLabel(g, g.onErrorLabel) {
+			// The handler is outside the subroutine: goto cannot leave a closure.
+			g.writeLinef("if _berr := errState.TriggerError(int(%s), 0); _berr != nil { panic(_berr) }",
+				g.emitExpr(s.Code))
+		} else if g.onErrorLabel != "" {
 			g.writeLinef("if _berr := errState.TriggerError(int(%s), 0); _berr != nil { goto %s }",
 				g.emitExpr(s.Code), g.onErrorLabel)
 		} else {
@@ -613,6 +607,7 @@ func (g *CodeGenerator) emitLineNumber(s *ast.LineNumberStatement) {
 	} else {
 		g.writeLinef("%s:", label)
 	}
+	g.writeLinef("if false { goto %s }", label) // Go rejects unused labels
 }
 
 func (g *CodeGenerator) emitLabel(s *ast.LabelStatement) {
@@ -630,6 +625,7 @@ func (g *CodeGenerator) emitLabel(s *ast.LabelStatement) {
 	} else {
 		g.writeLinef("%s:", label)
 	}
+	g.writeLinef("if false { goto %s }", label) // Go rejects unused labels
 }
 
 func (g *CodeGenerator) emitRem(s *ast.RemStatement) {
@@ -675,23 +671,4 @@ func (g *CodeGenerator) emitOnComputedGoto(s *ast.OnComputedGotoStatement) {
 	}
 	g.indent--
 	g.writeLine("}")
-}
-
-// emitOnComputedGosub emits ON expr GOSUB t1, t2, ... with proper return support.
-// Each target gets a unique return address so RETURN can jump back to the correct call site.
-func (g *CodeGenerator) emitOnComputedGosub(s *ast.OnComputedGosubStatement) {
-	g.gosubCallID++
-	id := g.gosubCallID
-
-	expr := g.emitExpr(s.Expr)
-	g.writeLine("{")
-	g.indent++
-	g.writeLinef("_on_idx := int(%s)", expr)
-	g.writeLinef("gosubReturnAddr = %d", id)
-	for i, t := range s.Targets {
-		g.writeLinef("if _on_idx == %d { goto %s }", i+1, g.labelName(t))
-	}
-	g.indent--
-	g.writeLine("}")
-	g.writeLinef("label_gosubReturn_%d:", id)
 }

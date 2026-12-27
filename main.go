@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +24,10 @@ Usage:
   go-basic compile <file.bas>                  Compile to executable binary
   go-basic compile <file.bas> -o <output>      Compile with custom output name
   go-basic help                                Show detailed help
+
+Options:
+  --force   Print parse and semantic errors as warnings and continue.
+            The generated program can be incomplete.
 
 Description:
   Reads a Turbo BASIC or QBasic source file (.bas), parses it, performs
@@ -67,31 +73,83 @@ Examples:
   go build -o myapp . && ./myapp
 `
 
-func transpile(inputFile string) string {
+// transpile translates a BASIC file to Go source. Parse and semantic errors are
+// returned as one error with a "file:LINE:COL: message" line for each.
+func transpile(inputFile string) (string, error) {
+	return transpileFile(inputFile, nil)
+}
+
+// transpileFile is transpile with an optional warnings writer. When warnings is
+// not nil (--force), parse and semantic errors are written to it and the
+// translation continues.
+func transpileFile(inputFile string, warnings io.Writer) (string, error) {
 	src, err := os.ReadFile(inputFile)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+		return "", err
 	}
 
-	l := lexer.New(string(src))
-	p := parser.New(l)
+	p := parser.New(lexer.New(string(src)))
 	program := p.ParseProgram()
-	if errs := p.Errors(); len(errs) > 0 {
-		for _, e := range errs {
-			fmt.Fprintln(os.Stderr, "PARSE:", e)
+	if err := joinErrors(inputFile, p.Errors()); err != nil {
+		if warnings == nil {
+			return "", err
 		}
+		fmt.Fprintf(warnings, "warning: ignored because of --force:\n%v\n", err)
 	}
 
 	resolver := semantic.NewResolver(program)
-	resolver.Resolve()
-	gen := codegen.New()
-	goSrc, genErr := gen.Generate(program, resolver.Table)
-	if genErr != nil {
-		fmt.Fprintln(os.Stderr, "CODEGEN:", genErr)
+	table, semErrs := resolver.Resolve()
+	if err := joinErrors(inputFile, semErrs); err != nil {
+		if warnings == nil {
+			return "", err
+		}
+		fmt.Fprintf(warnings, "warning: ignored because of --force:\n%v\n", err)
+	}
+
+	goSrc, err := codegen.New().Generate(program, table)
+	if err != nil {
+		return "", fmt.Errorf("%s: code generation: %w", inputFile, err)
+	}
+	return goSrc, nil
+}
+
+// joinErrors makes one error from messages that start with "LINE:COL: ", or
+// returns nil when there are none.
+func joinErrors(inputFile string, msgs []string) error {
+	if len(msgs) == 0 {
+		return nil
+	}
+	lines := make([]string, len(msgs))
+	for i, m := range msgs {
+		lines[i] = inputFile + ":" + m
+	}
+	return errors.New(strings.Join(lines, "\n"))
+}
+
+// mustTranspile is transpile for the command line: on failure it prints the
+// error to stderr and exits with code 1.
+func mustTranspile(inputFile string, force bool) string {
+	var warnings io.Writer
+	if force {
+		warnings = os.Stderr
+	}
+	goSrc, err := transpileFile(inputFile, warnings)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	return goSrc
+}
+
+// removeFlag returns args without flag, and whether flag was present.
+func removeFlag(args []string, flag string) ([]string, bool) {
+	var rest []string
+	for _, a := range args {
+		if a != flag {
+			rest = append(rest, a)
+		}
+	}
+	return rest, len(rest) != len(args)
 }
 
 func flagValue(args []string, flag string) string {
@@ -104,12 +162,13 @@ func flagValue(args []string, flag string) string {
 }
 
 func main() {
-	if len(os.Args) < 2 {
+	args, force := removeFlag(os.Args, "--force")
+	if len(args) < 2 {
 		fmt.Print(shortUsage)
 		os.Exit(0)
 	}
 
-	cmd := os.Args[1]
+	cmd := args[1]
 
 	switch cmd {
 	case "help", "--help", "-h":
@@ -118,13 +177,13 @@ func main() {
 		os.Exit(0)
 
 	case "transpile":
-		if len(os.Args) < 3 {
+		if len(args) < 3 {
 			fmt.Fprintln(os.Stderr, "error: missing input file")
-			fmt.Fprintln(os.Stderr, "usage: go-basic transpile <file.bas> [-o <file.go>]")
+			fmt.Fprintln(os.Stderr, "usage: go-basic transpile <file.bas> [-o <file.go>] [--force]")
 			os.Exit(1)
 		}
-		goSrc := transpile(os.Args[2])
-		if out := flagValue(os.Args[3:], "-o"); out != "" {
+		goSrc := mustTranspile(args[2], force)
+		if out := flagValue(args[3:], "-o"); out != "" {
 			if err := os.WriteFile(out, []byte(goSrc), 0644); err != nil {
 				fmt.Fprintln(os.Stderr, "error:", err)
 				os.Exit(1)
@@ -135,16 +194,16 @@ func main() {
 		}
 
 	case "compile":
-		if len(os.Args) < 3 {
+		if len(args) < 3 {
 			fmt.Fprintln(os.Stderr, "error: missing input file")
-			fmt.Fprintln(os.Stderr, "usage: go-basic compile <file.bas> [-o <output>]")
+			fmt.Fprintln(os.Stderr, "usage: go-basic compile <file.bas> [-o <output>] [--force]")
 			os.Exit(1)
 		}
-		inputFile := os.Args[2]
-		goSrc := transpile(inputFile)
+		inputFile := args[2]
+		goSrc := mustTranspile(inputFile, force)
 
 		// Determine output binary name.
-		outputBin := flagValue(os.Args[3:], "-o")
+		outputBin := flagValue(args[3:], "-o")
 		if outputBin == "" {
 			base := filepath.Base(inputFile)
 			outputBin = strings.TrimSuffix(base, filepath.Ext(base))

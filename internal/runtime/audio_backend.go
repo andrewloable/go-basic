@@ -18,6 +18,10 @@ var (
 	audioCtx     *oto.Context
 	audioOnce    sync.Once
 	audioInitErr error
+
+	// lastPlayer keeps the current player reachable: oto stops a player that
+	// the garbage collector finalizes, even while it still sounds.
+	lastPlayer *oto.Player
 )
 
 // initAudio lazily initializes the oto audio context on first use.
@@ -72,7 +76,8 @@ func sineWavePCM(freqHz, durationSec float64) []byte {
 	return buf
 }
 
-// playTone plays a sine wave tone at the given frequency and duration.
+// playTone starts a sine wave tone at the given frequency and duration and
+// returns at once. The caller waits (see SoundBackend).
 func playTone(freqHz, durationSec float64) {
 	if freqHz <= 0 || durationSec <= 0 {
 		return
@@ -87,14 +92,11 @@ func playTone(freqHz, durationSec float64) {
 	}
 
 	pcm := sineWavePCM(freqHz, durationSec)
-	player := audioCtx.NewPlayer(&pcmReader{data: pcm})
-	player.Play()
-
-	// Wait for playback to finish.
-	for player.IsPlaying() {
-		// Busy-wait is fine for short tones; the BASIC program expects
-		// Sound() to block for the duration anyway.
+	if lastPlayer != nil {
+		lastPlayer.Close()
 	}
+	lastPlayer = audioCtx.NewPlayer(&pcmReader{data: pcm})
+	lastPlayer.Play()
 }
 
 // pcmReader wraps a byte slice as an io.Reader for oto.Player.

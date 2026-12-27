@@ -183,6 +183,10 @@ func (g *CodeGenerator) emitFor(s *ast.ForStatement) {
 	if ht, ok := g.hoistedTypes[counter]; ok {
 		counterType = ht
 	}
+	// The braces keep these declarations out of the surrounding block: Go does
+	// not allow a goto over a declaration in its own block.
+	g.writeLine("{")
+	g.indent++
 	g.writeLinef("%s := %s(%s)", endVar, counterType, endExpr)
 	g.writeLinef("%s := %s(%s)", stepVar, counterType, stepExpr)
 	g.writeLinef("for %s = %s(%s); (%s > 0 && %s <= %s) || (%s < 0 && %s >= %s) || (%s == 0); %s += %s {",
@@ -195,6 +199,8 @@ func (g *CodeGenerator) emitFor(s *ast.ForStatement) {
 	for _, stmt := range s.Body {
 		g.emitStatement(stmt)
 	}
+	g.indent--
+	g.writeLine("}")
 	g.indent--
 	g.writeLine("}")
 }
@@ -273,13 +279,22 @@ func (g *CodeGenerator) emitSelectCase(s *ast.SelectCaseStatement) {
 	testExpr := g.emitExpr(s.TestExpr)
 	testVar := fmt.Sprintf("sel_%d", g.tempCount)
 	g.tempCount++
+	// Braces for the same reason as in emitFor.
+	g.writeLine("{")
+	g.indent++
 	g.writeLinef("%s := %s", testVar, testExpr)
+	if len(s.Cases) == 0 {
+		g.writeLinef("_ = %s", testVar) // no CASE reads it
+	}
 
 	// Emit as a Go "switch {}" (tagless switch on boolean conditions) rather
 	// than an if/else chain.  This is important because GO requires "break"
 	// statements to be inside a for/switch/select — and BASIC's EXIT FOR/
 	// EXIT LOOP inside a CASE body should break out of the surrounding switch.
-	g.writeLine("switch {")
+	hasSwitch := len(s.Cases) > 0 || len(s.ElseBlock) > 0
+	if hasSwitch {
+		g.writeLine("switch {")
+	}
 	for _, c := range s.Cases {
 		condParts := make([]string, 0, len(c.Values))
 		for _, cv := range c.Values {
@@ -314,9 +329,11 @@ func (g *CodeGenerator) emitSelectCase(s *ast.SelectCaseStatement) {
 		g.indent--
 	}
 
-	if len(s.Cases) > 0 || len(s.ElseBlock) > 0 {
+	if hasSwitch {
 		g.writeLine("}")
 	}
+	g.indent--
+	g.writeLine("}")
 }
 
 // ---------------------------------------------------------------------------
@@ -350,58 +367,13 @@ func (g *CodeGenerator) emitSelectCase(s *ast.SelectCaseStatement) {
 //
 // TUTORIAL — GOSUB: a case of semantic mismatch
 //
-// GOSUB is harder because it has no direct Go equivalent. BASIC's GOSUB
-// saves the current program counter (return address) on an implicit call
-// stack, jumps to the subroutine, and RETURN pops that address to continue
-// execution after the original GOSUB.
-//
-// Go does not have this mechanism. A true simulation would require either:
-//   - A runtime call stack (complex, heap-allocated)
-//   - Converting each GOSUB target into a named function (requires knowing all
-//     callers and all exit paths — a non-trivial analysis)
-//
-// This transpiler takes a pragmatic approximation: GOSUB is emitted as a
-// plain goto. This is semantically incorrect for programs that GOSUB to the
-// same subroutine from multiple call sites (the RETURN would only work for
-// one of them), but it handles the common idiom where a subroutine is
-// called from one place and terminates with RETURN. Programs relying on
-// multi-caller GOSUB are a known limitation documented in the project README.
-//
-// This illustrates an important lesson: real-world transpilers often make
-// deliberate semantic approximations for constructs that have no target-
-// language equivalent. Documenting these limitations honestly is as important
-// as the approximation itself.
+// GOSUB is harder because Go has no "goto and come back". Each GOSUB target
+// is therefore turned into a closure; see emit_gosub.go.
 // ---------------------------------------------------------------------------
 
 func (g *CodeGenerator) emitGoto(s *ast.GotoStatement) {
 	label := g.labelName(s.Target)
 	g.writeLinef("goto %s", label)
-}
-
-func (g *CodeGenerator) emitGosub(s *ast.GosubStatement) {
-	// Emit GOSUB as: set return address, jump to target, emit return label.
-	// RETURN uses a switch on gosubReturnAddr to jump back here.
-	g.gosubCallID++
-	id := g.gosubCallID
-	label := g.labelName(s.Target)
-	g.writeLinef("gosubReturnAddr = %d", id)
-	g.writeLinef("goto %s // GOSUB", label)
-	g.writeLinef("label_gosubReturn_%d:", id)
-}
-
-func (g *CodeGenerator) emitReturn(_ *ast.ReturnStatement) {
-	if !g.hasGosub {
-		g.writeLine("return // RETURN")
-		return
-	}
-	// Emit a switch on the GOSUB return address to jump back to the correct call site.
-	// gosubTotalCallSites is computed in the pre-pass so all return labels are covered
-	// even if this RETURN is emitted before some GOSUB call sites.
-	g.writeLine("switch gosubReturnAddr { // RETURN")
-	for i := 1; i <= g.gosubTotalCallSites; i++ {
-		g.writeLinef("case %d: goto label_gosubReturn_%d", i, i)
-	}
-	g.writeLine("}")
 }
 
 // ---------------------------------------------------------------------------
@@ -414,6 +386,12 @@ func (g *CodeGenerator) emitExit(s *ast.ExitStatement) {
 		// LOOP is an alias for DO in Turbo BASIC (EXIT LOOP = exit DO loop)
 		g.writeLine("break")
 	case "SUB", "FUNCTION":
+		if g.inGosub() {
+			// Leaves only the closure; emitGosubExitCheck does the rest.
+			g.writeLine("gosubExit = true")
+			g.writeLine("return")
+			return
+		}
 		g.writeLine("return")
 	case "DEF":
 		// EXIT DEF exits a DEF FN multi-line function (equivalent to return)

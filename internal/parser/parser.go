@@ -39,6 +39,7 @@ package parser
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/loabletech/go-basic/internal/ast"
 	"github.com/loabletech/go-basic/internal/lexer"
@@ -70,6 +71,15 @@ type Parser struct {
 	curToken  lexer.Token // token currently being examined ("current" lookahead)
 	peekToken lexer.Token // next token (one position ahead, "future" lookahead)
 	errors    []string    // all parse errors collected so far; nil until an error occurs
+
+	// spelling maps an upper-cased name, without type suffix, to the first
+	// spelling seen. BASIC names are case-insensitive but Go names are not, so
+	// nextToken rewrites every name to its first spelling.
+	spelling map[string]string
+
+	// curRaw and peekRaw hold the literals of curToken and peekToken as they
+	// are written in the source. Unquoted DATA words are text, not names.
+	curRaw, peekRaw string
 }
 
 // New creates a new Parser for the given lexer.
@@ -84,7 +94,7 @@ type Parser struct {
 // After New() returns, the parser is ready to inspect the first real token
 // via p.curToken without any special-casing in ParseProgram.
 func New(l *lexer.Lexer) *Parser {
-	p := &Parser{l: l}
+	p := &Parser{l: l, spelling: make(map[string]string)}
 	// Prime the two-token window: call nextToken twice so both curToken and
 	// peekToken hold real tokens before ParseProgram starts.
 	p.nextToken()
@@ -149,8 +159,20 @@ func (p *Parser) ParseProgram() *ast.Program {
 // rather than scanning the entire source up-front. This keeps memory usage
 // proportional to the window size (two tokens), not the input size.
 func (p *Parser) nextToken() {
-	p.curToken = p.peekToken
+	p.curToken, p.curRaw = p.peekToken, p.peekRaw
 	p.peekToken = p.l.NextToken()
+	p.peekRaw = p.peekToken.Literal
+	if t := p.peekToken.Type; t == lexer.TOKEN_IDENTIFIER || t == lexer.TOKEN_LABEL {
+		// The type suffix is not part of the key, because some rules drop it
+		// (TYPE fields, FN names). It stays in the literal: A% and A$ differ.
+		base := strings.TrimRight(p.peekRaw, "%&!#$")
+		key := strings.ToUpper(base)
+		if first, ok := p.spelling[key]; ok {
+			p.peekToken.Literal = first + p.peekRaw[len(base):]
+		} else {
+			p.spelling[key] = base
+		}
+	}
 }
 
 // curTokenIs checks if the current token has the given type.

@@ -53,6 +53,15 @@ type Resolver struct {
 	// labelRefs tracks (label -> position) for GOTO/GOSUB targets so we can
 	// verify them after the full walk.
 	labelRefs []labelRef
+
+	// labels holds every label and line number of the program (upper-cased),
+	// including those nested in blocks. It is separate from the symbol table
+	// because labels have their own namespace: a label may share its name
+	// with a variable.
+	labels map[string]bool
+
+	// dims records the DIM state of names; see dimstate.go.
+	dims map[dimKey]bool
 }
 
 type labelRef struct {
@@ -66,6 +75,8 @@ func NewResolver(prog *ast.Program) *Resolver {
 	return &Resolver{
 		Program: prog,
 		Table:   NewSymbolTable(),
+		labels:  make(map[string]bool),
+		dims:    make(map[dimKey]bool),
 	}
 }
 
@@ -111,6 +122,7 @@ func (r *Resolver) Resolve() (*SymbolTable, []string) {
 	for _, stmt := range r.Program.Statements {
 		r.registerForwardDecl(stmt)
 	}
+	r.collectLabels(r.Program.Statements)
 
 	// ---- Pass 2: full walk ----
 	for _, stmt := range r.Program.Statements {
@@ -119,7 +131,7 @@ func (r *Resolver) Resolve() (*SymbolTable, []string) {
 
 	// ---- Post: verify label references ----
 	for _, ref := range r.labelRefs {
-		if r.Table.GlobalScope.Symbols[strings.ToUpper(ref.name)] == nil {
+		if !r.labels[strings.ToUpper(ref.name)] {
 			r.addError(ref.line, ref.column, "undefined label %q", ref.name)
 		}
 	}
@@ -186,6 +198,42 @@ func (r *Resolver) registerForwardDecl(stmt ast.Statement) {
 			Line:    s.Pos().Line,
 			Column:  s.Pos().Column,
 		})
+	}
+}
+
+// collectLabels records the labels and line numbers in stmts and in all nested
+// blocks, so that a jump to a label inside a loop, IF or SUB is accepted.
+func (r *Resolver) collectLabels(stmts []ast.Statement) {
+	for _, stmt := range stmts {
+		switch s := stmt.(type) {
+		case *ast.LabelStatement:
+			r.labels[strings.ToUpper(s.Name)] = true
+		case *ast.LineNumberStatement:
+			r.labels[fmt.Sprintf("%d", s.Number)] = true
+		case *ast.IfStatement:
+			r.collectLabels(s.ThenBlock)
+			for _, clause := range s.ElseIfClauses {
+				r.collectLabels(clause.Body)
+			}
+			r.collectLabels(s.ElseBlock)
+		case *ast.ForStatement:
+			r.collectLabels(s.Body)
+		case *ast.WhileStatement:
+			r.collectLabels(s.Body)
+		case *ast.DoLoopStatement:
+			r.collectLabels(s.Body)
+		case *ast.SelectCaseStatement:
+			for _, c := range s.Cases {
+				r.collectLabels(c.Body)
+			}
+			r.collectLabels(s.ElseBlock)
+		case *ast.SubDeclaration:
+			r.collectLabels(s.Body)
+		case *ast.FunctionDeclaration:
+			r.collectLabels(s.Body)
+		case *ast.DefFnDeclaration:
+			r.collectLabels(s.Body)
+		}
 	}
 }
 
@@ -284,9 +332,28 @@ func (r *Resolver) resolveStatement(stmt ast.Statement) {
 	case *ast.LabelStatement, *ast.LineNumberStatement, *ast.RemStatement,
 		*ast.EndStatement, *ast.StopStatement, *ast.SystemStatement,
 		*ast.ReturnStatement, *ast.ExitStatement, *ast.DataStatement,
-		*ast.RestoreStatement, *ast.BeepStatement, *ast.EraseStatement,
-		*ast.ResumeStatement:
+		*ast.BeepStatement:
 		// nothing to resolve
+
+	case *ast.EraseStatement:
+		for _, name := range s.Names {
+			r.markErased(name)
+		}
+
+	case *ast.OnComputedGotoStatement:
+		r.resolveExpressionIfNotNil(s.Expr)
+		r.addLabelRefs(s.Pos(), s.Targets...)
+	case *ast.OnComputedGosubStatement:
+		r.resolveExpressionIfNotNil(s.Expr)
+		r.addLabelRefs(s.Pos(), s.Targets...)
+	case *ast.RestoreStatement:
+		if s.Target != "" {
+			r.addLabelRefs(s.Pos(), s.Target)
+		}
+	case *ast.ResumeStatement:
+		if s.Type != "" && s.Type != "NEXT" {
+			r.addLabelRefs(s.Pos(), s.Type)
+		}
 
 	// Graphics / sound – just resolve contained expressions.
 	case *ast.ScreenStatement:

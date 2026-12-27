@@ -125,7 +125,7 @@ func TestFormatNumber(t *testing.T) {
 		{"pad leading spaces", "####", 42, "  42"},
 		{"decimal", "###.##", 3.14, "  3.14"},
 		{"zero decimal", "###.##", 0, "  0.00"},
-		{"negative", "###.##", -3.14, "  -3.14"},
+		{"negative", "###.##", -3.14, " -3.14"},
 		{"overflow", "##", 100, "%100"},
 		{"leading plus positive", "+##.##", 3.14, " +3.14"},
 		{"leading plus negative", "+##.##", -3.14, " -3.14"},
@@ -825,5 +825,70 @@ func TestFormatNumberCommaGrouping(t *testing.T) {
 				t.Errorf("FormatNumber(%q, %g) = %q, expected to contain %q", tt.format, tt.value, got, tt.substr)
 			}
 		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// PRINT USING: carry, sign width, reuse of the format
+// ---------------------------------------------------------------------------
+
+type usingCase struct {
+	format string
+	value  float64
+	want   string
+}
+
+func checkUsing(t *testing.T, cases []usingCase) {
+	t.Helper()
+	for _, c := range cases {
+		if got := FormatNumber(c.format, c.value); got != c.want {
+			t.Errorf("FormatNumber(%q, %g) = %q, want %q", c.format, c.value, got, c.want)
+		}
+	}
+}
+
+func TestUsingScientificCarry(t *testing.T) {
+	checkUsing(t, []usingCase{
+		{"#.#^^^^", 9.99, "1.0E+01"},
+		{"##.##^^^^", 1234, "12.34E+02"},
+		{"##.#^^^^", 99.99, "10.0E+01"},
+		{"##^^^^", 999, "10E+02"},
+		{"#.#^^^^", 0.0999, "1.0E-01"},
+		{"#.##^^^^", 1000, "1.00E+03"},
+	})
+}
+
+func TestUsingNegativeWidth(t *testing.T) {
+	checkUsing(t, []usingCase{
+		{"##", -5, "-5"},
+		{"###", -5, " -5"},
+		{"##", -50, "%-50"},
+		{"**##", -5, "**-5"},
+		{"$$##", -5, " -$5"},
+		{"**$##", -5, "**-$5"},
+		{"+##", -50, "-50"},
+		{"##-", -50, "50-"},
+	})
+}
+
+// The minus sign must not push a number that fits into overflow.
+func TestUsingNegativeTightField(t *testing.T) {
+	checkUsing(t, []usingCase{
+		{"#.##", -0.5, "-.50"},
+		{"##.##", -0.5, "-0.50"},
+		{"#.##", 0.5, "0.50"},
+		{".##", 0.5, ".50"},
+		{"##,###", -1234, "-1,234"},
+		{"##,###", 1234, " 1,234"},
+		{"##,###", -12345, "%-12,345"},
+	})
+}
+
+func TestUsingReuse(t *testing.T) {
+	if got, want := PrintUsing("[##] ", []interface{}{1, 2}), "[ 1] [ 2] "; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got, want := PrintUsing("a#b#c", []interface{}{1, 2, 3}), "a1b2ca3b"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

@@ -129,7 +129,7 @@ import (
 //                 labels to actually emit.
 //
 //   referencedLabels — Set of labels that are the target of at least one GOTO,
-//                 GOSUB, ON ERROR GOTO, etc. Only these labels are emitted in
+//                 ON ERROR GOTO, etc. Only these labels are emitted in
 //                 the generated Go; the rest are suppressed to avoid unused-label
 //                 compile errors.
 //
@@ -150,8 +150,7 @@ type CodeGenerator struct {
 	declared         map[string]bool  // track declared variables (mangled names)
 	tempCount        int              // temp variable counter
 	labelMap         map[string]bool  // labels that exist (defined in source)
-	referencedLabels map[string]bool  // labels that are targeted by GOTO/GOSUB
-	gosubFuncs       map[string]bool  // GOSUB targets turned into functions
+	referencedLabels map[string]bool  // labels that are targeted by GOTO
 	dataPool         []ast.Expression // DATA values
 	dataIdx          int              // current READ position
 	dataLabelMap     map[string]int   // label name → index into dataPool
@@ -209,11 +208,6 @@ type CodeGenerator struct {
 	// (mangled). Used by ERROR statement codegen to emit a goto.
 	onErrorLabel string
 
-	// onErrorTargets tracks labels that are only targeted by ON ERROR GOTO.
-	// These labels need a synthetic "if false { goto label }" guard emitted
-	// before the label definition so Go doesn't report "label defined and not used".
-	onErrorTargets map[string]bool
-
 	// subFuncNames holds the upper-cased names of all SUB and FUNCTION
 	// declarations in the program.  Used by collectMainVariables to skip
 	// hoisting variables whose name shadows a SUB/FUNCTION name.
@@ -233,14 +227,11 @@ type CodeGenerator struct {
 	// inside the SUB/FUNCTION body and not marked BYVAL.
 	paramsByRef map[string]bool
 
-	// gosubCallID is a counter for generating unique GOSUB return labels.
-	gosubCallID int
-	// gosubTotalCallSites is the total number of GOSUB call sites found during
-	// the pre-pass. Used by emitReturn to emit a complete switch covering all
-	// possible return addresses, even if some GOSUBs haven't been emitted yet.
-	gosubTotalCallSites int
-	// hasGosub tracks whether the program contains any GOSUB statements.
-	hasGosub bool
+	// gosubs holds the GOSUB closures of the Go function being emitted.
+	gosubs *gosubScope
+
+	// err is the first error found while emitting; Generate returns it.
+	err error
 }
 
 // hoistedVar represents a variable declaration to be hoisted to the top of main().
@@ -264,13 +255,11 @@ func New() *CodeGenerator {
 		labelMap:         make(map[string]bool),
 		referencedLabels: make(map[string]bool),
 		dataLabelMap:     make(map[string]int),
-		gosubFuncs:       make(map[string]bool),
 		hoistedSet:       make(map[string]bool),
 		hoistedTypes:     make(map[string]string),
 		sharedVars:       make(map[string]bool),
 		packageVarSet:    make(map[string]bool),
 		arrayDims:        make(map[string]int),
-		onErrorTargets:   make(map[string]bool),
 		subFuncNames:     make(map[string]bool),
 		constNames:       make(map[string]bool),
 		paramsByRef:      make(map[string]bool),
@@ -361,7 +350,6 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 
 	// Check if the program uses any GOTO/GOSUB statements.
 	g.hasGoto = len(g.referencedLabels) > 0
-	// hasGosub is set during collectLabelsAndData when any GosubStatement is found.
 
 	// Always hoist main-level variables to the top of main() so that:
 	//   1. No goto can jump over a variable declaration (goto-over-declaration error).
@@ -383,14 +371,9 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 
 	// ---- Emit main body into g.buf ----
 	g.indent = 1
-	for _, stmt := range program.Statements {
-		// SUB/FUNCTION declarations go into funcBuf, not main.
-		switch stmt.(type) {
-		case *ast.SubDeclaration, *ast.FunctionDeclaration, *ast.DefFnDeclaration:
-			g.emitTopLevelDecl(stmt)
-			continue
-		}
-		g.emitStatement(stmt)
+	g.emitBody(program.Statements)
+	if g.err != nil {
+		return "", g.err
 	}
 
 	// ---- Assemble final output ----
@@ -498,12 +481,6 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 		out.WriteString("\n")
 	}
 
-	// Emit GOSUB return-address variable if any GOSUB statements exist.
-	if g.hasGosub {
-		out.WriteString("\tvar gosubReturnAddr int\n")
-		out.WriteString("\t_ = gosubReturnAddr\n\n")
-	}
-
 	out.Write(g.buf.Bytes())
 	out.WriteString("}\n")
 
@@ -522,7 +499,7 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 
 // collectLabelsAndData performs a pre-pass over the AST to:
 //   - Record all label/line-number definitions (labelMap)
-//   - Record all GOTO/GOSUB targets (referencedLabels) so we only emit
+//   - Record all GOTO targets (referencedLabels; GOSUB uses closures) so we only emit
 //     labels that are actually jumped to — Go considers unused labels a
 //     compile error, so emitting unreferenced labels would break the output.
 //   - Collect DATA values into the dataPool for READ statement access.
@@ -556,18 +533,13 @@ func (g *CodeGenerator) collectLabelsAndData(stmts []ast.Statement) {
 		case *ast.RestoreStatement:
 			g.hasRead = true
 
-		// Collect GOTO/GOSUB targets — these become goto labels in Go.
+		// Collect GOTO targets — these become goto labels in Go.
 		case *ast.GotoStatement:
 			g.referencedLabels[strings.ToUpper(s.Target)] = true
-		case *ast.GosubStatement:
-			g.referencedLabels[strings.ToUpper(s.Target)] = true
-			g.hasGosub = true
-			g.gosubTotalCallSites++
 		case *ast.OnErrorGotoStatement:
 			if s.Target != "0" && s.Target != "" {
 				key := strings.ToUpper(s.Target)
-				g.referencedLabels[key] = true  // keep: ensures the label is emitted
-				g.onErrorTargets[key] = true     // track as ON ERROR target for guard emission
+				g.referencedLabels[key] = true // keep: ensures the label is emitted
 			}
 		case *ast.ResumeStatement:
 			if s.Type != "" && s.Type != "NEXT" {
@@ -577,12 +549,6 @@ func (g *CodeGenerator) collectLabelsAndData(stmts []ast.Statement) {
 			for _, t := range s.Targets {
 				g.referencedLabels[strings.ToUpper(t)] = true
 			}
-		case *ast.OnComputedGosubStatement:
-			for _, t := range s.Targets {
-				g.referencedLabels[strings.ToUpper(t)] = true
-			}
-			g.hasGosub = true
-			g.gosubTotalCallSites++
 
 		// Recurse into nested blocks.
 		case *ast.IfStatement:
@@ -605,6 +571,7 @@ func (g *CodeGenerator) collectLabelsAndData(stmts []ast.Statement) {
 			for _, c := range s.Cases {
 				g.collectLabelsAndData(c.Body)
 			}
+			g.collectLabelsAndData(s.ElseBlock)
 		case *ast.DefFnDeclaration:
 			g.collectLabelsAndData(s.Body)
 		}

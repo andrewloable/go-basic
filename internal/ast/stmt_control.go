@@ -25,8 +25,8 @@ package ast
 //
 // BASIC supports two syntactic forms:
 //
-//   1. Single-line: IF cond THEN stmt [ELSE stmt]
-//      IsSingleLine is true; ThenBlock and ElseBlock each hold exactly one stmt.
+//   1. Single-line: IF cond THEN stmt[: stmt...] [ELSE stmt[: stmt...]]
+//      IsSingleLine is true; THEN n (a line number) is stored as GOTO n.
 //
 //   2. Block:
 //        IF cond THEN

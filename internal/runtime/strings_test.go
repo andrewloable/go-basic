@@ -225,7 +225,7 @@ func TestChr(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		want := string(byte(255))
+		want := "\xff"
 		if got != want {
 			t.Errorf("Chr(255) = %q, want %q", got, want)
 		}
@@ -645,5 +645,48 @@ func TestCvdTooShort(t *testing.T) {
 	_, err := Cvd("abcd")
 	if err == nil {
 		t.Fatal("expected error for short string, got nil")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Strings are bytes, not UTF-8 text
+// ---------------------------------------------------------------------------
+
+func TestChrAllBytes(t *testing.T) {
+	for n := 0; n <= 255; n++ {
+		s, err := Chr(n)
+		if err != nil {
+			t.Fatalf("Chr(%d): %v", n, err)
+		}
+		if len(s) != 1 {
+			t.Errorf("len(Chr(%d)) = %d, want 1", n, len(s))
+		}
+		if a, err := Asc(s); err != nil || a != n {
+			t.Errorf("Asc(Chr(%d)) = %d, %v", n, a, err)
+		}
+	}
+}
+
+func TestHighBytesKept(t *testing.T) {
+	tests := []struct{ name, got, want string }{
+		{"UCase", UCase("\xc8a"), "\xc8A"},
+		{"LCase", LCase("\xc8A"), "\xc8a"},
+		{"UCase utf8 bytes", UCase("\xc3\xa9"), "\xc3\xa9"},
+		{"StringRepeat", StringRepeat(3, 200), "\xc8\xc8\xc8"},
+		{"FormatString !", FormatString("!", "\xc8a"), "\xc8"},
+	}
+	for _, tt := range tests {
+		if tt.got != tt.want {
+			t.Errorf("%s = %q, want %q", tt.name, tt.got, tt.want)
+		}
+	}
+}
+
+func TestFirstByte(t *testing.T) {
+	if got := FirstByte(""); got != 0 {
+		t.Errorf("FirstByte(\"\") = %d, want 0", got)
+	}
+	if got := FirstByte("\xc8a"); got != 200 {
+		t.Errorf("FirstByte = %d, want 200", got)
 	}
 }

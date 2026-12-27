@@ -231,9 +231,59 @@ func TestPlayMusicStyle(t *testing.T) {
 }
 
 func TestPlayStub(t *testing.T) {
+	recordTiming(t)
 	Play("T120 O4 L4 CDEFGAB") // should not panic
 }
 
 func TestSoundStub(t *testing.T) {
+	recordTiming(t)
 	Sound(440.0, 18.2) // should not panic
+}
+
+// timing adds up what the fake backend and the fake sleep were asked for.
+type timing struct {
+	calls int
+	tone  float64 // seconds
+	sleep float64 // seconds
+}
+
+// recordTiming replaces SoundBackend and sleepFn for the duration of the test,
+// so that it needs no audio device and does not wait.
+func recordTiming(t *testing.T) *timing {
+	t.Helper()
+	rec := &timing{}
+	origBackend, origSleep := SoundBackend, sleepFn
+	t.Cleanup(func() { SoundBackend, sleepFn = origBackend, origSleep })
+	SoundBackend = func(_, dur float64) {
+		rec.calls++
+		rec.tone += dur
+	}
+	sleepFn = func(d time.Duration) { rec.sleep += d.Seconds() }
+	return rec
+}
+
+func (rec *timing) check(t *testing.T, calls int, tone, sleep float64) {
+	t.Helper()
+	if rec.calls != calls || math.Abs(rec.tone-tone) > 1e-6 || math.Abs(rec.sleep-sleep) > 1e-6 {
+		t.Errorf("got %d calls, tone %.4f s, sleep %.4f s; want %d, %.4f, %.4f",
+			rec.calls, rec.tone, rec.sleep, calls, tone, sleep)
+	}
+}
+
+func TestSoundTiming(t *testing.T) {
+	rec := recordTiming(t)
+	Sound(440, 18.2)
+	rec.check(t, 1, 1, 1)
+}
+
+func TestPlayNoteTiming(t *testing.T) {
+	rec := recordTiming(t)
+	Play("T120 L4 MS C")
+	rec.check(t, 1, 0.375, 0.5)
+}
+
+func TestPlayRest(t *testing.T) {
+	rec := recordTiming(t)
+	Play("T120 P4")
+	rec.check(t, 0, 0, 0.5)
 }
