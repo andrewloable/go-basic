@@ -33,8 +33,9 @@ jobs:
           cache-dependency-path: go.sum
 
       # The package list is the one in README.md, section Platform Dependencies.
-      # Ebitengine connects to an X server when a program starts, even if the
-      # program never opens a window, so the tests need a virtual one.
+      # Ebitengine connects to an X server when a program with graphics starts,
+      # even in headless mode, so the tests of these programs and of the package
+      # runtime/window need a virtual one. Text programs do not.
       - name: Install Linux packages and start Xvfb
         if: runner.os == 'Linux'
         run: |
@@ -46,6 +47,13 @@ jobs:
       - run: go build ./...
       - run: go vet ./...
       - run: go test -timeout 75m ./...
+
+      - name: Run a text program without a display
+        if: runner.os == 'Linux'
+        run: |
+          echo 'PRINT "hi"' > "$RUNNER_TEMP/hi.bas"
+          CGO_ENABLED=0 go run . compile "$RUNNER_TEMP/hi.bas" -o "$RUNNER_TEMP/hi"
+          test "$(env -u DISPLAY -u GOBASIC_HEADLESS "$RUNNER_TEMP/hi")" = hi
 
   quality:
     runs-on: ubuntu-latest
@@ -76,7 +84,7 @@ jobs:
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
 
       - name: Race detector
-        run: go test -race ./runtime ./internal/vm ./internal/codegen
+        run: go test -race ./runtime/... ./internal/vm ./internal/codegen
 
       - name: Fuzz the lexer
         run: go test -run='^$' -fuzz='^FuzzLexer$' -fuzztime=20s ./internal/lexer

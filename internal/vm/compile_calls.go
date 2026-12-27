@@ -3,6 +3,7 @@ package vm
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/loabletech/go-basic/internal/ast"
@@ -115,9 +116,17 @@ func lookupProc(m map[string]*procInfo, name string) *procInfo {
 // collectDecls registers all procedures, shared variables and arrays before any
 // code is emitted, so that a call can be compiled before the definition is seen.
 func (c *Compiler) collectDecls(stmts []ast.Statement) {
+	// The constants of the main program have their value before the first statement.
+	for _, stmt := range stmts {
+		if s, ok := stmt.(*ast.ConstStatement); ok {
+			if v, err := c.evalConstExpr(s.Name, s.Value); err == nil { // else reported later
+				c.constMap[strings.ToUpper(s.Name)] = v
+			}
+		}
+	}
 	for _, stmt := range stmts {
 		if s, ok := stmt.(*ast.TypeBlockStatement); ok {
-			c.typeDefMap[strings.ToUpper(s.Name)] = s.Fields
+			c.collectType(s)
 		}
 	}
 	for _, stmt := range stmts {
@@ -127,7 +136,9 @@ func (c *Compiler) collectDecls(stmts []ast.Statement) {
 			c.collectShared(s.Body)
 			c.collectArrays(s.Body)
 		case *ast.FunctionDeclaration:
-			c.registerProc(c.procs, newProc(s.Name, procFunction, s.Params), s.IsForward)
+			p := newProc(s.Name, procFunction, s.Params)
+			p.returnType = strings.ToUpper(s.ReturnType)
+			c.registerProc(c.procs, p, s.IsForward)
 			c.collectShared(s.Body)
 			c.collectArrays(s.Body)
 		case *ast.DefFnDeclaration:
@@ -139,15 +150,13 @@ func (c *Compiler) collectDecls(stmts []ast.Statement) {
 				if s.IsShared {
 					c.shared[key] = true
 				}
-				c.declareType(c.globalIndex(key), d.ElementType)
-				c.declareFixed(c.globalIndex(key), d)
+				c.declareGlobal(d, len(d.Dimensions) > 0)
 			}
 		case *ast.RedimStatement:
 			for _, d := range s.Declarations {
 				if key := strings.ToUpper(d.Name + d.TypeSuffix); s.IsShared {
 					c.shared[key] = true
-					c.declareType(c.globalIndex(key), d.ElementType)
-					c.declareFixed(c.globalIndex(key), d)
+					c.declareGlobal(d, true)
 				}
 			}
 		case *ast.ScopeStatement:
@@ -160,6 +169,29 @@ func (c *Compiler) collectDecls(stmts []ast.Statement) {
 		}
 	}
 	c.collectArrays(stmts)
+}
+
+// collectType registers a TYPE. The lengths of its STRING * n fields become
+// literals: a procedure can have another constant with the same name.
+func (c *Compiler) collectType(s *ast.TypeBlockStatement) {
+	fields := slices.Clone(s.Fields)
+	for i, f := range fields {
+		if f.Length != nil {
+			n, _ := c.constLength(f.Length, s.BasePos.Line)
+			fields[i].Length = &ast.NumberLiteral{BasePos: s.BasePos, Value: float64(n), NumType: ast.NumInt}
+		}
+	}
+	c.typeDefMap[strings.ToUpper(s.Name)] = fields
+}
+
+// declareGlobal records the type of a variable or array of the main program.
+func (c *Compiler) declareGlobal(d ast.DimDecl, isArray bool) {
+	key := strings.ToUpper(d.Name + d.TypeSuffix)
+	if isArray {
+		key += arrayMark
+	}
+	c.declareType(c.globalIndex(key), d.ElementType)
+	c.declareFixed(c.globalIndex(key), d)
 }
 
 func (c *Compiler) registerProc(m map[string]*procInfo, p *procInfo, forward bool) {
@@ -203,7 +235,15 @@ func (c *Compiler) findArrayProc(name string) *procInfo {
 	if c.arrayNames[key] {
 		return nil
 	}
-	return lookupProc(c.procs, key)
+	p := lookupProc(c.procs, key)
+	if p != nil && p.name != key && stripSuffix(key) != key {
+		// S$(1) is an array beside SUB S and beside a numeric FUNCTION S.
+		isStr := p.returnType == "STRING" || p.returnType == "" && c.typeOf(c.localIndexIn(p, p.name)) == '$'
+		if p.kind == procSub || isStr != strings.HasSuffix(key, "$") {
+			return nil
+		}
+	}
+	return p
 }
 
 // findBareProc returns the function without parameters that a plain identifier
@@ -271,7 +311,7 @@ func (c *Compiler) globalIndex(key string) int32 {
 	if idx, ok := c.varIndex[key]; ok {
 		return idx
 	}
-	idx := c.addConstant(StringVal(key))
+	idx := c.addConstant(StringVal(strings.TrimSuffix(key, arrayMark)))
 	c.varIndex[key] = idx
 	return idx
 }
@@ -288,7 +328,7 @@ func (c *Compiler) localIndexIn(p *procInfo, key string) int32 {
 	if idx, ok := p.locals[key]; ok {
 		return idx
 	}
-	idx := c.addConstant(StringVal(key))
+	idx := c.addConstant(StringVal(strings.TrimSuffix(key, arrayMark)))
 	p.locals[key] = idx
 	c.isLocal[idx] = true
 	return idx
@@ -334,12 +374,16 @@ func (c *Compiler) compileScope(s *ast.ScopeStatement) {
 
 // declareScopeTypes handles the AS types and the bounds in a scope statement.
 func (c *Compiler) declareScopeTypes(s *ast.ScopeStatement) {
-	for _, d := range s.Decls {
+	for i, d := range s.Decls {
 		if len(d.Dimensions) > 0 {
 			c.compileDimDecl(d, true, s.Pos().Line)
 		} else if d.ElementType != "" {
-			c.declareType(c.getVarIndex(d.Name+d.TypeSuffix), d.ElementType)
-			c.declareFixed(c.getVarIndex(d.Name+d.TypeSuffix), d)
+			idx := c.getVarIndex(d.Name + d.TypeSuffix)
+			if s.IsArray[i] {
+				idx = c.getArrayIndex(d.Name + d.TypeSuffix)
+			}
+			c.declareType(idx, d.ElementType)
+			c.declareFixed(idx, d)
 		}
 	}
 }
@@ -355,10 +399,9 @@ func (c *Compiler) collectShared(body []ast.Statement) {
 }
 
 func (c *Compiler) declareShared(s *ast.ScopeStatement) {
-	for _, d := range s.Decls {
+	for i, d := range s.Decls {
 		if d.ElementType != "" {
-			c.declareType(c.globalIndex(strings.ToUpper(d.Name+d.TypeSuffix)), d.ElementType)
-			c.declareFixed(c.globalIndex(strings.ToUpper(d.Name+d.TypeSuffix)), d)
+			c.declareGlobal(d, len(d.Dimensions) > 0 || s.IsArray[i])
 		}
 	}
 }
@@ -389,7 +432,7 @@ func (c *Compiler) compileProc(m map[string]*procInfo, decl *procInfo, body []as
 		key := strings.ToUpper(param.Name)
 		p.scope[key] = scopeLocal
 		delete(c.constMap, key) // hidden by the parameter
-		c.declareType(c.localIndex(key), param.Type)
+		c.declareType(c.localIndexIn(p, paramKey(param)), param.Type)
 	}
 	if p.kind != procSub {
 		c.declareType(c.localIndex(p.name), p.returnType)
@@ -397,18 +440,17 @@ func (c *Compiler) compileProc(m map[string]*procInfo, decl *procInfo, body []as
 	// The last argument is on top of the stack, so bind R-to-L.
 	for i := len(p.params) - 1; i >= 0; i-- {
 		param := p.params[i]
-		idx := c.localIndex(strings.ToUpper(param.Name))
+		idx := c.localIndex(paramKey(param))
 		if fields, ok := c.recordFields(param); ok {
 			op := OpStore
 			if p.byRef(param) {
 				op = OpStoreParam
 			}
-			id := &ast.Identifier{Name: param.Name}
 			if param.IsArray {
 				op = OpBindArray
 			}
 			for j := len(fields) - 1; j >= 0; j-- {
-				c.emit(op, c.getFieldIndex(id, fields[j].Name), line)
+				c.emit(op, c.fieldIndex(paramKey(param), strings.ToUpper(fields[j].Name)), line)
 			}
 			continue
 		}
@@ -436,6 +478,14 @@ func (c *Compiler) compileProc(m map[string]*procInfo, decl *procInfo, body []as
 
 	c.proc, c.loopStack, c.constMap = outer, outerLoops, outerConsts
 	c.patchJump(skipJump)
+}
+
+// paramKey returns the key of a parameter in procInfo.locals.
+func paramKey(param ast.Parameter) string {
+	if param.IsArray {
+		return strings.ToUpper(param.Name) + arrayMark
+	}
+	return strings.ToUpper(param.Name)
 }
 
 // byRef reports whether changes of a scalar parameter are visible to the caller.
@@ -578,7 +628,7 @@ func (c *Compiler) compileArrayArg(arg ast.Expression, param ast.Parameter, fiel
 		c.addError("%s expects an array argument at line %d", proc, line)
 		return
 	}
-	idx := c.getVarIndex(name)
+	idx := c.getArrayIndex(name)
 	if got := c.recVars[idx]; (got != "" || len(fields) > 0) && got != strings.ToUpper(param.Type) {
 		c.addError("%s expects another type of array at line %d", proc, line)
 		return
@@ -587,7 +637,7 @@ func (c *Compiler) compileArrayArg(arg ast.Expression, param ast.Parameter, fiel
 		c.emit(OpPushArray, idx, line)
 	}
 	for _, f := range fields {
-		c.emit(OpPushArray, c.fieldIndex(strings.ToUpper(name), strings.ToUpper(f.Name)), line)
+		c.emit(OpPushArray, c.fieldIndex(strings.ToUpper(name)+arrayMark, strings.ToUpper(f.Name)), line)
 	}
 }
 
@@ -627,7 +677,7 @@ func (c *Compiler) compileRefArg(arg ast.Expression, line int) (copyBack, bool) 
 		if len(a.Indices) == 0 || c.findArrayProc(name) != nil {
 			return copyBack{}, false
 		}
-		return c.compileRefElement(c.getVarIndex(name), a.Indices, line), true
+		return c.compileRefElement(c.getArrayIndex(name), a.Indices, line), true
 	}
 	return copyBack{}, false
 }
@@ -647,19 +697,21 @@ func (c *Compiler) compileRefElement(idx int32, indices []ast.Expression, line i
 	for _, tmp := range back.indices {
 		c.emit(OpLoad, tmp, line)
 	}
+	c.markDims(back.target, len(indices))
 	c.emit(OpLoadArray, back.target, line)
 	return back
 }
 
-// getFieldIndex returns the flat variable "var.field" of a TYPE record field.  It
-// has the scope of the record variable.
-func (c *Compiler) getFieldIndex(id *ast.Identifier, field string) int32 {
-	return c.fieldIndex(strings.ToUpper(id.Name+id.TypeSuffix), strings.ToUpper(field))
-}
-
+// fieldIndex returns the flat variable "var.field" of a TYPE record field.  It has
+// the scope of the record variable owner, which has the arrayMark for an array.
 func (c *Compiler) fieldIndex(owner, field string) int32 {
 	field = stripSuffix(field)
-	idx := c.scopedIndex(owner+"."+field, owner)
-	c.declareFieldType(idx, c.recVars[c.scopedIndex(owner, owner)], field)
+	name, isArray := strings.CutSuffix(owner, arrayMark)
+	key := name + "." + field
+	if isArray {
+		key += arrayMark
+	}
+	idx := c.scopedIndex(key, name)
+	c.declareFieldType(idx, c.recVars[c.scopedIndex(owner, name)], field)
 	return idx
 }

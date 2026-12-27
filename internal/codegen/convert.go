@@ -154,6 +154,9 @@ func (g *CodeGenerator) bitOperand(e ast.Expression, s string) string {
 
 // intExpr returns the BASIC expression e as a Go int, rounded.
 func (g *CodeGenerator) intExpr(e ast.Expression) string {
+	if e, ok := e.(*goExpression); ok {
+		return e.code
+	}
 	return g.bitOperand(e, g.emitExpr(e))
 }
 

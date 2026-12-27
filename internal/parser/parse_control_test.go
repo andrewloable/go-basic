@@ -218,36 +218,36 @@ func TestRegressionGraphicsGet(t *testing.T) {
 // ===========================================================================
 
 func TestParseExitFor(t *testing.T) {
-	prog, errs := parse("EXIT FOR")
+	prog, errs := parse("FOR I = 1 TO 2\nEXIT FOR\nNEXT I\n")
 	expectNoErrors(t, errs)
-	s := getStmt[*ast.ExitStatement](t, prog, 0)
+	s := getStmt[*ast.ExitStatement](t, &ast.Program{Statements: getStmt[*ast.ForStatement](t, prog, 0).Body}, 0)
 	if s.ExitType != "FOR" {
 		t.Errorf("expected ExitType=FOR, got %q", s.ExitType)
 	}
 }
 
 func TestParseExitDo(t *testing.T) {
-	prog, errs := parse("EXIT DO")
+	prog, errs := parse("DO\nEXIT DO\nLOOP\n")
 	expectNoErrors(t, errs)
-	s := getStmt[*ast.ExitStatement](t, prog, 0)
+	s := getStmt[*ast.ExitStatement](t, &ast.Program{Statements: getStmt[*ast.DoLoopStatement](t, prog, 0).Body}, 0)
 	if s.ExitType != "DO" {
 		t.Errorf("expected ExitType=DO, got %q", s.ExitType)
 	}
 }
 
 func TestParseExitSub(t *testing.T) {
-	prog, errs := parse("EXIT SUB")
+	prog, errs := parse("SUB S\nEXIT SUB\nEND SUB\n")
 	expectNoErrors(t, errs)
-	s := getStmt[*ast.ExitStatement](t, prog, 0)
+	s := getStmt[*ast.ExitStatement](t, &ast.Program{Statements: getStmt[*ast.SubDeclaration](t, prog, 0).Body}, 0)
 	if s.ExitType != "SUB" {
 		t.Errorf("expected ExitType=SUB, got %q", s.ExitType)
 	}
 }
 
 func TestParseExitFunction(t *testing.T) {
-	prog, errs := parse("EXIT FUNCTION")
+	prog, errs := parse("FUNCTION F\nEXIT FUNCTION\nEND FUNCTION\n")
 	expectNoErrors(t, errs)
-	s := getStmt[*ast.ExitStatement](t, prog, 0)
+	s := getStmt[*ast.ExitStatement](t, &ast.Program{Statements: getStmt[*ast.FunctionDeclaration](t, prog, 0).Body}, 0)
 	if s.ExitType != "FUNCTION" {
 		t.Errorf("expected ExitType=FUNCTION, got %q", s.ExitType)
 	}
@@ -420,7 +420,7 @@ func TestParseOnComputedGosub(t *testing.T) {
 
 func TestParseOnKeyGosub(t *testing.T) {
 	prog, errs := parse("ON KEY(1) GOSUB handler\nhandler:")
-	expectNoErrors(t, errs)
+	expectOneError(t, errs, "1:1: ON KEY is not supported")
 	found := false
 	for _, stmt := range prog.Statements {
 		if ev, ok := stmt.(*ast.OnEventGosubStatement); ok {
@@ -440,7 +440,7 @@ func TestParseOnKeyGosub(t *testing.T) {
 
 func TestParseOnTimerGosub(t *testing.T) {
 	prog, errs := parse("ON TIMER(5) GOSUB timerSub\ntimerSub:")
-	expectNoErrors(t, errs)
+	expectOneError(t, errs, "1:1: ON TIMER is not supported")
 	found := false
 	for _, stmt := range prog.Statements {
 		if ev, ok := stmt.(*ast.OnEventGosubStatement); ok {
@@ -457,7 +457,7 @@ func TestParseOnTimerGosub(t *testing.T) {
 
 func TestParseOnPlayGosub(t *testing.T) {
 	prog, errs := parse("ON PLAY(32) GOSUB musicSub\nmusicSub:")
-	expectNoErrors(t, errs)
+	expectOneError(t, errs, "1:1: ON PLAY is not supported")
 	found := false
 	for _, stmt := range prog.Statements {
 		if ev, ok := stmt.(*ast.OnEventGosubStatement); ok {
@@ -474,7 +474,7 @@ func TestParseOnPlayGosub(t *testing.T) {
 
 func TestParseOnStrigGosub(t *testing.T) {
 	prog, errs := parse("ON STRIG(0) GOSUB strigSub\nstrigSub:")
-	expectNoErrors(t, errs)
+	expectOneError(t, errs, "1:1: ON STRIG is not supported")
 	found := false
 	for _, stmt := range prog.Statements {
 		if ev, ok := stmt.(*ast.OnEventGosubStatement); ok {

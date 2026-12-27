@@ -10,23 +10,22 @@ A Turbo BASIC / QBasic to Go transpiler. Compiles classic `.bas` files into stan
 50 END
 ```
 
-becomes:
+becomes a Go program with this body (`rt` is the runtime library of go-basic):
 
 ```go
-package main
-
-import rt "github.com/loabletech/go-basic/runtime"
-
-func main() {
-    rt.Out.Item("HELLO WORLD")
-    rt.Out.Newline()
-    var I float32
-    for I = float32(1); I <= float32(5); I += float32(1) {
-        rt.Out.Item("COUNT:")
-        rt.Out.Item(I)
-        rt.Out.Newline()
-    }
+rt.Out.Item("HELLO WORLD")
+rt.Out.Newline()
+{
+	end_0 := float32(5)
+	step_0 := float32(1)
+	for I = float32(1); (step_0 > 0 && I <= end_0) || (step_0 < 0 && I >= end_0) || (step_0 == 0); I += step_0 {
+		rt.Out.Item("COUNT:")
+		rt.Out.Item(I)
+		rt.Out.Newline()
+	}
 }
+rt.RestoreTerminal()
+os.Exit(0)
 ```
 
 ## In Action
@@ -37,13 +36,13 @@ The classic QBasic Gorillas game, compiled from the original `.bas` source and r
 
 ## Features
 
-- Full Turbo BASIC / QBasic parser — handles real-world programs including the classic QBasic Gorillas game
-- Go source code output — generates standalone, compilable `.go` files
+- Parser for Turbo BASIC and QBasic, tested with the QBasic Gorillas game; see [Known Limitations](#known-limitations)
+- Go source code output, or a native executable in one step
 - Graphics runtime — SCREEN modes, sprites (GET/PUT), CIRCLE, LINE, PAINT, DRAW, PALETTE
 - Audio support — SOUND and PLAY commands
-- Bytecode VM — alternative backend that interprets programs directly
+- Bytecode VM — a second backend, used only by the tests; there is no command for it
 - Runtime library — Go implementations of BASIC builtins (`LEFT$`, `MID$`, `SIN`, `PRINT USING`, etc.)
-- Educational codebase — extensively commented to explain how compilers work
+- Comments in the code that explain how compilers work
 
 ### Language Support
 
@@ -71,7 +70,7 @@ The classic QBasic Gorillas game, compiled from the original `.bas` source and r
 
 #### Platform Dependencies
 
-The graphics and audio runtime uses [Ebiten](https://ebitengine.org/) and [Oto](https://github.com/ebitengine/oto). On most systems these work out of the box, but Linux requires a few system packages:
+The tool itself and BASIC programs that only use text need nothing but Go. Programs with graphics use [Ebiten](https://ebitengine.org/), and programs with `SOUND` or `PLAY` use [Oto](https://github.com/ebitengine/oto). On most systems these work out of the box, but Linux requires a few system packages to build such programs and to run the tests:
 
 **macOS** — No extra dependencies needed.
 
@@ -86,6 +85,8 @@ sudo apt-get install libc6-dev libgl1-mesa-dev libxcursor-dev libxi-dev libxiner
 ```bash
 sudo dnf install mesa-libGL-devel libXcursor-devel libXi-devel libXinerama-devel libXrandr-devel libXxf86vm-devel alsa-lib-devel pkg-config
 ```
+
+On Linux a program with graphics also needs a display (an X server or XWayland) when it runs. On a computer without a screen, start it with `xvfb-run`. Text programs run without a display.
 
 ### Build
 
@@ -130,7 +131,7 @@ Transpiles the `.bas` file to Go and builds it into a standalone executable in o
 ./gorilla
 ```
 
-`compile` works in any directory: the tool contains the sources of the runtime library. It needs the [Go toolchain](https://go.dev/dl/). The first compile on a computer also needs network access (or a filled Go module cache), because Go downloads the Ebiten and Oto modules, and it takes longer than later ones.
+`compile` works in any directory: the tool contains the sources of the runtime library. It needs the [Go toolchain](https://go.dev/dl/). The first compile of a program with graphics or sound also needs network access (or a filled Go module cache), because Go downloads the Ebiten and Oto modules, and it takes longer than later ones.
 
 #### `transpile` — Transpile to Go source code
 
@@ -146,6 +147,8 @@ Generates Go source code from a BASIC program. Useful for inspecting the generat
 # Redirect to a file
 ./go-basic transpile examples/gorilla.bas > gorilla.go
 ```
+
+Delete `gorilla.go` afterwards, or write it to another directory: in the root of this repository it breaks `go build` and `go test`.
 
 #### `help` — Show detailed help
 
@@ -163,6 +166,7 @@ Displays the full help including all supported BASIC features, screen modes, and
 | SCREEN 1 | 320x200 | 4 | CGA |
 | SCREEN 2 | 640x200 | 2 | CGA |
 | SCREEN 7 | 320x200 | 16 | EGA |
+| SCREEN 8 | 640x200 | 16 | EGA |
 | SCREEN 9 | 640x350 | 16 | EGA |
 | SCREEN 12 | 640x480 | 16 | VGA |
 | SCREEN 13 | 320x200 | 256 | VGA/MCGA |
@@ -175,7 +179,7 @@ If you prefer to transpile and build separately (e.g., to customize the Go code 
 mkdir myproject && cd myproject
 go mod init myapp
 ../go-basic transpile ../examples/gorilla.bas -o main.go
-go get github.com/loabletech/go-basic/runtime@latest
+go mod tidy
 go build -o myapp .
 ./myapp
 ```
@@ -202,7 +206,7 @@ Source (.bas)  →  Lexer  →  Parser  →  Semantic Analysis  →  Code Genera
 
 **Runtime** (`runtime/`) — Pure Go implementations of BASIC builtins: math functions, string operations, file I/O, formatted output, and system functions.
 
-**Bytecode VM** (`internal/vm/`) — Alternative backend. Compiles AST to stack-based bytecode and interprets it directly.
+**Bytecode VM** (`internal/vm/`) — Second backend. Compiles the AST to stack-based bytecode and interprets it. The command line cannot start it; the integration tests compare its output with the output of the compiled programs.
 
 ## Project Structure
 
@@ -228,23 +232,35 @@ runtime/              BASIC runtime library, imported by generated programs
   graphics.go         SCREEN, PSET, LINE, CIRCLE, PAINT, GET/PUT, etc.
   system.go           TIMER, DATE$, ENVIRON$, etc.
   errors.go           ON ERROR / RESUME support
-examples/             BASIC source programs and generated Go output
+examples/             BASIC source programs
 docs/                 Documentation
 images/               Screenshots and demos
 ```
 
 ## Current Status
 
-| Metric | Count |
-|--------|-------|
-| Example programs | 65 (all parse successfully) |
-| Generated Go files that compile | 64 / 65 |
-| Test packages passing | 10 / 10 |
-| Parser regression tests | 24 |
+All programs in `examples/` transpile, and the generated Go code compiles. Two tests check this:
+
+- `TestTranspileExamples` in `main_test.go`
+- `TestCheckExamplesBuild` in `internal/integration/check_examples_test.go`
+
+## Known Limitations
+
+- `compile` needs the Go toolchain on the computer.
+- `RUN`, `CHAIN` and `SHELL` without a command are not supported. They are compile errors.
+- `$INCLUDE` is a compile error, also in the comment form of QBasic (`'$INCLUDE: 'file'`).
+- `ON KEY`, `ON TIMER` and the other event traps are compile errors, and so are `KEY(n) ON` and `TIMER ON`.
+- There is no DOS memory: `PEEK` returns 0 and `POKE` does nothing.
+- A parameter that a procedure only reads does not see a change of the same variable through `SHARED`.
+- A variable that is passed to a parameter of another numeric type is written back only when the procedure returns.
+- A `SUB` cannot take a 1-D array in one call and a 2-D array in another.
+- `PUT` of a variable-length string to a `RANDOM` file does not write the 2-byte length that QuickBASIC writes.
+
+The [full list](docs/turbo-basic.md#25-limits-of-go-basic) has more statements, and what the bytecode VM lacks.
 
 ## Examples
 
-The `examples/` directory contains BASIC programs covering everything from hello world to the QBasic Gorillas game.
+The `examples/` directory contains BASIC programs from hello world to the QBasic Gorillas game.
 
 ```bash
 # Try these
@@ -255,11 +271,11 @@ The `examples/` directory contains BASIC programs covering everything from hello
 
 ## Contributing
 
-Contributions are welcome. The codebase is extensively commented to explain compiler concepts. Start with `internal/lexer/token.go` and follow the pipeline.
+Contributions are welcome. [docs/build.md](docs/build.md) lists the commands. Start with `internal/lexer/token.go` and follow the pipeline.
 
 ## Learning Compiler Design
 
-This project was built to be readable. Every major file includes comments explaining the compiler concepts it implements:
+These files have comments that explain the compiler concepts:
 
 - **Lexical analysis** — `internal/lexer/lexer.go` explains scanning, tokens, and keywords
 - **Parsing** — `internal/parser/parser.go` covers recursive descent, Pratt parsing, and precedence

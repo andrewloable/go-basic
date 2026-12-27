@@ -8,7 +8,8 @@ The pipeline: Lexer → Parser → Semantic Analysis → Code Generation (Go tra
 ## Codebase Structure
 
 ```
-cmd/basicc/          CLI entry point (accepts .bas files)
+main.go              CLI entry point (transpile, compile)
+compile.go           Builds a generated program into an executable
 internal/
   lexer/             Tokenizer: source text → token stream
   parser/            Recursive descent + Pratt parser: tokens → AST
@@ -20,8 +21,7 @@ internal/
   testutil/          Shared test utilities
   benchmark/         Performance benchmarks
 runtime/             Go runtime library (math, strings, I/O, files, errors), imported by generated code
-testdata/bas/        65 Turbo BASIC source programs
-examples/            Generated Go output files
+examples/            Turbo BASIC source programs, also used by the tests
 docs/                Project documentation
 ```
 
@@ -30,8 +30,10 @@ docs/                Project documentation
 - **Name mangling**: BASIC `%→_pct`, `&→_lng`, `!→_sng`, `#→_dbl`, `$→_str`. Go reserved words get `b_` prefix.
 - **Runtime prefix**: `rt` import alias for `runtime` calls (e.g., `rt.Sin()`, `rt.Left()`).
 - **Type mapping**: `%→int16`, `&→int32`, `!→float32`, `#→float64`, `$→string`, default `float32`.
-- **Test**: `go test ./...` runs all 10 test packages. Parser has 24 regression tests (TestRegression*).
-- **Build**: `go build ./cmd/basicc/` then `./basicc transpile testdata/bas/hello.bas`.
+- **Test**: `go test ./...` runs all tests. Parser regression tests are named TestRegression*.
+- **Build**: `go build -o go-basic .` then `./go-basic transpile examples/hello.bas`.
+- **VM**: only the tests use `internal/vm`; the CLI has no command for it.
+- **Limits**: `docs/turbo-basic.md`, section 25. Update it when a limit changes.
 - **Task tracker**: `bd` (beads) for issue tracking. `bd list --status open` for current tasks.
 
 ## Expert Plugin

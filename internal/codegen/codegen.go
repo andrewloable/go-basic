@@ -62,7 +62,9 @@
 // a fixed order:
 //
 //  1. "package main" declaration.
-//  2. import block — only imports that were actually needed are emitted.
+//  2. import block — only imports that were actually needed are emitted. The
+//     window and the sound of the runtime are packages of their own; see
+//     deviceUse.
 //  3. Blank-identifier suppression lines (var _ = fmt.Sprintf, etc.) so the
 //     file compiles even when an import is referenced only by a TODO stub.
 //  4. func main() { … } — contains all top-level BASIC statements in source
@@ -219,9 +221,13 @@ type CodeGenerator struct {
 	// hoisting variables whose name shadows a SUB/FUNCTION name.
 	subFuncNames map[string]bool
 
-	// constNames tracks mangled names of CONST declarations. Used to
-	// emit them at package level and skip them during main() body emission.
+	// constNames tracks mangled names of the CONST declarations of the main
+	// program. They are package-level variables that get their values before
+	// the first statement; see mainConsts.
 	constNames map[string]bool
+	// lengths are the n of STRING * n of the main program that are no literals;
+	// see mainLength.
+	lengths []ast.Expression
 
 	// procParams and procBody belong to the SUB or FUNCTION being emitted; nil
 	// in the main program. findDecl looks up declared types in them.
@@ -238,6 +244,9 @@ type CodeGenerator struct {
 	// parameters of every procedure by upper-cased name; see arrayref.go.
 	arrayParams map[*ast.Parameter]*arrayParam
 	paramsOf    map[string][]ast.Parameter
+	// arrayPtrs holds the Go names of the array parameters of the current
+	// procedure that are pointers.
+	arrayPtrs map[string]bool
 
 	// arrays and scalars describe how the program uses each mangled name; see
 	// variables.go.
@@ -249,7 +258,7 @@ type CodeGenerator struct {
 	// sharedBounds and localBounds describe the bounds of the package-level
 	// arrays and of the arrays of the current Go function; see bounds.go.
 	sharedBounds, localBounds map[string]*arrayBounds
-	// passBounds is true if a DIM or REDIM has a lower bound other than 0.
+	// passBounds is true if a DIM or REDIM has another lower bound than OPTION BASE.
 	passBounds bool
 	// mainOnly holds the package-level variables that a SUB or FUNCTION sees
 	// only if it names them in SHARED.
@@ -261,6 +270,11 @@ type CodeGenerator struct {
 	// statements of the procedure whether they keep their value between calls.
 	// The entry "" is for all other variables: SUB name STATIC.
 	procStatic map[string]bool
+
+	// changed holds the variables that the calls in the expression being emitted
+	// can change, and procChanges those that each procedure changes; see order.go.
+	changed     map[string]bool
+	procChanges map[string]map[string]bool
 
 	// gosubs holds the GOSUB closures of the Go function being emitted.
 	gosubs *gosubScope
@@ -412,6 +426,7 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 	g.indent = 1
 	g.collectHandlers(program.Statements)
 	g.emitBody(program.Statements)
+	consts := g.mainConsts()
 	if g.err != nil {
 		return "", g.err
 	}
@@ -441,6 +456,13 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 		out.WriteString("\n")
 	}
 	out.WriteString("\trt \"github.com/loabletech/go-basic/runtime\"\n")
+	window, sound := deviceUse(program)
+	if sound {
+		out.WriteString("\t_ \"github.com/loabletech/go-basic/runtime/sound\"\n")
+	}
+	if window {
+		out.WriteString("\t_ \"github.com/loabletech/go-basic/runtime/window\"\n")
+	}
 	out.WriteString(")\n\n")
 
 	// Emit suppress-unused helpers so the generated code always compiles even
@@ -469,6 +491,9 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 			fmt.Fprintf(&out, "var %s %s\n", pv.name, pv.typ)
 		}
 		out.WriteString("\n")
+	}
+	for i := range g.lengths {
+		fmt.Fprintf(&out, "var %s int // of a STRING * n\n", lengthName(i))
 	}
 
 	// Declare rng, errState, fm at package level so they are accessible
@@ -519,6 +544,7 @@ func (g *CodeGenerator) Generate(program *ast.Program, table *semantic.SymbolTab
 		out.WriteString("\n")
 	}
 
+	out.WriteString(consts)
 	out.WriteString(g.autoArrayCode(false))
 	out.Write(g.bodyCode())
 	out.WriteString("}\n")
@@ -820,11 +846,14 @@ func (g *CodeGenerator) collectSharedFromBody(body []ast.Statement) {
 // they are accessible from SUB/FUNCTION bodies.
 func (g *CodeGenerator) collectConstants(stmts []ast.Statement) {
 	for _, stmt := range stmts {
+		walkStatement(stmt, func(s ast.Statement) { // also in a block
+			if c, ok := s.(*ast.ConstStatement); ok {
+				name := mangleName(c.Name)
+				g.constNames[name] = true
+				g.addPackageVar(name, g.constType(c))
+			}
+		})
 		switch s := stmt.(type) {
-		case *ast.ConstStatement:
-			name := mangleName(s.Name)
-			g.constNames[name] = true
-			g.addPackageVar(name, g.constType(s))
 		case *ast.ScopeStatement:
 			if s.IsShared {
 				for i := range s.Variables {

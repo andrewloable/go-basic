@@ -1,29 +1,34 @@
 # Build Instructions
 
+Run all commands from the root of the repository.
+
 ## Prerequisites
 
-- Go 1.22 or later
-- (Optional) `golangci-lint` for linting
+- Go 1.24 or later
+- On Linux, the packages in the README section "Platform Dependencies"
 
 ## Build
 
 ```sh
-VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "dev")
-go build -ldflags "-X main.Version=$VERSION" -o basicc ./cmd/basicc
+go build -o go-basic .
+./go-basic transpile examples/hello.bas
 ```
 
 ## Install
 
+Puts `go-basic` into the `bin` directory of your Go installation (`GOBIN`, or `GOPATH/bin`):
+
 ```sh
-VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "dev")
-go install -ldflags "-X main.Version=$VERSION" ./cmd/basicc
+go install .
 ```
 
 ## Test
 
 ```sh
-go test -v -cover ./...
+go test ./...
 ```
+
+The integration tests build and run many generated programs, so they take much longer than the other packages.
 
 ## Code Coverage
 
@@ -32,26 +37,17 @@ go test -coverprofile=coverage.out ./...
 go tool cover -html=coverage.out
 ```
 
-## Lint
-
-```sh
-golangci-lint run ./...
-```
-
-## Vet
+## Vet and Format
 
 ```sh
 go vet ./...
+gofmt -l .
 ```
 
-## Format
-
-```sh
-gofmt -s -w .
-```
+`gofmt -l .` lists the files that are not formatted; `gofmt -w .` formats them.
 
 ## Clean
 
 ```sh
-rm -f basicc coverage.out
+rm -f go-basic coverage.out
 ```

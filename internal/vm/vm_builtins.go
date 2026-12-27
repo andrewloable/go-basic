@@ -344,7 +344,7 @@ func (vm *VM) execBuiltin(id BuiltinID) error {
 
 	case builtinMidSet, builtinDelay, builtinSleep, builtinErase,
 		builtinBinaryPut, builtinBinaryGet, builtinFileSeek, builtinLBound, builtinUBound,
-		builtinDataNumber, builtinOnIndex, builtinMidLen:
+		builtinDataNumber, builtinOnIndex, builtinMidLen, builtinShell:
 		return vm.execStatementBuiltin(id)
 
 	case builtinInputChars, builtinPos, builtinCsrlin, builtinUsing, builtinFix, builtinFixArray:

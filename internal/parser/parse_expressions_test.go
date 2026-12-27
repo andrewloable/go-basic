@@ -435,7 +435,7 @@ func TestParseBuiltinTimer(t *testing.T) {
 
 func TestParseBuiltinInstat(t *testing.T) {
 	prog, errs := parse("x% = INSTAT")
-	expectNoErrors(t, errs)
+	expectOneError(t, errs, "1:6: INSTAT is not supported")
 	s := getStmt[*ast.LetStatement](t, prog, 0)
 	if s.Value == nil {
 		t.Error("expected Value")
@@ -497,7 +497,7 @@ func TestParseBuiltinLboundUbound(t *testing.T) {
 
 func TestParseBuiltinVarptr(t *testing.T) {
 	prog, errs := parse("addr% = VARPTR(x%)")
-	expectNoErrors(t, errs)
+	expectOneError(t, errs, "1:9: VARPTR is not supported")
 	s := getStmt[*ast.LetStatement](t, prog, 0)
 	fc, ok := s.Value.(*ast.FunctionCall)
 	if !ok {
@@ -511,7 +511,7 @@ func TestParseBuiltinVarptr(t *testing.T) {
 func TestParseBuiltinScreenFunction(t *testing.T) {
 	// SCREEN(row, col) — builtin function returning char at position
 	prog, errs := parse("c% = SCREEN(5, 10)")
-	expectNoErrors(t, errs)
+	expectOneError(t, errs, "1:6: the function SCREEN is not supported")
 	s := getStmt[*ast.LetStatement](t, prog, 0)
 	if s.Value == nil {
 		t.Error("expected Value")
@@ -533,7 +533,7 @@ func TestParseBuiltinPeek(t *testing.T) {
 
 func TestParseBuiltinInp(t *testing.T) {
 	prog, errs := parse("v% = INP(60)")
-	expectNoErrors(t, errs)
+	expectOneError(t, errs, "1:6: INP is not supported")
 	s := getStmt[*ast.LetStatement](t, prog, 0)
 	fc, ok := s.Value.(*ast.FunctionCall)
 	if !ok {

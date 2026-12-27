@@ -10,16 +10,15 @@ import (
 )
 
 // SoundBackend is the function called by Sound and Play to produce a tone. It
-// starts the tone and returns at once; the caller waits. It defaults
-// to a no-op stub. Programs or tests can replace it with a real audio driver.
-var SoundBackend func(freqHz float64, durationSec float64) = func(float64, float64) {}
+// starts the tone and returns at once; the caller waits. Programs or tests can
+// replace it.
+var SoundBackend func(freqHz float64, durationSec float64) = playTone
 
 // sleepFn is the sleep implementation. Overridden in tests to avoid blocking.
 var sleepFn = time.Sleep
 
 // Sound generates a tone at freqHz for a duration measured in 18.2-tick-per-
-// second BASIC clock ticks. The default backend is a no-op; replace SoundBackend
-// with a real audio driver if needed.
+// second BASIC clock ticks. The tone comes from SoundBackend.
 func Sound(freq, duration float64) {
 	if freq <= 0 || duration <= 0 {
 		return

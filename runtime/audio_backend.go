@@ -1,45 +1,21 @@
 package runtime
 
-import (
-	"io"
-	"math"
-	"sync"
-
-	"github.com/ebitengine/oto/v3"
-)
+import "math"
 
 const (
 	audioSampleRate = 44100
 	audioBitDepth   = 2 // 16-bit signed PCM
-	audioChannels   = 1 // mono
 )
 
-var (
-	audioCtx     *oto.Context
-	audioOnce    sync.Once
-	audioInitErr error
+// playPCM plays mono 16-bit signed samples and returns at once. It is nil if the
+// program was built without the package runtime/sound.
+var playPCM func(pcm []byte, sampleRate int)
 
-	// lastPlayer keeps the current player reachable: oto stops a player that
-	// the garbage collector finalizes, even while it still sounds.
-	lastPlayer *oto.Player
-)
-
-// initAudio lazily initializes the oto audio context on first use.
-func initAudio() error {
-	audioOnce.Do(func() {
-		op := &oto.NewContextOptions{
-			SampleRate:   audioSampleRate,
-			ChannelCount: audioChannels,
-			Format:       oto.FormatSignedInt16LE,
-		}
-		var readyCh chan struct{}
-		audioCtx, readyCh, audioInitErr = oto.NewContext(op)
-		if audioInitErr == nil {
-			<-readyCh // wait for the context to be ready
-		}
-	})
-	return audioInitErr
-}
+// RegisterSound is called by the package runtime/sound when the program starts.
+// The runtime does not import that package, because its audio library makes
+// every program larger and needs cgo on Linux. The generated code of a program
+// that uses sound does.
+func RegisterSound(play func(pcm []byte, sampleRate int)) { playPCM = play }
 
 // sineWavePCM generates 16-bit signed PCM samples for a sine wave tone.
 func sineWavePCM(freqHz, durationSec float64) []byte {
@@ -77,9 +53,10 @@ func sineWavePCM(freqHz, durationSec float64) []byte {
 }
 
 // playTone starts a sine wave tone at the given frequency and duration and
-// returns at once. The caller waits (see SoundBackend). Headless programs are mute.
+// returns at once. The caller waits (see SoundBackend). Headless programs are
+// mute, and so are programs without the package runtime/sound.
 func playTone(freqHz, durationSec float64) {
-	if GraphicsHeadless || freqHz <= 0 || durationSec <= 0 {
+	if GraphicsHeadless || playPCM == nil || freqHz <= 0 || durationSec <= 0 {
 		return
 	}
 	// Clamp frequency to Nyquist limit.
@@ -87,37 +64,5 @@ func playTone(freqHz, durationSec float64) {
 		freqHz = float64(audioSampleRate) / 2
 	}
 
-	if err := initAudio(); err != nil {
-		return // silently fail if audio not available
-	}
-
-	pcm := sineWavePCM(freqHz, durationSec)
-	if lastPlayer != nil {
-		lastPlayer.Close()
-	}
-	lastPlayer = audioCtx.NewPlayer(&pcmReader{data: pcm})
-	lastPlayer.Play()
-}
-
-// pcmReader wraps a byte slice as an io.Reader for oto.Player.
-type pcmReader struct {
-	data []byte
-	pos  int
-}
-
-func (r *pcmReader) Read(p []byte) (int, error) {
-	if r.pos >= len(r.data) {
-		return 0, io.EOF
-	}
-	n := copy(p, r.data[r.pos:])
-	r.pos += n
-	if r.pos >= len(r.data) {
-		return n, io.EOF
-	}
-	return n, nil
-}
-
-func init() {
-	// Wire the real audio backend into SoundBackend.
-	SoundBackend = playTone
+	playPCM(sineWavePCM(freqHz, durationSec), audioSampleRate)
 }

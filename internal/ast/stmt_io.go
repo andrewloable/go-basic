@@ -205,6 +205,16 @@ func (n *KillStatement) statementNode()       {}
 func (n *KillStatement) TokenLiteral() string { return "KILL" }
 func (n *KillStatement) Pos() Position        { return n.BasePos }
 
+// ShellStatement represents SHELL (run a command of the operating system).
+type ShellStatement struct {
+	BasePos Position
+	Command Expression
+}
+
+func (n *ShellStatement) statementNode()       {}
+func (n *ShellStatement) TokenLiteral() string { return "SHELL" }
+func (n *ShellStatement) Pos() Position        { return n.BasePos }
+
 // NameStatement represents NAME ... AS ... (rename a file).
 type NameStatement struct {
 	BasePos Position

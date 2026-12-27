@@ -315,6 +315,7 @@ type arrayValue struct {
 	data  []Value // flat storage, row-major order
 
 	dynamic bool // made by REDIM or with a variable bound: ERASE frees it
+	fixed   int  // n of an array of STRING * n
 }
 
 // erase does what ERASE and CLEAR do: it frees a dynamic array until the next
@@ -326,7 +327,7 @@ func (a *arrayValue) erase() {
 	}
 	for i, v := range a.data {
 		if v.Type == ValString {
-			a.data[i] = StringVal("")
+			a.data[i] = StringVal(runtime.Space(a.fixed))
 		} else {
 			a.data[i] = Value{}
 		}

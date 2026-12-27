@@ -73,7 +73,7 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 	case *ast.ArrayAssignment:
 		g.emitArrayAssignment(s)
 	case *ast.IfStatement:
-		g.emitIf(s)
+		g.emitWithExit("IF", s, func() { g.emitIf(s) })
 	case *ast.ForStatement:
 		g.emitFor(s)
 	case *ast.WhileStatement:
@@ -81,7 +81,7 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 	case *ast.DoLoopStatement:
 		g.emitDoLoop(s)
 	case *ast.SelectCaseStatement:
-		g.emitSelectCase(s)
+		g.emitWithExit("SELECT", s, func() { g.emitSelectCase(s) })
 	case *ast.GotoStatement:
 		g.emitGoto(s)
 	case *ast.GosubStatement:
@@ -165,6 +165,8 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 		g.emitSeek(s)
 	case *ast.KillStatement:
 		g.emitChecked(fmt.Sprintf("rt.Kill(%s)", g.emitExpr(s.Filename)))
+	case *ast.ShellStatement:
+		g.emitChecked(fmt.Sprintf("rt.ShellStatement(%s)", g.emitExpr(s.Command)))
 	case *ast.NameStatement:
 		g.emitChecked(fmt.Sprintf("rt.RenameFile(%s, %s)", g.emitExpr(s.OldName), g.emitExpr(s.NewName)))
 	case *ast.ChdirStatement:
@@ -218,28 +220,7 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 	case *ast.PokeStatement:
 		g.writeLinef("_ = %s; _ = %s // POKE (no-op in transpiled code)", g.emitExpr(s.Address), g.emitExpr(s.Value))
 	case *ast.ConstStatement:
-		name := mangleName(s.Name)
-		if g.gosubs != nil && g.gosubs.consts[name] {
-			g.writeLinef("// CONST %s (declared at the top)", s.Name)
-			return
-		}
-		val := g.emitExpr(s.Value)
-		if g.constNames[name] {
-			// Promoted to package level — use assignment form with type cast.
-			goT := g.constType(s)
-			if goT == "string" {
-				g.writeLinef("%s = %s // CONST", name, val)
-			} else {
-				g.writeLinef("%s = %s // CONST", name, g.convertTo(goT, val, s.Value))
-			}
-		} else {
-			goT := g.constType(s)
-			g.use(name, goT)
-			if conv := g.convertTo(goT, val, s.Value); strings.HasPrefix(conv, "rt.") {
-				val = conv
-			}
-			g.writeLinef("%s = %s // CONST", name, val)
-		}
+		g.writeLinef("// CONST %s (declared at the top)", s.Name)
 	case *ast.ClearStatement:
 		// CLEAR resets all variables, also those that the generator has not
 		// seen yet: bodyCode replaces the mark.
@@ -357,7 +338,7 @@ func (g *CodeGenerator) emitPrintItem(out string, expr ast.Expression) {
 // emitPrintable emits expr for the runtime functions that choose the text of a
 // number by its Go type: float32 is SINGLE and float64 is DOUBLE.
 func (g *CodeGenerator) emitPrintable(expr ast.Expression) string {
-	val := g.emitExpr(expr)
+	val := g.operand(expr, g.emitExpr(expr))
 	goType := g.goTypeForExpr(expr)
 	if isRecordType(goType) {
 		g.fail(expr.Pos().Line, "type mismatch: a record cannot be used as a value")
@@ -496,7 +477,7 @@ func (g *CodeGenerator) emitArrayAssignment(s *ast.ArrayAssignment) {
 	if !g.isRecordCopy(s.BasePos.Line, elemType, s.Value) {
 		val = g.convertTo(elemType, val, s.Value)
 	}
-	g.writeLinef("%s%s = %s", arrName, index, g.fixValue(s.Array, val))
+	g.writeLinef("%s%s = %s", g.arrayRef(arrName), index, g.fixValue(s.Array, val))
 }
 
 // ---------------------------------------------------------------------------
@@ -509,7 +490,18 @@ func (g *CodeGenerator) emitSwap(s *ast.SwapStatement) {
 	if g.goTypeForExpr(s.Var1) != g.goTypeForExpr(s.Var2) {
 		g.fail(s.BasePos.Line, "type mismatch: SWAP requires two variables of the same type")
 	}
-	g.writeLinef("%s, %s = %s, %s", a, b, g.fixValue(s.Var1, b), g.fixValue(s.Var2, a))
+	if isScalar(s.Var1) && isScalar(s.Var2) {
+		g.writeLinef("%s, %s = %s, %s", a, b, g.fixValue(s.Var1, b), g.fixValue(s.Var2, a))
+		return
+	}
+	// The index of an element can call a function: evaluate it only once.
+	g.writeLinef("{ p_, q_ := &%s, &%s; *p_, *q_ = %s, %s }", a, b, g.fixValue(s.Var1, "*q_"), g.fixValue(s.Var2, "*p_"))
+}
+
+// isScalar reports whether e is the name of a variable, without an index.
+func isScalar(e ast.Expression) bool {
+	_, ok := e.(*ast.Identifier)
+	return ok
 }
 
 // emitMidAssign emits the MID$ statement.
@@ -519,7 +511,12 @@ func (g *CodeGenerator) emitMidAssign(s *ast.MidAssignStatement) {
 	if s.Length != nil {
 		length = g.notNegative(s.Length)
 	}
-	g.writeLinef("%s = rt.MidSet(%s, %s, %s, %s)", target, target, g.bitOperand(s.Start, g.emitExpr(s.Start)), length, g.emitExpr(s.Value))
+	args := fmt.Sprintf("%s, %s, %s", g.bitOperand(s.Start, g.emitExpr(s.Start)), length, g.emitExpr(s.Value))
+	if isScalar(s.Target) {
+		g.writeLinef("%s = rt.MidSet(%s, %s)", target, target, args)
+		return
+	}
+	g.writeLinef("{ p_ := &%s; *p_ = rt.MidSet(*p_, %s) }", target, args) // as in emitSwap
 }
 
 // emitDelay emits DELAY and SLEEP.

@@ -31,7 +31,7 @@ func TestBehaviourTypes(t *testing.T) {
 		{name: "suffix_dim_as", want: "7 1.5 7", src: "DIM X AS INTEGER\nX = 2.7: X! = 1.5: X% = 7\nPRINT X; X!; X%\n"},
 		{name: "suffix_dim_as_default", want: "1.5", src: "DIM X AS SINGLE\nX! = 1.5\nPRINT X\n"},
 		{name: "suffix_dim_as_scope", want: "3 1.5 5", src: "X! = 5\nCALL S(2.7)\nPRINT X\nSUB S(BYVAL X AS INTEGER)\nX! = 1.5\nPRINT X; X!\nEND SUB\n"},
-		{name: "suffix_dim_as_array", vmSkip: "an array and a scalar of one name have the same type in the VM", want: "x 5", src: "DIM A(3) AS STRING\nA(1) = \"x\": A! = 5\nPRINT A(1); A\n"},
+		{name: "suffix_dim_as_array", want: "x 5", src: "DIM A(3) AS STRING\nA(1) = \"x\": A! = 5\nPRINT A(1); A\n"},
 		{name: "suffix_keyword", want: "4 5", src: "NAME! = 4: LEN! = 5\nPRINT NAME!; LEN!\n"},
 		{name: "suffix_record", want: "3 4", src: "TYPE T\nN AS INTEGER\nEND TYPE\nDIM P AS T\nP.N = 2.7: Q! = 4\nPRINT P.N; Q\n"},
 
@@ -45,7 +45,7 @@ func TestBehaviourTypes(t *testing.T) {
 		{name: "power_left", want: "64 .5 -4", src: "PRINT 2 ^ 3 ^ 2; 2 ^ -1; -2 ^ 2\n"},
 		{name: "no_wrap", want: "40000 40000", src: "A% = 200: PRINT A% * 200\nB% = 20000: C% = 20000: X = B% + C%: PRINT X\n"},
 		{name: "const_list", want: "10 2 ab", src: "CONST N = 10, T = 2, S$ = \"ab\"\nPRINT N; T; S$\n"},
-		{name: "input_array", vmSkip: "an array and a scalar of one name have the same type in the VM", want: "? hello 1", stdin: "hello\n", src: "A = 1: DIM A(3) AS STRING: INPUT A(1)\nPRINT A(1); A\n"},
+		{name: "input_array", want: "? hello 1", stdin: "hello\n", src: "A = 1: DIM A(3) AS STRING: INPUT A(1)\nPRINT A(1); A\n"},
 		{name: "err_type", want: "yes 2.5", vmSkip: "the VM has no ON ERROR", src: "ON ERROR GOTO H\nN% = 5\nERROR 5\nPRINT Z\nEND\nH:\nIF ERR = N% THEN PRINT \"yes\"\nY! = -2.5\nZ = ERR + Y!\nRESUME NEXT\n"},
 
 		// Types of literals and constants.

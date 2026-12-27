@@ -10,16 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"unicode/utf8"
-
-	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/inpututil"
 )
-
-// graphicsWindow implements ebiten.Game to render the BASIC framebuffer.
-type graphicsWindow struct {
-	width  int
-	height int
-}
 
 var (
 	// gfxMu protects the framebuffer and its palette, the CurrentScreen pointer
@@ -37,12 +28,12 @@ var (
 	//     the pipe behind os.Stdout.
 	gfxMu sync.Mutex
 
-	// gfxWindowCreated is true once ebiten.RunGame has been called.
-	// It stays true forever since RunGame can only be called once per process.
+	// gfxWindowCreated is true once runWindow has been called.
+	// It stays true forever since runWindow can only be called once per process.
 	gfxWindowCreated atomic.Bool
 
 	// gfxActive is true when a graphics SCREEN mode (>0) is active.
-	// When false (text mode), the window shows black but RunGame keeps running.
+	// When false (text mode), the window shows black but the window stays open.
 	gfxActive atomic.Bool
 
 	// gfxTextMode is true when SCREEN 0 is being rendered in the Ebitengine window.
@@ -50,14 +41,14 @@ var (
 	gfxTextMode atomic.Bool
 
 	// gfxExiting is set when the BASIC program finishes execution,
-	// causing Update() to return ebiten.Termination.
+	// so that WindowClosing tells the window to end.
 	gfxExiting atomic.Bool
 
 	// gfxResize is the pending resize request of the BASIC goroutine, or nil.
-	// Update() applies it on the main thread. gfxMu protects it.
+	// The window applies it on the main thread. gfxMu protects it.
 	gfxResize *resizeRequest
 
-	// gfxKeyBuf is a channel-based key buffer fed by Ebitengine's Update().
+	// gfxKeyBuf is a channel-based key buffer fed by the window with WindowKey.
 	// The BASIC goroutine reads from it via InkeyFromGraphics().
 	gfxKeyBuf = make(chan string, 64)
 
@@ -69,28 +60,59 @@ var (
 	mainDone = make(chan struct{})
 )
 
-// ebitenSpecialKeys maps Ebitengine key codes to QBasic two-byte scan codes.
-var ebitenSpecialKeys = map[ebiten.Key]string{
-	ebiten.KeyUp:       "\x00\x48", // scan 72
-	ebiten.KeyDown:     "\x00\x50", // scan 80
-	ebiten.KeyRight:    "\x00\x4D", // scan 77
-	ebiten.KeyLeft:     "\x00\x4B", // scan 75
-	ebiten.KeyHome:     "\x00\x47", // scan 71
-	ebiten.KeyEnd:      "\x00\x4F", // scan 79
-	ebiten.KeyPageUp:   "\x00\x49", // scan 73
-	ebiten.KeyPageDown: "\x00\x51", // scan 81
-	ebiten.KeyInsert:   "\x00\x52", // scan 82
-	ebiten.KeyDelete:   "\x00\x53", // scan 83
-	ebiten.KeyF1:       "\x00\x3B", // scan 59
-	ebiten.KeyF2:       "\x00\x3C", // scan 60
-	ebiten.KeyF3:       "\x00\x3D", // scan 61
-	ebiten.KeyF4:       "\x00\x3E", // scan 62
-	ebiten.KeyF5:       "\x00\x3F", // scan 63
-	ebiten.KeyF6:       "\x00\x40", // scan 64
-	ebiten.KeyF7:       "\x00\x41", // scan 65
-	ebiten.KeyF8:       "\x00\x42", // scan 66
-	ebiten.KeyF9:       "\x00\x43", // scan 67
-	ebiten.KeyF10:      "\x00\x44", // scan 68
+// runWindow opens the window for a SCREEN mode and returns when it is closed. It
+// is nil if the program was built without the package runtime/window.
+var runWindow func(width, height, mode int) error
+
+// RegisterWindow is called by the package runtime/window when the program
+// starts. run is called at most once, on the main thread.
+//
+// The runtime does not import that package, because its graphics library needs
+// a display as soon as the program starts. The generated code of a program that
+// uses graphics does. The window reads its state with the functions Window...
+func RegisterWindow(run func(width, height, mode int) error) { runWindow = run }
+
+// noWindow reports whether the program cannot open a window: in headless mode,
+// or without the package runtime/window.
+func noWindow() bool { return GraphicsHeadless || runWindow == nil }
+
+// WindowClosing reports whether the program has ended, so that the window must
+// close.
+func WindowClosing() bool { return gfxExiting.Load() }
+
+// WindowActive reports whether the window shows the screen and takes keys.
+// Otherwise it is black.
+func WindowActive() bool { return gfxActive.Load() }
+
+// WindowResize returns the size and the SCREEN mode that the window must change
+// to. ok is false if there is no change since the last call.
+func WindowResize() (width, height, mode int, ok bool) {
+	req := takeResize()
+	if req == nil {
+		return 0, 0, 0, false
+	}
+	return req.width, req.height, req.mode, true
+}
+
+// WindowKey adds a key, in the form of INKEY$, to the key buffer. The key is lost
+// if the buffer is full.
+func WindowKey(key string) {
+	select {
+	case gfxKeyBuf <- key:
+	default:
+	}
+}
+
+// WindowPixels returns the picture as RGBA pixels for a window of the given size,
+// or nil if there is nothing to show.
+func WindowPixels(width, height int) []byte {
+	switch {
+	case width <= 0 || height <= 0 || !gfxActive.Load():
+		return nil
+	case gfxTextMode.Load():
+		return textPixels(width, height)
+	}
+	return framebufferPixels(width, height)
 }
 
 // resizeRequest asks for a window for the given SCREEN mode.
@@ -110,91 +132,6 @@ func takeResize() *resizeRequest {
 	req := gfxResize
 	gfxResize = nil
 	return req
-}
-
-func (g *graphicsWindow) Update() error {
-	if gfxExiting.Load() {
-		return ebiten.Termination
-	}
-
-	// Apply pending resize from the BASIC goroutine.
-	if req := takeResize(); req != nil {
-		g.width = req.width
-		g.height = req.height
-		ebiten.SetWindowSize(g.width*2, g.height*2)
-		ebiten.SetWindowTitle(fmt.Sprintf("BASIC Graphics - SCREEN %d", req.mode))
-	}
-
-	// Capture keyboard input when in an active graphics or text mode.
-	if !gfxActive.Load() {
-		return nil
-	}
-
-	// Capture printable characters typed this frame.
-	runes := ebiten.AppendInputChars(nil)
-	for _, r := range runes {
-		select {
-		case gfxKeyBuf <- string(r):
-		default: // buffer full, drop
-		}
-	}
-
-	// Capture special keys (arrows, function keys, etc.).
-	for key, scanCode := range ebitenSpecialKeys {
-		if inpututil.IsKeyJustPressed(key) {
-			select {
-			case gfxKeyBuf <- scanCode:
-			default:
-			}
-		}
-	}
-
-	// Map Enter and Backspace to their BASIC equivalents.
-	if inpututil.IsKeyJustPressed(ebiten.KeyEnter) || inpututil.IsKeyJustPressed(ebiten.KeyNumpadEnter) {
-		select {
-		case gfxKeyBuf <- "\r":
-		default:
-		}
-	}
-	if inpututil.IsKeyJustPressed(ebiten.KeyBackspace) {
-		select {
-		case gfxKeyBuf <- "\x08":
-		default:
-		}
-	}
-	if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
-		select {
-		case gfxKeyBuf <- "\x1b":
-		default:
-		}
-	}
-
-	return nil
-}
-
-func (g *graphicsWindow) Draw(screen *ebiten.Image) {
-	if !gfxActive.Load() {
-		return // inactive — show black
-	}
-
-	if gfxTextMode.Load() {
-		g.drawTextMode(screen)
-		return
-	}
-
-	// Use the screen's actual bounds to determine pixel buffer size.
-	// This avoids panics when Layout() and the framebuffer are temporarily
-	// out of sync during mode switches (e.g. SCREEN 9 → SCREEN 0 → SCREEN 9).
-	bounds := screen.Bounds()
-	screenW := bounds.Dx()
-	screenH := bounds.Dy()
-	if screenW <= 0 || screenH <= 0 {
-		return
-	}
-
-	if pixels := framebufferPixels(screenW, screenH); pixels != nil {
-		screen.WritePixels(pixels)
-	}
 }
 
 // framebufferPixels returns the framebuffer as RGBA pixels for an image of the
@@ -240,11 +177,12 @@ func framebufferPixels(screenW, screenH int) []byte {
 	return pixels
 }
 
-// drawTextMode renders the TextBuffer contents using the CP437 bitmap font.
-func (g *graphicsWindow) drawTextMode(screen *ebiten.Image) {
+// textPixels renders the TextBuffer contents using the CP437 bitmap font, as RGBA
+// pixels for an image of the given size. It returns nil if there is no TextBuffer.
+func textPixels(pixW, pixH int) []byte {
 	tb := TextBuf.Load()
 	if tb == nil {
-		return
+		return nil
 	}
 
 	// Use the standard 16-color CGA/EGA palette.
@@ -264,16 +202,6 @@ func (g *graphicsWindow) drawTextMode(screen *ebiten.Image) {
 	}
 	tb.mu.Unlock()
 
-	// Use the screen's actual bounds to size the pixel buffer.
-	bounds := screen.Bounds()
-	screenW := bounds.Dx()
-	screenH := bounds.Dy()
-	if screenW <= 0 || screenH <= 0 {
-		return
-	}
-
-	pixW := screenW
-	pixH := screenH
 	pixels := make([]byte, pixW*pixH*4)
 
 	// Render cells that fit within the screen bounds.
@@ -292,14 +220,7 @@ func (g *graphicsWindow) drawTextMode(screen *ebiten.Image) {
 		}
 	}
 
-	screen.WritePixels(pixels)
-}
-
-func (g *graphicsWindow) Layout(outsideWidth, outsideHeight int) (int, int) {
-	if gfxTextMode.Load() {
-		return 640, 400 // 80×8 cols, 25×16 rows
-	}
-	return g.width, g.height
+	return pixels
 }
 
 // gfxStartRequest carries the parameters for starting a graphics window.
@@ -308,25 +229,14 @@ type gfxStartRequest struct {
 	ready               chan struct{}
 }
 
-// runGame is ebiten.RunGame, except in tests.
-var runGame = ebiten.RunGame
-
 // startGraphicsWindow launches the Ebitengine window on the main OS thread.
 // Called once and blocks for the entire program lifetime.
 func startGraphicsWindow(req gfxStartRequest) {
-	ebiten.SetWindowSize(req.width*2, req.height*2)
-	ebiten.SetWindowTitle(fmt.Sprintf("BASIC Graphics - SCREEN %d", req.mode))
-	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
-	ebiten.SetScreenFilterEnabled(false) // nearest-neighbor for pixel art look
-
-	game := &graphicsWindow{width: req.width, height: req.height}
-
 	gfxWindowCreated.Store(true)
 	gfxActive.Store(true)
 	close(req.ready)
 
-	// The normal end, ebiten.Termination, is no error here.
-	if err := runGame(game); err != nil {
+	if err := runWindow(req.width, req.height, req.mode); err != nil {
 		RestoreTerminal()
 		fmt.Fprintln(os.Stderr, "graphics window:", err)
 		os.Exit(1)
@@ -355,8 +265,9 @@ func exitOnBasicError() {
 // thread available for Ebitengine window creation (required by macOS).
 // The generated main() should call rt.RunMain(basicMain).
 func RunMain(basicProgram func()) {
-	if GraphicsHeadless {
-		// In headless mode, no window will ever be created. Run directly.
+	go watchStack()
+	if noWindow() {
+		// In headless mode or without the package runtime/window, no window will ever be created. Run directly.
 		defer exitOnBasicError()
 		basicProgram()
 		return
@@ -406,9 +317,10 @@ func init() {
 // OpenGraphicsWindow activates graphics rendering for the current screen mode.
 // On the first call, it starts the Ebitengine window on the main thread.
 // On subsequent calls, it resizes the existing window.
-// No-op in headless mode (tests, CI) or when GOBASIC_HEADLESS=1 is set.
+// No-op in headless mode (tests, CI), when GOBASIC_HEADLESS=1 is set, or
+// without the package runtime/window.
 func OpenGraphicsWindow() {
-	if GraphicsHeadless {
+	if noWindow() {
 		return
 	}
 	s := CurrentScreen

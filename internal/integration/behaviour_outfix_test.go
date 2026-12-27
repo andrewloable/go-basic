@@ -199,8 +199,7 @@ T$ = "longer"
 SWAP S, T$
 PRINT "["; S; "]["; T$; "]"
 `},
-		{name: "fixed_erase", exact: true, want: "[   ]\n",
-			vmSkip: "the VM removes a static array at ERASE: see TestBehaviourEraseClear", src: `DIM A(2) AS STRING * 3
+		{name: "fixed_erase", exact: true, want: "[   ]\n", src: `DIM A(2) AS STRING * 3
 A(1) = "abc"
 ERASE A
 PRINT "["; A(1); "]"

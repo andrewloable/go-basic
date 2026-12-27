@@ -150,8 +150,8 @@ func (c *Compiler) compileFileInput(s *ast.FileInputStatement) {
 	stmt, wholeLine := "INPUT#", int32(0)
 	if s.IsLineInput {
 		stmt, wholeLine = "LINE INPUT#", 1
-		if len(s.Variables) != 1 || !c.isStringTarget(s.Variables[0]) {
-			c.addError("LINE INPUT# requires a string variable at line %d", line)
+		if len(s.Variables) != 1 {
+			c.addError("LINE INPUT# requires a variable at line %d", line)
 			return
 		}
 	}
@@ -163,7 +163,7 @@ func (c *Compiler) compileFileInput(s *ast.FileInputStatement) {
 		c.compileStoreTo(v, stmt, line, func() {
 			c.emit(OpLoad, num, line)
 			kind := wholeLine
-			if !isStr {
+			if !isStr && !s.IsLineInput {
 				kind = 2 // a number
 			}
 			c.emit(OpFileInput, kind, line)

@@ -12,9 +12,8 @@ import (
 // ---------------------------------------------------------------------------
 // Array bounds
 //
-// A Go slice starts at 0. For DIM A(n) the index is used as it is, also with
-// OPTION BASE 1: element 0 is then allocated but not used. For DIM A(l TO u)
-// the index is reduced by l. If l is not a constant, or not the same in every
+// A Go slice starts at 0, so an index is reduced by the lower bound of the
+// dimension: that of OPTION BASE, or l in DIM A(l TO u). If l is not a constant, or not the same in every
 // DIM and REDIM of the array, the generated program keeps the lower bounds in
 // the variable A_lower. In a program with such an array, every array parameter
 // is followed by a parameter with the lower bounds.
@@ -22,15 +21,18 @@ import (
 
 // arrayBounds describes the DIM and REDIM statements of one array.
 type arrayBounds struct {
-	lower    []int64 // offset of each dimension; 0 without TO
-	explicit []bool  // the dimension has a lower bound
+	lower    []int64 // lower bound of each dimension
+	base     int64   // lower bound of a dimension that is not in lower: OPTION BASE
 	lowerVar string  // Go variable with the lower bounds, or ""
 	dynamic  bool    // ERASE frees the array instead of resetting it
 }
 
-// hasLower reports whether an index of the array differs from the Go index.
-func (b *arrayBounds) hasLower() bool {
-	return b.lowerVar != "" || slices.ContainsFunc(b.lower, func(l int64) bool { return l != 0 })
+// lowerOf returns the constant lower bound of dimension d, counted from 0.
+func (b *arrayBounds) lowerOf(d int) int64 {
+	if d < len(b.lower) {
+		return b.lower[d]
+	}
+	return b.base
 }
 
 // offset returns the Go code that adds (sign "+") or subtracts ("-") the lower
@@ -39,12 +41,12 @@ func (b *arrayBounds) offset(d int, sign string) string {
 	switch {
 	case b.lowerVar != "":
 		return fmt.Sprintf("%s%s[%d]", sign, b.lowerVar, d)
-	case d >= len(b.lower) || b.lower[d] == 0:
+	case b.lowerOf(d) == 0:
 		return ""
 	case sign == "-":
-		return fmt.Sprintf("%+d", -b.lower[d])
+		return fmt.Sprintf("%+d", -b.lowerOf(d))
 	}
-	return fmt.Sprintf("%+d", b.lower[d])
+	return fmt.Sprintf("%+d", b.lowerOf(d))
 }
 
 // optionBase returns the lower bound of a dimension without TO.
@@ -55,26 +57,41 @@ func (g *CodeGenerator) optionBase() int {
 	return g.table.OptionBase
 }
 
-// isConstName reports whether the Go name belongs to a CONST.
-func (g *CodeGenerator) isConstName(name string) bool {
-	found := false
-	walkNodes(g.program.Statements, func(n any) bool {
-		if c, ok := n.(*ast.ConstStatement); ok && mangleName(c.Name) == name {
-			found = true
+// constsIn returns the Go names of the constants that a procedure with these
+// parameters and this body sees; nil and nil stand for the main program.
+func (g *CodeGenerator) constsIn(params []ast.Parameter, body []ast.Statement) map[string]bool {
+	consts := make(map[string]bool)
+	add := func(stmts []ast.Statement) {
+		for _, stmt := range stmts {
+			walkStatement(stmt, func(s ast.Statement) {
+				if c, ok := s.(*ast.ConstStatement); ok {
+					consts[mangleName(c.Name)] = true
+				}
+			})
 		}
-		return !found
-	})
-	return found
+	}
+	add(g.program.Statements)
+	hidden := make(map[string]bool)
+	for _, p := range params {
+		hidden[mangleName(p.Name)] = true
+	}
+	g.addDimNames(body, hidden)
+	for name := range hidden {
+		delete(consts, name)
+	}
+	add(body)
+	return consts
 }
 
-// isConstBound reports whether the bound e of a DIM is a constant.
-func (g *CodeGenerator) isConstBound(e ast.Expression) bool {
+// isConstBound reports whether the bound e of a DIM is a constant. consts are the
+// names of the constants there.
+func isConstBound(e ast.Expression, consts map[string]bool) bool {
 	constant := true
 	walkNodes(e, func(n any) bool {
 		switch n := n.(type) {
 		case *ast.NumberLiteral, *ast.GroupExpr, *ast.UnaryExpr, *ast.BinaryExpr:
 		case *ast.Identifier:
-			constant = constant && g.isConstName(mangleName(n.Name+n.TypeSuffix))
+			constant = constant && consts[mangleName(n.Name+n.TypeSuffix)]
 		default:
 			constant = false
 		}
@@ -84,14 +101,16 @@ func (g *CodeGenerator) isConstBound(e ast.Expression) bool {
 }
 
 // collectBounds returns the bounds of the arrays in the DIM and REDIM
-// statements of body for which want returns true. mixed holds arrays that can
-// also have the implicit bounds.
-func (g *CodeGenerator) collectBounds(body []ast.Statement, procs bool, want func(name string) bool, mixed map[string]bool) map[string]*arrayBounds {
+// statements of body for which want returns true. params are those of the
+// procedure with this body; with procs, body is the program and its procedures
+// count too. mixed holds arrays that can also have the implicit bounds.
+func (g *CodeGenerator) collectBounds(params []ast.Parameter, body []ast.Statement, procs bool, want func(name string) bool, mixed map[string]bool) map[string]*arrayBounds {
 	result := make(map[string]*arrayBounds)
 	varying, dims := make(map[string]bool), make(map[string]int)
 	var names []string  // in source order
 	var passed []string // to a parameter that can get other bounds
-	walkNodes(body, func(n any) bool {
+	consts := g.constsIn(params, body)
+	visit := func(n any) bool {
 		if g.passBounds {
 			g.arrayArgs(n, func(name string, p *ast.Parameter) {
 				if g.isArrayRef(p) && want(g.arrayName(name)) {
@@ -114,19 +133,16 @@ func (g *CodeGenerator) collectBounds(body []ast.Statement, procs bool, want fun
 			if len(d.Dimensions) == 0 || !want(name) {
 				continue
 			}
-			b := &arrayBounds{dynamic: redim || d.IsDynamic}
+			b := g.newBounds()
+			b.dynamic = redim || d.IsDynamic
 			for _, r := range d.Dimensions {
-				l, constant := int64(0), true
-				if g.passBounds {
-					l = int64(g.optionBase()) // LBOUND in a SUB returns the offset
-				}
+				l, constant := b.base, true
 				if r.Lower != nil {
 					l, constant = intLiteral(r.Lower)
 				}
 				b.lower = append(b.lower, l)
-				b.explicit = append(b.explicit, r.Lower != nil)
 				varying[name] = varying[name] || !constant
-				b.dynamic = b.dynamic || !g.isConstBound(r.Lower) || !g.isConstBound(r.Upper)
+				b.dynamic = b.dynamic || !isConstBound(r.Lower, consts) || !isConstBound(r.Upper, consts)
 			}
 			dims[name] = max(dims[name], len(b.lower))
 			if old := result[name]; old == nil {
@@ -134,17 +150,30 @@ func (g *CodeGenerator) collectBounds(body []ast.Statement, procs bool, want fun
 				names = append(names, name)
 			} else {
 				old.dynamic = old.dynamic || b.dynamic
-				if !slices.Equal(old.lower, b.lower) || !slices.Equal(old.explicit, b.explicit) {
+				if !slices.Equal(old.lower, b.lower) {
 					varying[name] = true
 				}
 			}
 		}
 		return procs || !isProcedure(n)
-	})
+	}
+	for _, stmt := range body {
+		outer := consts
+		switch s := stmt.(type) {
+		case *ast.SubDeclaration:
+			consts = g.constsIn(s.Params, s.Body)
+		case *ast.FunctionDeclaration:
+			consts = g.constsIn(s.Params, s.Body)
+		case *ast.DefFnDeclaration:
+			consts = g.constsIn(s.Params, s.Body)
+		}
+		walkNodes(stmt, visit)
+		consts = outer
+	}
 	for _, basic := range passed {
 		name := g.arrayName(basic)
 		if result[name] == nil { // no DIM
-			result[name], dims[name] = &arrayBounds{}, 1
+			result[name], dims[name] = g.newBounds(), 1
 			if u := g.arrays[mangleName(basic)]; u != nil {
 				dims[name] = max(u.dims, 1)
 			}
@@ -154,7 +183,7 @@ func (g *CodeGenerator) collectBounds(body []ast.Statement, procs bool, want fun
 	}
 	for _, name := range names {
 		b := result[name]
-		if varying[name] || mixed[name] && b.hasLower() {
+		if varying[name] || mixed[name] && slices.ContainsFunc(b.lower, func(l int64) bool { return l != b.base }) {
 			b.lowerVar = name + "_lower"
 			typ := fmt.Sprintf("[%d]int", dims[name])
 			if g.packageVarSet[name] && !g.hidden(name) {
@@ -183,8 +212,7 @@ func (g *CodeGenerator) collectSharedBounds() {
 			for _, r := range d.Dimensions {
 				if r.Lower != nil {
 					l, constant := intLiteral(r.Lower)
-					// With OPTION BASE 1, 0 TO n also differs from the other arrays.
-					g.passBounds = g.passBounds || !constant || l != 0 || g.optionBase() != 0
+					g.passBounds = g.passBounds || !constant || l != int64(g.optionBase())
 				}
 			}
 		}
@@ -194,7 +222,7 @@ func (g *CodeGenerator) collectSharedBounds() {
 	for _, a := range g.autoArrays {
 		implicit[a.name] = true
 	}
-	g.sharedBounds = g.collectBounds(g.program.Statements, true, func(name string) bool { return g.packageVarSet[name] }, implicit)
+	g.sharedBounds = g.collectBounds(nil, g.program.Statements, true, func(name string) bool { return g.packageVarSet[name] }, implicit)
 }
 
 // collectLocalBounds finds the bounds of the other arrays of a Go function.
@@ -211,13 +239,13 @@ func (g *CodeGenerator) collectLocalBounds(params []ast.Parameter, body []ast.St
 			}
 		}
 	}
-	g.localBounds = g.collectBounds(body, false, func(name string) bool {
+	g.localBounds = g.collectBounds(params, body, false, func(name string) bool {
 		_, param := fromCaller[name]
 		return param || !g.packageVarSet[name] || g.hidden(name)
 	}, nil)
 	for name, dynamic := range fromCaller {
 		if g.localBounds[name] == nil {
-			g.localBounds[name] = &arrayBounds{}
+			g.localBounds[name] = g.newBounds()
 		}
 		g.localBounds[name].dynamic = dynamic
 		if g.passBounds {
@@ -234,7 +262,12 @@ func (g *CodeGenerator) boundsOf(name string) *arrayBounds {
 	if b := g.sharedBounds[name]; b != nil && !g.hidden(name) {
 		return b
 	}
-	return &arrayBounds{}
+	return g.newBounds()
+}
+
+// newBounds returns the bounds of an array without a lower bound.
+func (g *CodeGenerator) newBounds() *arrayBounds {
+	return &arrayBounds{base: int64(g.optionBase())}
 }
 
 // indexCode returns the Go index, such as [int(I)][int(J)-5], of an element of
@@ -243,17 +276,22 @@ func (g *CodeGenerator) indexCode(name string, indices []ast.Expression) string 
 	b := g.boundsOf(name)
 	var out strings.Builder
 	for d, idx := range indices {
-		code, lower := g.wholeNumber(idx, g.emitExpr(idx)), int64(0)
-		if d < len(b.lower) && b.lowerVar == "" {
-			lower = b.lower[d]
-		}
-		if n, whole := intLiteral(idx); onlyLiterals(idx) && (!whole || n < lower) && !strings.HasPrefix(code, "rt.") {
-			// Go rejects a negative constant index; BASIC reports it at run time.
-			code = "rt.ToInt32(float64(" + code + "))"
-		}
-		fmt.Fprintf(&out, "[int(%s)%s]", code, b.offset(d, "-"))
+		fmt.Fprintf(&out, "[%s]", g.dimIndex(b, d, idx))
 	}
 	return out.String()
+}
+
+// dimIndex returns the Go index for the subscript idx of dimension d.
+func (g *CodeGenerator) dimIndex(b *arrayBounds, d int, idx ast.Expression) string {
+	code, lower := g.wholeNumber(idx, g.operand(idx, g.emitExpr(idx))), int64(0)
+	if b.lowerVar == "" {
+		lower = b.lowerOf(d)
+	}
+	if n, whole := intLiteral(idx); onlyLiterals(idx) && (!whole || n < lower) && !strings.HasPrefix(code, "rt.") {
+		// Go rejects a negative constant index; BASIC reports it at run time.
+		code = "rt.ToInt32(float64(" + code + "))"
+	}
+	return fmt.Sprintf("int(%s)%s", code, b.offset(d, "-"))
 }
 
 // isBoundsFunc reports whether name is LBOUND or UBOUND, whose first argument
@@ -295,7 +333,11 @@ func (g *CodeGenerator) dimUppers(name string, d ast.DimDecl) (uppers []string, 
 		}
 	}
 	if b.lowerVar != "" {
-		g.writeLinef("%s = %s{%s}", b.lowerVar, g.varType(b.lowerVar), strings.Join(lowers, ", "))
+		target := b.lowerVar
+		if g.arrayPtrs[name] {
+			target = "*" + target
+		}
+		g.writeLinef("%s = %s{%s}", target, g.varType(b.lowerVar), strings.Join(lowers, ", "))
 	}
 	return uppers, done
 }
@@ -317,16 +359,14 @@ func (g *CodeGenerator) emitBoundsCall(fc *ast.FunctionCall) string {
 	results := make([]string, dims)
 	for d := range results {
 		if fn == "UBOUND" {
-			results[d] = fmt.Sprintf("(len(%s%s)-1%s)", name, strings.Repeat("[0]", d), b.offset(d, "+"))
+			results[d] = fmt.Sprintf("(len(%s%s)-1%s)", g.arrayRef(name), strings.Repeat("[0]", d), b.offset(d, "+"))
 			continue
 		}
 		switch {
 		case b.lowerVar != "":
 			results[d] = fmt.Sprintf("%s[%d]", b.lowerVar, d)
-		case d < len(b.explicit) && b.explicit[d]:
-			results[d] = fmt.Sprintf("int(%d)", b.lower[d])
 		default:
-			results[d] = fmt.Sprintf("int(%d)", g.optionBase())
+			results[d] = fmt.Sprintf("int(%d)", b.lowerOf(d))
 		}
 	}
 	if len(fc.Args) == 1 {
@@ -376,15 +416,15 @@ func (g *CodeGenerator) lowerArg(name string) string {
 		return ""
 	}
 	b, dims := g.boundsOf(name), g.arrayDimsOf(name)
+	if b.lowerVar != "" && g.arrayPtrs[name] {
+		return ", (*" + b.lowerVar + ")"
+	}
 	if b.lowerVar != "" {
 		return ", " + b.lowerVar
 	}
 	lower := make([]string, dims)
 	for d := range lower {
-		lower[d] = "0"
-		if d < len(b.lower) {
-			lower[d] = fmt.Sprint(b.lower[d])
-		}
+		lower[d] = fmt.Sprint(b.lowerOf(d))
 	}
 	return fmt.Sprintf(", [%d]int{%s}", dims, strings.Join(lower, ", "))
 }
@@ -396,11 +436,12 @@ func (g *CodeGenerator) lowerArg(name string) string {
 // emitResetArray emits ERASE for the array with the Go name: a static array
 // gets its initial values, a dynamic one is freed until the next REDIM.
 func (g *CodeGenerator) emitResetArray(name, comment string) {
-	if g.boundsOf(name).dynamic {
+	dims, dynamic := g.arrayDimsOf(name), g.boundsOf(name).dynamic
+	name = g.arrayRef(name)
+	if dynamic {
 		g.writeLinef("%s = nil // %s", name, comment)
 		return
 	}
-	dims := g.arrayDimsOf(name)
 	loops, inner := "", name
 	for d := 1; d < dims; d++ {
 		loops += fmt.Sprintf("for _, a%d_ := range %s { ", d, inner)
@@ -424,7 +465,7 @@ func (g *CodeGenerator) bodyCode() []byte {
 	g.writeLine("// CLEAR")
 	for _, v := range slices.Concat(g.hoistedVars, g.packageVars) {
 		switch {
-		case g.isConstName(v.name):
+		case g.constNames[v.name] && g.packageVarSet[v.name] && !g.hidden(v.name):
 		case strings.HasPrefix(v.typ, "[]"):
 			g.emitResetArray(v.name, "CLEAR")
 		case strings.HasPrefix(v.typ, "["): // lower bounds

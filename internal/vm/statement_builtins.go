@@ -23,6 +23,7 @@ const (
 	builtinDataNumber                        // DATA item for a numeric variable -> the same, checked
 	builtinOnIndex                           // n of ON n GOTO -> the same, checked
 	builtinMidLen                            // length of MID$ -> the same, rounded and checked
+	builtinShell                             // command ->
 )
 
 // compileMidOrDelay compiles a MidAssignStatement or a DelayStatement.
@@ -38,48 +39,28 @@ func (c *Compiler) compileMidOrDelay(stmt ast.Statement) {
 		c.emit(OpBuiltin, int32(id), line)
 
 	case *ast.MidAssignStatement:
-		// OpStoreArray needs the indices of the target below the value.
-		var ref fieldRef
-		switch t := s.Target.(type) {
-		case *ast.ArrayAccess:
-			ref.indices = t.Indices
-		case *ast.FieldAccessExpression:
-			var ok bool
-			if ref, ok = c.fieldRef(t); !ok {
-				return // fieldRef has reported it
+		target := c.fixIndexes(s.Target)
+		c.compileStoreTo(target, "MID$", line, func() {
+			c.compileExpression(target)
+			c.compileExpression(s.Start)
+			c.compileOptional(s.Length, -1, line)
+			if s.Length != nil {
+				c.emit(OpBuiltin, int32(builtinMidLen), line)
 			}
-		}
-		for _, idx := range ref.indices {
-			c.compileExpression(idx)
-		}
-		c.compileExpression(s.Target)
-		c.compileExpression(s.Start)
-		c.compileOptional(s.Length, -1, line)
-		if s.Length != nil {
-			c.emit(OpBuiltin, int32(builtinMidLen), line)
-		}
-		c.compileExpression(s.Value)
-		c.emit(OpBuiltin, int32(builtinMidSet), line)
-
-		switch t := s.Target.(type) {
-		case *ast.ArrayAccess:
-			c.emit(OpStoreArray, c.getVarIndex(t.Name+t.TypeSuffix), line)
-		case *ast.Identifier:
-			c.emit(OpStore, c.getVarIndex(t.Name+t.TypeSuffix), line)
-		case *ast.FieldAccessExpression:
-			c.emit(ref.op(OpStore, OpStoreArray), ref.idx, line)
-		}
+			c.compileExpression(s.Value)
+			c.emit(OpBuiltin, int32(builtinMidSet), line)
+		})
 	}
 }
 
 // compileErase resets static arrays and frees dynamic ones; see arrayValue.erase.
 func (c *Compiler) compileErase(s *ast.EraseStatement) {
 	for _, name := range s.Names {
-		arrays := []int32{c.getVarIndex(name)}
+		arrays := []int32{c.getArrayIndex(name)}
 		if rec := c.recVars[arrays[0]]; rec != "" { // one array for each field
 			arrays = nil
 			for _, f := range c.flatFields(rec) {
-				arrays = append(arrays, c.fieldIndex(strings.ToUpper(name), strings.ToUpper(f.Name)))
+				arrays = append(arrays, c.fieldIndex(strings.ToUpper(name)+arrayMark, strings.ToUpper(f.Name)))
 			}
 		}
 		for _, idx := range arrays {
@@ -100,6 +81,10 @@ func (c *Compiler) compileOptional(expr ast.Expression, def int64, line int) {
 
 func (vm *VM) execStatementBuiltin(id BuiltinID) error {
 	switch id {
+	case builtinShell:
+		if err := runtime.ShellStatement(vm.pop().Str); err != nil {
+			return vm.fault(err)
+		}
 	case builtinDelay:
 		runtime.Delay(vm.pop().asFloat())
 	case builtinLBound, builtinUBound:

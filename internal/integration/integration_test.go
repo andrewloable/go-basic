@@ -83,7 +83,10 @@ func vmRun(source, stdin string) (output string, err error) {
 
 	// Semantic analysis to get the symbol table for the compiler.
 	resolver := semantic.NewResolver(program)
-	table, _ := resolver.Resolve()
+	table, semErrs := resolver.Resolve()
+	if len(semErrs) > 0 {
+		return "", fmt.Errorf("semantic errors: %s", strings.Join(semErrs, "; "))
+	}
 
 	compiler := vm.NewCompiler(table)
 	chunk, compErr := compiler.Compile(program)

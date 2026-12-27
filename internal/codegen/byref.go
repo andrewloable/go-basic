@@ -16,8 +16,8 @@ import (
 // that declarations and calls agree.
 //
 // The argument must have the Go type of the parameter to be passed by address.
-// Another numeric type goes through a copy, which is written back after the
-// call; see wrapCall.
+// Another numeric type and a STRING * n variable go through a copy, which is
+// written back after the call; see wrapCall.
 // ---------------------------------------------------------------------------
 
 // collectByRef fills g.byRef for all SUBs and FUNCTIONs of the program.
@@ -165,26 +165,37 @@ func (g *CodeGenerator) isVariable(e ast.Expression) bool {
 }
 
 // refCopy is a by-reference argument whose Go type differs from that of the
-// parameter. The procedure gets the address of a copy.
+// parameter, or a STRING * n variable. The procedure gets the address of a copy.
 type refCopy struct {
 	index          int    // of the argument
 	arg            string // the variable in Go
 	argType, param string // Go types
-	fix            string // length of a STRING * n argument: no copy is needed
-	array          bool   // with fix: a whole array
+	fix            string // length of a STRING * n argument
+	array          bool   // with fix: a whole array, which is not copied
+	element        bool   // an array element, or a field of one
+	twins          []int  // indexes of earlier copies that can be of the same element
 }
 
 // addCopy adds c to copies and returns the Go argument for it. A variable that is
-// passed twice has only one copy, as it is one variable for the procedure.
+// passed twice has only one copy, as it is one variable for the procedure. Whether
+// two arguments are the same array element is known only at run time.
 func addCopy(copies []refCopy, c refCopy, arg ast.Expression) ([]refCopy, string) {
-	if rootVar(arg) != nil {
-		for _, old := range copies {
-			if old.fix == "" && old.arg == c.arg && old.param == c.param {
-				return copies, "&" + old.name()
-			}
+	c.element = rootVar(arg) == nil
+	for _, old := range copies {
+		if old.array || old.argType != c.argType || old.param != c.param || old.element != c.element {
+			continue
+		}
+		if c.element {
+			c.twins = append(c.twins, old.index)
+		} else if old.arg == c.arg {
+			return copies, "&" + old.name()
 		}
 	}
-	return append(copies, c), "&" + c.name()
+	ref := "&" + c.name()
+	if len(c.twins) > 0 {
+		ref = fmt.Sprintf("q%d_", c.index)
+	}
+	return append(copies, c), ref
 }
 
 // name returns the Go name of the copy.
@@ -193,8 +204,7 @@ func (c refCopy) name() string { return fmt.Sprintf("p%d_", c.index) }
 // wrapCall returns the Go call of a SUB or FUNCTION. With copies it becomes a
 // closure that writes each copy back after the call. A copy that the procedure
 // did not change is not written back: the conversion can lose digits, and the
-// variable can have been changed in another way, such as SHARED. A STRING * n
-// variable gets its length again.
+// variable can have been changed in another way, such as SHARED.
 func (g *CodeGenerator) wrapCall(name string, args []string, copies []refCopy) string {
 	call := fmt.Sprintf("%s(%s)", mangleName(name), strings.Join(args, ", "))
 	if len(copies) == 0 {
@@ -207,13 +217,22 @@ func (g *CodeGenerator) wrapCall(name string, args []string, copies []refCopy) s
 			fmt.Fprintf(&after, "; rt.FixVar(&%s, %s)", c.arg, c.fix)
 			continue
 		}
-		if c.fix != "" {
-			fmt.Fprintf(&before, "r%d_ := &%s; ", i, c.arg)
-			fmt.Fprintf(&after, "; rt.FixVar(r%d_, %s)", i, c.fix)
-			continue
-		}
 		fmt.Fprintf(&before, "r%d_ := &%s; %s := %s; o%d_ := %s; ", i, c.arg, p, convertNumber(c.param, c.argType, fmt.Sprintf("*r%d_", i)), i, p)
-		fmt.Fprintf(&after, "; if %s != o%d_ { *r%d_ = %s }", p, i, i, convertNumber(c.argType, c.param, p))
+		if len(c.twins) > 0 {
+			fmt.Fprintf(&before, "q%d_ := &%s; ", i, p)
+			for n, twin := range c.twins {
+				if n > 0 {
+					before.WriteString("else ")
+				}
+				fmt.Fprintf(&before, "if r%d_ == r%d_ { q%d_ = &p%d_ } ", i, twin, i, twin)
+			}
+			before.WriteString("; ")
+		}
+		val := convertNumber(c.argType, c.param, p)
+		if c.fix != "" {
+			val = fmt.Sprintf("rt.FixStr(%s, %s)", p, c.fix)
+		}
+		fmt.Fprintf(&after, "; if %s != o%d_ { *r%d_ = %s }", p, i, i, val)
 	}
 	for _, stmt := range g.program.Statements {
 		if f, ok := stmt.(*ast.FunctionDeclaration); ok && strings.EqualFold(f.Name, name) {

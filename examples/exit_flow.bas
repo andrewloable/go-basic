@@ -40,7 +40,7 @@ SUB Controls(Selection%, Dummy%)
   CASE 2
     PRINT "You executed selection 2"
     PRINT RND(Dummy%)
-    EXIT LOOP
+    EXIT SELECT
   END SELECT
   PRINT "You executed selection 3"
 END SUB

@@ -509,15 +509,43 @@ func (g *CodeGenerator) popLoop() {
 	g.loops = g.loops[:last]
 }
 
+// emitWithExit emits an IF or SELECT block. kind is its EXIT type. Only a block
+// that contains such an EXIT gets a label, in braces as in emitFor. EXIT IF in
+// a single-line IF leaves the block around it.
+func (g *CodeGenerator) emitWithExit(kind string, s ast.Statement, emit func()) {
+	ifStmt, ok := s.(*ast.IfStatement)
+	if ok && ifStmt.IsSingleLine || !containsExit(s, kind) {
+		emit()
+		return
+	}
+	g.writeLine("{")
+	g.indent++
+	g.pushLoop(kind)
+	emit()
+	g.popLoop()
+	g.indent--
+	g.writeLine("}")
+}
+
+// containsExit reports whether stmt contains EXIT kind.
+func containsExit(stmt ast.Statement, kind string) bool {
+	found := false
+	walkStatement(stmt, func(s ast.Statement) {
+		e, ok := s.(*ast.ExitStatement)
+		found = found || ok && strings.EqualFold(e.ExitType, kind)
+	})
+	return found
+}
+
 func (g *CodeGenerator) emitExit(s *ast.ExitStatement) {
 	exitType := strings.ToUpper(s.ExitType)
 	switch exitType {
-	case "FOR", "DO", "WHILE", "LOOP":
+	case "FOR", "DO", "WHILE", "LOOP", "SELECT", "IF":
 		// A Go break would leave the innermost loop or switch of any kind.
 		for i := len(g.loops) - 1; i >= 0; i-- {
 			loop := &g.loops[i]
 			// EXIT LOOP leaves the innermost DO or WHILE, as in the VM.
-			if loop.kind != exitType && (exitType != "LOOP" || loop.kind == "FOR") {
+			if loop.kind != exitType && (exitType != "LOOP" || loop.kind != "DO" && loop.kind != "WHILE") {
 				continue
 			}
 			if loop.label == "" {

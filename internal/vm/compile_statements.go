@@ -50,7 +50,11 @@ func (c *Compiler) compileStatement(stmt ast.Statement) {
 	case *ast.LetStatement:
 		c.compileLet(s)
 	case *ast.IfStatement:
-		c.compileIf(s)
+		if s.IsSingleLine { // EXIT IF leaves the block around it
+			c.compileIf(s)
+		} else {
+			c.compileWithExit("IF", func() { c.compileIf(s) })
+		}
 	case *ast.ForStatement:
 		c.compileFor(s)
 	case *ast.WhileStatement:
@@ -58,7 +62,7 @@ func (c *Compiler) compileStatement(stmt ast.Statement) {
 	case *ast.DoLoopStatement:
 		c.compileDoLoop(s)
 	case *ast.SelectCaseStatement:
-		c.compileSelectCase(s)
+		c.compileWithExit("SELECT", func() { c.compileSelectCase(s) })
 	case *ast.GotoStatement:
 		c.compileGoto(s)
 	case *ast.GosubStatement:
@@ -95,6 +99,9 @@ func (c *Compiler) compileStatement(stmt ast.Statement) {
 		c.compileFunctionDecl(s)
 	case *ast.DefFnDeclaration:
 		c.compileDefFn(s)
+	case *ast.ShellStatement:
+		c.compileExpression(s.Command)
+		c.emit(OpBuiltin, int32(builtinShell), line)
 	case *ast.ExitStatement:
 		c.compileExit(s)
 	case *ast.MidAssignStatement, *ast.DelayStatement:
@@ -145,7 +152,9 @@ func (c *Compiler) compileStatement(stmt ast.Statement) {
 	case *ast.TypeBlockStatement:
 		// Store field definitions for compile-time use (validation, DIM init).
 		// No bytecode is emitted — TYPE blocks are declarations only.
-		c.typeDefMap[strings.ToUpper(s.Name)] = s.Fields
+		if _, known := c.typeDefMap[strings.ToUpper(s.Name)]; !known {
+			c.collectType(s)
+		}
 	case *ast.FieldAssignStatement:
 		c.compileFieldAssign(s)
 	case *ast.DefTypeStatement:

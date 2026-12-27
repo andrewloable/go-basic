@@ -568,7 +568,7 @@ func goTypeForBuiltin(name string) string {
 	case "CLNG", "CVL":
 		return "int32"
 	// float32-returning conversion functions.
-	case "CSNG", "CVS":
+	case "CSNG", "CVS", "RND":
 		return "float32"
 	// String-returning functions.
 	case "LEFT$", "RIGHT$", "MID$", "CHR$", "STR$", "HEX$", "OCT$", "BIN$",

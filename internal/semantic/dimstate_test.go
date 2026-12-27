@@ -66,14 +66,13 @@ func TestDimTwiceSameLevel(t *testing.T) {
 
 func TestUndefinedComputedTargets(t *testing.T) {
 	for name, stmt := range map[string]string{
-		"on goto":        "ON X GOTO Here, NOPE",
-		"on gosub":       "ON X GOSUB Here, NOPE",
-		"restore":        "RESTORE NOPE",
-		"resume":         "RESUME NOPE",
-		"on error goto":  "ON ERROR GOTO NOPE",
-		"gosub":          "GOSUB NOPE",
-		"on event gosub": "ON TIMER(1) GOSUB NOPE",
-		"nested":         "SELECT CASE X\nCASE 1\nRESTORE NOPE\nEND SELECT",
+		"on goto":       "ON X GOTO Here, NOPE",
+		"on gosub":      "ON X GOSUB Here, NOPE",
+		"restore":       "RESTORE NOPE",
+		"resume":        "RESUME NOPE",
+		"on error goto": "ON ERROR GOTO NOPE",
+		"gosub":         "GOSUB NOPE",
+		"nested":        "SELECT CASE X\nCASE 1\nRESTORE NOPE\nEND SELECT",
 	} {
 		t.Run(name, func(t *testing.T) {
 			errs := resolveSource(t, "Here:\n"+stmt+"\n")
@@ -93,17 +92,16 @@ func TestUndefinedComputedTargets(t *testing.T) {
 func TestDefinedTargets(t *testing.T) {
 	const labels = "\nHere:\nPRINT 1\n20 PRINT 2\n"
 	wantNoErrors(t, map[string]string{
-		"on goto":        "ON X GOTO here, 20" + labels,
-		"on gosub":       "ON X GOSUB HERE, 20" + labels,
-		"restore":        "RESTORE Here" + labels,
-		"restore line":   "RESTORE 20" + labels,
-		"restore bare":   "RESTORE" + labels,
-		"resume":         "RESUME Here" + labels,
-		"resume line":    "RESUME 20" + labels,
-		"resume next":    "RESUME NEXT" + labels,
-		"resume bare":    "RESUME" + labels,
-		"on error goto":  "ON ERROR GOTO Here" + labels,
-		"on event gosub": "ON TIMER(1) GOSUB Here" + labels,
+		"on goto":       "ON X GOTO here, 20" + labels,
+		"on gosub":      "ON X GOSUB HERE, 20" + labels,
+		"restore":       "RESTORE Here" + labels,
+		"restore line":  "RESTORE 20" + labels,
+		"restore bare":  "RESTORE" + labels,
+		"resume":        "RESUME Here" + labels,
+		"resume line":   "RESUME 20" + labels,
+		"resume next":   "RESUME NEXT" + labels,
+		"resume bare":   "RESUME" + labels,
+		"on error goto": "ON ERROR GOTO Here" + labels,
 	})
 }
 

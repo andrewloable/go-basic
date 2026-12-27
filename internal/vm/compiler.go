@@ -125,9 +125,8 @@ type Compiler struct {
 	temps      int             // counter for the temporaries of newTemp
 
 	// Declared types, by the constant pool index of the variable (see compile_types.go).
-	varTypes map[int32]byte           // type suffix from an AS clause
-	recVars  map[int32]string         // name of the TYPE of a record variable
-	fixedLen map[int32]ast.Expression // n of a STRING * n variable
+	varTypes map[int32]byte   // type suffix from an AS clause
+	recVars  map[int32]string // name of the TYPE of a record variable
 
 	// constMap holds compile-time constants from CONST statements.
 	// Values are pushed directly onto the stack (no variable slot needed).
@@ -153,7 +152,7 @@ type Compiler struct {
 // a nested loop only needs to find the innermost FOR entry, which findLoop()
 // does by scanning from the top.
 type loopInfo struct {
-	loopType   string // "FOR", "DO", "WHILE"
+	loopType   string // "FOR", "DO", "WHILE"; also "IF" and "SELECT", for EXIT
 	loopStart  int    // instruction index of loop start (back-edge target)
 	breakJumps []int  // instruction indices needing patching for EXIT FOR/DO/WHILE
 }
@@ -194,7 +193,6 @@ func NewCompiler(table *semantic.SymbolTable) *Compiler {
 		arrayNames: make(map[string]bool),
 		constMap:   make(map[string]Value),
 		typeDefMap: make(map[string][]ast.TypeField),
-		fixedLen:   make(map[int32]ast.Expression),
 	}
 }
 
@@ -253,9 +251,6 @@ func (c *Compiler) Compile(program *ast.Program) (*Chunk, error) {
 
 	// Emit halt at end of program.
 	c.emit(OpHalt, 0, 0)
-	for idx := range c.fixedLen { // those that are never assigned too
-		c.fixedLength(idx, 0)
-	}
 
 	// Patch all forward label references.
 	for _, lp := range c.labelPatches {
@@ -487,6 +482,17 @@ func (c *Compiler) getVarIndex(name string) int32 {
 		}
 	}
 	return c.scopedIndex(key, key)
+}
+
+// arrayMark ends the key of an array in varIndex and procInfo.locals: in BASIC, A
+// and A(1) are different variables with types of their own. It is not part of the
+// name at run time, where arrays have a map of their own.
+const arrayMark = "()"
+
+// getArrayIndex is getVarIndex for an array.
+func (c *Compiler) getArrayIndex(name string) int32 {
+	key := strings.ToUpper(name)
+	return c.scopedIndex(key+arrayMark, key)
 }
 
 func (c *Compiler) addError(format string, args ...interface{}) {

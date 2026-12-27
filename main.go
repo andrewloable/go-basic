@@ -32,8 +32,9 @@ Description:
   Reads a Turbo BASIC or QBasic source file (.bas), parses it, performs
   semantic analysis, and generates equivalent Go source code.
 
-  compile needs the Go toolchain (https://go.dev/dl/). The first compile on a
-  computer also needs network access to download the graphics and audio modules.
+  compile needs the Go toolchain (https://go.dev/dl/). The first compile of a
+  program with graphics or sound also needs network access to download the
+  modules for them.
 
   The generated Go code depends on the runtime library at:
     github.com/loabletech/go-basic/runtime
@@ -72,7 +73,7 @@ Examples:
   # package github.com/loabletech/go-basic/runtime):
   mkdir out && cd out && go mod init myapp
   go-basic transpile ../hello.bas -o main.go
-  go get github.com/loabletech/go-basic/runtime@latest
+  go mod tidy
   go build -o myapp . && ./myapp
 `
 

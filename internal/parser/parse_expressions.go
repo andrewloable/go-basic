@@ -228,6 +228,9 @@ func (p *Parser) parseNumberLiteral() ast.Expression {
 		return nil
 	}
 
+	if numType == ast.NumSingle && val > math.MaxFloat32 {
+		numType = ast.NumDouble // like a literal with too many digits, see the lexer
+	}
 	p.nextToken()
 	return &ast.NumberLiteral{BasePos: pos, Value: val, OriginalText: lit, NumType: numType}
 }
@@ -328,9 +331,13 @@ func (p *Parser) parseIdentifierExpression() ast.Expression {
 		// end in "$" (e.g., CHR$, LEFT$, MID$) which was stripped earlier.
 		upper := strings.ToUpper(name)
 		fullName := upper + typeSuffix
-		if isBuiltinFunction(fullName) {
+		if p.ownNames[fullName] {
+			expr = &ast.ArrayAccess{BasePos: pos, Name: name, TypeSuffix: typeSuffix, Indices: args}
+		} else if isBuiltinFunction(fullName) {
+			p.rejectFunction(pos, fullName)
 			expr = &ast.FunctionCall{BasePos: pos, Name: fullName, Args: args}
 		} else if isBuiltinFunction(upper) {
+			p.rejectFunction(pos, fullName)
 			expr = &ast.FunctionCall{BasePos: pos, Name: upper + typeSuffix, Args: args}
 		} else if strings.HasPrefix(upper, "FN") {
 			// Turbo BASIC convention: DEF FN functions are named with "FN" prefix.
@@ -342,6 +349,12 @@ func (p *Parser) parseIdentifierExpression() ast.Expression {
 			expr = &ast.ArrayAccess{BasePos: pos, Name: name, TypeSuffix: typeSuffix, Indices: args}
 		}
 	} else {
+		switch full := strings.ToUpper(name + typeSuffix); full {
+		case "ENDMEM", "ERDEV", "ERDEV$": // functions without parentheses
+			if !p.ownNames[full] {
+				p.rejectFunction(pos, full)
+			}
+		}
 		expr = &ast.Identifier{BasePos: pos, Name: name, TypeSuffix: typeSuffix}
 	}
 
@@ -409,6 +422,7 @@ func (p *Parser) parseUnaryExpression() ast.Expression {
 func (p *Parser) parseBuiltinFunction() ast.Expression {
 	pos := p.curPos()
 	name := strings.ToUpper(p.curToken.Literal)
+	p.rejectFunction(pos, name)
 	p.nextToken()
 
 	// Some builtins don't require parens (e.g., TIMER, INSTAT)

@@ -149,8 +149,12 @@ func Shell(command string) error {
 	}
 	var cmd *exec.Cmd
 	// Use the platform shell to interpret the command string.
-	if shellPath := os.Getenv("COMSPEC"); shellPath != "" {
+	if goruntime.GOOS == "windows" {
 		// Windows: use cmd.exe /C
+		shellPath := os.Getenv("COMSPEC")
+		if shellPath == "" {
+			shellPath = "cmd.exe"
+		}
 		cmd = exec.Command(shellPath, "/C", command)
 	} else {
 		// Unix: use /bin/sh -c

@@ -1493,24 +1493,3 @@ func SpriteValues[T SpriteElement](arr any, index ...int) []T {
 	}
 	return data
 }
-
-// SpriteFromOne returns arr, a slice of slices, without the elements that have a
-// subscript 0: with OPTION BASE 1 they do not exist. The others are shared.
-func SpriteFromOne(arr any) any {
-	var from func(v reflect.Value) reflect.Value
-	from = func(v reflect.Value) reflect.Value {
-		if v.Len() == 0 {
-			return v
-		}
-		v = v.Slice(1, v.Len())
-		if v.Type().Elem().Kind() != reflect.Slice {
-			return v
-		}
-		rows := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
-		for i := range v.Len() {
-			rows.Index(i).Set(from(v.Index(i)))
-		}
-		return rows
-	}
-	return from(reflect.ValueOf(arr)).Interface()
-}

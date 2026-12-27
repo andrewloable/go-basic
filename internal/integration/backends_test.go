@@ -24,7 +24,7 @@ var notCompared = map[string]string{
 	"cylinder_volume": vmNoSingle,
 	"sqrloop":         vmNoSingle,
 
-	"exit_flow": "EXIT LOOP outside a loop: a compile error in the VM, and it prints RND",
+	"exit_flow": "prints RND",
 
 	"date_time":      "prints the time",
 	"timer_bench":    "prints a duration",

@@ -152,7 +152,8 @@ func TestCompileNoGoToolchain(t *testing.T) {
 }
 
 // Every package of this module that the runtime needs, on each platform, must
-// be embedded, with the files that it embeds itself.
+// be embedded, with the files that it embeds itself. So must the packages for
+// the window and the sound, which only the generated code imports.
 func TestEmbeddedModuleIsComplete(t *testing.T) {
 	root, err := os.Getwd()
 	if err != nil {
@@ -161,7 +162,7 @@ func TestEmbeddedModuleIsComplete(t *testing.T) {
 	const format = `{{if .Module}}{{if .Module.Main}}{{$d := .Dir}}{{range .GoFiles}}{{$d}}/{{.}}{{"\n"}}{{end}}` +
 		`{{range .CgoFiles}}{{$d}}/{{.}}{{"\n"}}{{end}}{{range .EmbedFiles}}{{$d}}/{{.}}{{"\n"}}{{end}}{{end}}{{end}}`
 	for _, goos := range []string{"darwin", "linux", "windows"} {
-		cmd := exec.Command("go", "list", "-e", "-deps", "-f", format, "./runtime")
+		cmd := exec.Command("go", "list", "-e", "-deps", "-f", format, "./runtime/...")
 		cmd.Env = append(os.Environ(), "GOOS="+goos)
 		out, err := cmd.Output()
 		if err != nil {
@@ -184,13 +185,15 @@ func TestWriteModuleSkipsTests(t *testing.T) {
 	if err := writeModule(dir); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"go.mod", "go.sum", "runtime/runtime.go"} {
+	for _, name := range []string{"go.mod", "go.sum", "runtime/runtime.go", "runtime/window/window.go", "runtime/sound/sound.go"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			t.Error(err)
 		}
 	}
-	if tests, _ := filepath.Glob(filepath.Join(dir, "runtime", "*_test.go")); len(tests) != 0 {
-		t.Errorf("test files written: %v", tests)
+	for _, pattern := range []string{"*_test.go", "*/*_test.go"} {
+		if tests, _ := filepath.Glob(filepath.Join(dir, "runtime", pattern)); len(tests) != 0 {
+			t.Errorf("test files written: %v", tests)
+		}
 	}
 }
 

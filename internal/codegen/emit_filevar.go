@@ -86,7 +86,7 @@ func (g *CodeGenerator) recordRefs(line int, rec, typ string, depth int) []strin
 		if g.typeBlock(f.TypeName) != nil {
 			refs = append(refs, g.recordRefs(line, field, f.TypeName, depth+1)...)
 		} else {
-			refs = append(refs, g.varRef("&"+field, f.Length))
+			refs = append(refs, g.varRef("&"+field, g.mainLength(f.Length)))
 		}
 	}
 	return refs
@@ -102,7 +102,7 @@ func (g *CodeGenerator) declaredType(v ast.Expression) (typ string, length ast.E
 		return g.findDecl(mangleName(e.Name + e.TypeSuffix))
 	case *ast.FieldAccessExpression:
 		if f := g.recordField(e); f != nil {
-			return f.TypeName, f.Length
+			return f.TypeName, g.mainLength(f.Length)
 		}
 	}
 	return "", nil
@@ -136,6 +136,9 @@ func (g *CodeGenerator) findDecl(name string) (typ string, length ast.Expression
 				}
 			}
 		})
+	}
+	if length != nil && (g.procBody == nil || g.sharedVars[name] && !g.hidden(name)) {
+		length = g.mainLength(length)
 	}
 	return typ, length
 }

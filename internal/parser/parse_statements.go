@@ -411,6 +411,8 @@ func (p *Parser) parseStatement() ast.Statement {
 		return p.parseSingleExprStatement("MKDIR")
 	case lexer.TOKEN_RMDIR:
 		return p.parseSingleExprStatement("RMDIR")
+	case lexer.TOKEN_SHELL:
+		return p.parseShellStatement()
 	case lexer.TOKEN_NAME:
 		return p.parseNameStatement()
 	case lexer.TOKEN_TRON:

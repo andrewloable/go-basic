@@ -35,22 +35,22 @@ Annotated AST
     └─ Phase 4b: VM        internal/vm/        → Bytecode (stack-based VM)
 ```
 
-The primary backend is the **Go transpiler** (codegen). The bytecode VM is secondary.
+The primary backend is the **Go transpiler** (codegen). The bytecode VM is secondary: only
+the tests use it, and the CLI has no command for it.
 
 ## Codebase Map
 
 | Directory | Purpose | Key File(s) |
 |-----------|---------|-------------|
-| `cmd/basicc/` | CLI entry point | `main.go` — accepts `.bas`, runs pipeline |
+| `.` (root) | CLI entry point | `main.go` — runs the pipeline; `compile.go` — builds the executable |
 | `internal/lexer/` | Tokenizer | `lexer.go` (scanner), `token.go` (token types + keywords) |
-| `internal/parser/` | Recursive descent + Pratt parser | `parser.go` (~2500 lines) |
+| `internal/parser/` | Recursive descent + Pratt parser | `parser.go`, `parse_*.go` |
 | `internal/ast/` | AST node definitions | `ast.go` — all Statement/Expression types |
-| `internal/semantic/` | Type inference, symbol table | `analyzer.go` |
-| `internal/codegen/` | Go transpiler | `codegen.go` (~1700 lines) |
+| `internal/semantic/` | Type inference, symbol table | `resolver.go`, `symbols.go` |
+| `internal/codegen/` | Go transpiler | `codegen.go`, `emit_*.go` |
 | `internal/vm/` | Bytecode compiler + interpreter | `compiler.go`, `vm.go`, `opcodes.go` |
 | `runtime/` | Go runtime library | `math.go`, `strings.go`, `system.go`, `io.go`, `fileio.go`, `errors.go` |
-| `examples/` | Generated `.go` output files | 65 files from `.bas` sources |
-| `testdata/bas/` | Source `.bas` test files | 65 Turbo BASIC programs |
+| `examples/` | Turbo BASIC source programs, also used by the tests | `hello.bas`, `gorilla.bas` |
 
 ## Key Architectural Patterns
 
@@ -126,26 +126,20 @@ The most common codegen bug. Root cause: BASIC is loosely typed, Go is strict.
 
 Use `goTypeForIdent(name)` to determine a variable's Go type from its BASIC suffix.
 
-## Critical Known Issues
+## Known Limits
 
-These are documented in the bd task tracker. Consult before starting work:
-
-- **$-suffixed builtins as arrays** (`v2j.1`): CHR$, LEFT$, MID$ etc. emitted as array accesses
-- **No-arg builtins as variables** (`v2j.2`): INKEY$, DATE$, RND emitted as bare identifiers
-- **SUBs as closures** (`rn3.1`): causes declared-and-not-used + goto-over-declaration
-- **Type mismatches** (`27p.*`): float64/float32/int16 casting throughout codegen
-- **INPUT as DATA/READ** (`6is.1`): INPUT should use stdin, not dataPool
+See `docs/turbo-basic.md`, section 25. Update it when a limit changes.
 
 ## Testing
 
 ```bash
-go test ./...                              # all tests (10 packages)
-go build ./cmd/basicc/                     # build compiler
-./basicc testdata/bas/hello.bas            # transpile single file
-go build examples/hello.go                 # verify generated Go compiles
+go test ./...                              # all tests
+go build -o go-basic .                     # build the tool
+./go-basic transpile examples/hello.bas    # print the generated Go code
+./go-basic compile examples/hello.bas -o hello   # check that the generated code compiles
 ```
 
-Regression tests in `parser_test.go` cover 24 specific parser bugs (TestRegression* functions).
+Regression tests for parser bugs are the `TestRegression*` functions in `internal/parser/*_test.go`.
 
 ## Additional Resources
 

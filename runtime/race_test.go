@@ -14,10 +14,12 @@ import (
 func pretendWindow(t *testing.T) {
 	headless := GraphicsHeadless
 	GraphicsHeadless = false
+	RegisterWindow(func(int, int, int) error { return nil })
 	gfxWindowCreated.Store(true)
 	t.Cleanup(func() {
 		UninstallTextWriter()
 		GraphicsHeadless = headless
+		RegisterWindow(nil)
 		gfxWindowCreated.Store(false)
 		gfxTextMode.Store(false)
 		gfxActive.Store(false)

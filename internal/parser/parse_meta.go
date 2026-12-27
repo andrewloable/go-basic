@@ -83,6 +83,8 @@ func (p *Parser) parseMeta() {
 // branch line itself.
 func (p *Parser) skipMetaBranch(taken bool) {
 	top := &p.metaIfs[len(p.metaIfs)-1]
+	p.skipping = true
+	defer func() { p.skipping = false }()
 	depth := 0 // complete $IF blocks inside the skipped text
 	for ; !p.curTokenIs(lexer.TOKEN_EOF); p.nextToken() {
 		switch p.curToken.Type {

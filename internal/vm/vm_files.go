@@ -17,16 +17,21 @@ func (vm *VM) execConvert(t byte) error {
 	if (v.Type == ValString) != (t == '$') {
 		return vm.basicError(errTypeMismatch)
 	}
+	vm.push(convertNumber(v, t))
+	return nil
+}
+
+// convertNumber converts a number to the type t. It returns a string as it is.
+func convertNumber(v Value, t byte) Value {
 	switch t {
 	case '%':
-		v = IntVal(int64(runtime.ToInt16(v.asFloat())))
+		return IntVal(int64(runtime.ToInt16(v.asFloat())))
 	case '&':
-		v = IntVal(int64(runtime.ToInt32(v.asFloat())))
+		return IntVal(int64(runtime.ToInt32(v.asFloat())))
 	case '!', '#':
-		v = FloatVal(v.asFloat()) // a product of integers would overflow
+		return FloatVal(v.asFloat()) // a product of integers would overflow
 	}
-	vm.push(v)
-	return nil
+	return v
 }
 
 // parseValue converts a DATA item or an input field to a string or a number.

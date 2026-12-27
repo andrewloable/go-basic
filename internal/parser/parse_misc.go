@@ -654,6 +654,11 @@ func (p *Parser) parseOptionStatement() ast.Statement {
 	if p.curTokenIs(lexer.TOKEN_BASE) {
 		p.nextToken() // skip BASE
 		val, _ := strconv.Atoi(p.curToken.Literal)
+		if !p.curTokenIs(lexer.TOKEN_INTEGER) || val > 1 {
+			p.addError("OPTION BASE must be 0 or 1")
+			p.skipToEndOfLine()
+			return nil
+		}
 		p.nextToken()
 		return &ast.OptionBaseStatement{BasePos: pos, Value: val}
 	}
@@ -669,13 +674,15 @@ func (p *Parser) parseDefTypeStatement() ast.Statement {
 
 	var ranges []ast.LetterRange
 	for {
-		start := strings.ToUpper(p.curToken.Literal)[0]
-		p.nextToken()
+		start, ok := p.parseDefLetter(typeName)
 		end := start
-		if p.curTokenIs(lexer.TOKEN_MINUS) {
+		if ok && p.curTokenIs(lexer.TOKEN_MINUS) {
 			p.nextToken()
-			end = strings.ToUpper(p.curToken.Literal)[0]
-			p.nextToken()
+			end, ok = p.parseDefLetter(typeName)
+		}
+		if !ok {
+			p.skipToEndOfLine()
+			return nil
 		}
 		ranges = append(ranges, ast.LetterRange{Start: start, End: end})
 		if !p.curTokenIs(lexer.TOKEN_COMMA) {
@@ -685,6 +692,17 @@ func (p *Parser) parseDefTypeStatement() ast.Statement {
 	}
 
 	return &ast.DefTypeStatement{BasePos: pos, LetterRanges: ranges, Type: typeName}
+}
+
+// parseDefLetter reads one letter of DEFINT and the like.
+func (p *Parser) parseDefLetter(keyword string) (letter byte, ok bool) {
+	if !p.curTokenIs(lexer.TOKEN_IDENTIFIER) || len(p.curToken.Literal) != 1 {
+		p.addError("expected a letter in %s, got %s", keyword, lexer.TokenName(p.curToken.Type))
+		return 0, false
+	}
+	letter = strings.ToUpper(p.curToken.Literal)[0]
+	p.nextToken()
+	return letter, true
 }
 
 func (p *Parser) parseScopeStatement() ast.Statement {

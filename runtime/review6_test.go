@@ -6,8 +6,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/hajimehoshi/ebiten/v2"
 )
 
 // POINT and GET read the framebuffer while the text writer draws characters
@@ -33,8 +31,6 @@ func TestReadPixelsWhilePrinting(t *testing.T) {
 // mode, prints and draws. Run with -race; a deadlock ends in the test timeout.
 func TestWindowDrawsWhileProgramRuns(t *testing.T) {
 	pretendWindow(t)
-	window := &graphicsWindow{width: 640, height: 350}
-	img := ebiten.NewImage(640, 400) // does not open a window
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -45,9 +41,9 @@ func TestWindowDrawsWhileProgramRuns(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				window.Draw(img)
-				window.Layout(1, 1)
-				takeResize()
+				WindowPixels(640, 400)
+				IsTextMode()
+				WindowResize()
 			}
 		}
 	}()

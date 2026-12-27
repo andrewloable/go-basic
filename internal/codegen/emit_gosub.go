@@ -99,6 +99,9 @@ func endsFlow(stmt ast.Statement) bool {
 		t := strings.ToUpper(s.ExitType)
 		return t == "SUB" || t == "FUNCTION" || t == "DEF"
 	case *ast.IfStatement, *ast.SelectCaseStatement:
+		if containsExit(stmt, "IF") || containsExit(stmt, "SELECT") {
+			return false
+		}
 		// Without ELSE the last block is empty, so the flow can pass.
 		for _, block := range childBlocks(stmt) {
 			if !blockEndsFlow(block) {
@@ -360,27 +363,45 @@ func (g *CodeGenerator) reserveConsts(body []ast.Statement) {
 // closures can see them and no goto jumps over them.
 func (g *CodeGenerator) emitConsts(body []ast.Statement) {
 	g.gosubs.consts = make(map[string]bool)
+	g.eachConst(body, func(name, goT, val string) {
+		g.gosubs.consts[name] = true
+		g.declared[name] = true
+		g.hoistedTypes[name] = goT
+		g.writeLinef("var %s = %s // CONST", name, val)
+		g.writeLinef("_ = %s", name)
+	})
+}
+
+// eachConst calls emit for the constants of body, with the Go name, type and value.
+func (g *CodeGenerator) eachConst(body []ast.Statement, emit func(name, goT, val string)) {
+	seen := make(map[string]bool)
 	for _, stmt := range body {
 		walkStatement(stmt, func(s ast.Statement) {
 			c, ok := s.(*ast.ConstStatement)
-			if !ok {
+			if !ok || seen[mangleName(c.Name)] {
 				return
 			}
 			name, val := mangleName(c.Name), g.emitExpr(c.Value)
-			if g.gosubs.consts[name] {
-				return
-			}
-			g.gosubs.consts[name] = true
-			g.declared[name] = true
+			seen[name] = true
 			goT := g.constType(c)
-			g.hoistedTypes[name] = goT
-			if goT != "string" {
-				val = g.convertTo(goT, val, c.Value)
-			}
-			g.writeLinef("var %s = %s // CONST", name, val)
-			g.writeLinef("_ = %s", name)
+			emit(name, goT, g.convertTo(goT, val, c.Value))
 		})
 	}
+}
+
+// mainConsts returns the code that runs before the first statement of the main
+// program: a procedure can use its constants before the flow passes the CONST.
+func (g *CodeGenerator) mainConsts() string {
+	saved, savedIndent := g.buf, g.indent
+	defer func() { g.buf, g.indent = saved, savedIndent }()
+	g.buf, g.indent = bytes.Buffer{}, 1
+	g.eachConst(g.program.Statements, func(name, _, val string) {
+		g.writeLinef("%s = %s // CONST", name, val)
+	})
+	for i, length := range g.lengths {
+		g.writeLinef("%s = %s", lengthName(i), g.intExpr(length))
+	}
+	return g.buf.String()
 }
 
 // emitBody emits the statements of one Go function, preceded by the closures

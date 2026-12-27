@@ -539,13 +539,6 @@ func (vm *VM) Run() (err error) {
 			for _, arr := range vm.arrays {
 				arr.erase()
 			}
-			for idx := range vm.chunk.FixedLens {
-				if arr := vm.arrays[vm.chunk.Constants[idx].Str]; arr != nil {
-					for i := range arr.data {
-						arr.data[i] = vm.chunk.zeroValue(idx)
-					}
-				}
-			}
 
 		// ---------------------------------------------------------------
 		// Procedure variables

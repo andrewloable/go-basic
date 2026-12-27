@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/hajimehoshi/ebiten/v2"
 )
 
 // rowPixels returns the number of pixels of each color in a text row.
@@ -419,9 +417,18 @@ func TestBeep(t *testing.T) {
 }
 
 func TestHeadlessIsMute(t *testing.T) {
+	played := 0
+	RegisterSound(func([]byte, int) { played++ })
+	defer RegisterSound(nil)
 	playTone(440, 0.01)
-	if audioCtx != nil || lastPlayer != nil {
-		t.Error("playTone opened the audio device")
+	if played != 0 {
+		t.Error("playTone made a sound in headless mode")
+	}
+	GraphicsHeadless = false
+	defer func() { GraphicsHeadless = true }()
+	playTone(440, 0.01)
+	if played != 1 {
+		t.Errorf("%d tones, want 1", played)
 	}
 }
 
@@ -444,7 +451,7 @@ func TestBackspaceRemovesCharacter(t *testing.T) {
 
 func TestWindowErrorEndsProgram(t *testing.T) {
 	if os.Getenv("GOBASIC_TEST_WINDOW_ERROR") == "1" {
-		runGame = func(ebiten.Game) error { return errors.New("no display") }
+		RegisterWindow(func(int, int, int) error { return errors.New("no display") })
 		startGraphicsWindow(gfxStartRequest{width: 320, height: 200, mode: 13, ready: make(chan struct{})})
 		return
 	}

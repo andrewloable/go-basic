@@ -90,6 +90,7 @@ func (g *CodeGenerator) emitExpr(expr ast.Expression) string {
 	if expr == nil {
 		return "0"
 	}
+	defer g.orderScope(expr)()
 	switch e := expr.(type) {
 	case *ast.NumberLiteral:
 		return formatGoNumber(e)
@@ -179,9 +180,7 @@ func (g *CodeGenerator) emitIdentifier(id *ast.Identifier) string {
 	if g.paramsByRef[mangledName] {
 		return "(*" + mangledName + ")"
 	}
-	if !isUnsupportedIdent(fullName) {
-		g.use(mangledName, g.goTypeForIdent(id.Name+id.TypeSuffix))
-	}
+	g.use(mangledName, g.goTypeForIdent(id.Name+id.TypeSuffix))
 	return mangledName
 }
 
@@ -217,8 +216,8 @@ func (g *CodeGenerator) emitBinaryExpr(e *ast.BinaryExpr) string {
 	if goComparison(op) != "" {
 		return "rt.BoolInt(" + g.emitComparison(e) + ")"
 	}
-	left := g.emitExpr(e.Left)
-	right := g.emitExpr(e.Right)
+	left := g.operand(e.Left, g.emitExpr(e.Left))
+	right := g.operand(e.Right, g.emitExpr(e.Right))
 
 	switch op {
 	case "+", "-", "*":
@@ -276,7 +275,9 @@ func goComparison(op string) string {
 
 // emitComparison returns the comparison e as a Go bool, for example (A > B).
 func (g *CodeGenerator) emitComparison(e *ast.BinaryExpr) string {
-	left, right := g.promoteNumericPair(e.Left, e.Right, g.emitExpr(e.Left), g.emitExpr(e.Right))
+	defer g.orderScope(e)()
+	left, right := g.promoteNumericPair(e.Left, e.Right,
+		g.operand(e.Left, g.emitExpr(e.Left)), g.operand(e.Right, g.emitExpr(e.Right)))
 	return fmt.Sprintf("(%s %s %s)", left, goComparison(strings.ToUpper(e.Operator)), right)
 }
 
@@ -358,7 +359,7 @@ func (g *CodeGenerator) promoteNumericPair(
 // ---------------------------------------------------------------------------
 
 func (g *CodeGenerator) emitUnaryExpr(e *ast.UnaryExpr) string {
-	operand := g.emitExpr(e.Operand)
+	operand := g.operand(e.Operand, g.emitExpr(e.Operand))
 	op := strings.ToUpper(e.Operator)
 
 	switch op {
@@ -445,8 +446,13 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 		return g.emitBoundsCall(fc)
 	}
 	args := make([]string, 0, len(fc.Args))
+	isUser := g.isFuncName(fc.Name)
 	for _, a := range fc.Args {
-		args = append(args, g.emitExpr(a))
+		s := g.emitExpr(a)
+		if !isUser { // else see coerceCallArgs
+			s = g.operand(a, s)
+		}
+		args = append(args, s)
 	}
 
 	// castF64 wraps the emitted string for fc.Args[i] in float64(...) when the
@@ -528,6 +534,9 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 		if len(fc.Args) == 1 {
 			if rec := g.recordType(fc.Args[0]); rec != nil {
 				return "int(" + g.recordSize(fc.Pos().Line, rec.Name, 0) + ")"
+			}
+			if w := numericWidth(g.goTypeForExpr(fc.Args[0])); w >= 0 {
+				return []string{"int(2)", "int(4)", "int(4)", "int(8)"}[w]
 			}
 		}
 		return fmt.Sprintf("rt.Len(%s)", g.oneArg(args))
@@ -719,21 +728,10 @@ func (g *CodeGenerator) emitArrayAccess(aa *ast.ArrayAccess) string {
 	// Here we do a symbol-table lookup and, when the name is a function/sub,
 	// emit a proper Go function call instead of a slice index expression.
 	fullName := aa.Name + aa.TypeSuffix
-	isFunc := false
-	if g.table != nil {
+	isFunc := g.isFuncName(fullName)
+	if g.table != nil && !isFunc {
 		sym := g.table.Lookup(fullName)
-		if sym == nil {
-			sym = g.table.Lookup(aa.Name)
-		}
-		if sym != nil && (sym.Type == semantic.SymFunction || sym.Type == semantic.SymSub || sym.Type == semantic.SymDefFn) {
-			isFunc = true
-		}
-	}
-	if !isFunc {
-		upperName := strings.ToUpper(fullName)
-		if g.subFuncNames[upperName] || g.subFuncNames[strings.ToUpper(aa.Name)] {
-			isFunc = true
-		}
+		isFunc = sym != nil && (sym.Type == semantic.SymFunction || sym.Type == semantic.SymSub || sym.Type == semantic.SymDefFn)
 	}
 	if isFunc {
 		if declared, _ := g.function(fullName); declared != "" {
@@ -752,9 +750,9 @@ func (g *CodeGenerator) emitArrayAccess(aa *ast.ArrayAccess) string {
 	name := g.useArray(aa.Name+aa.TypeSuffix, len(aa.Indices))
 	if len(aa.Indices) == 0 {
 		// No indices — array passed by reference (e.g., as a SUB parameter)
-		return name
+		return g.arrayRef(name)
 	}
-	return name + g.indexCode(name, aa.Indices)
+	return g.arrayRef(name) + g.indexCode(name, aa.Indices)
 }
 
 // emitFnCallExpression emits a DEF FN function call.
@@ -845,12 +843,12 @@ func (g *CodeGenerator) coerceCallArgs(fc *ast.FunctionCall, args []string) (res
 		if params[i].IsArray {
 			if i < len(fc.Args) {
 				if id, ok := fc.Args[i].(*ast.Identifier); ok { // A instead of A()
-					result[i] = g.arrayName(id.Name + id.TypeSuffix)
+					result[i] = g.arrayRef(g.arrayName(id.Name + id.TypeSuffix))
 				}
 				if name := wholeArray(fc.Args[i]); name != "" {
 					g.checkArrayArg(fc.Args[i], name, params[i])
 					if length := g.fixedLength(fc.Args[i]); length != nil {
-						copies = append(copies, refCopy{index: i, arg: g.arrayName(name), array: true, fix: g.intExpr(length)})
+						copies = append(copies, refCopy{index: i, arg: g.arrayRef(g.arrayName(name)), array: true, fix: g.intExpr(length)})
 					}
 					lower := g.lowerArg(g.arrayName(name))
 					if g.isArrayRef(&params[i]) {
@@ -876,8 +874,8 @@ func (g *CodeGenerator) coerceCallArgs(fc *ast.FunctionCall, args []string) (res
 			if id, ok := fc.Args[i].(*ast.Identifier); ok && argType == paramType && g.paramsByRef[mangleName(id.Name+id.TypeSuffix)] && !g.isResultVar(id) {
 				result[i] = mangleName(id.Name + id.TypeSuffix) // already a pointer
 			} else if length := g.fixedLength(fc.Args[i]); argType == paramType && length != nil {
-				copies = append(copies, refCopy{index: i, arg: result[i], fix: g.intExpr(length)})
-				result[i] = fmt.Sprintf("r%d_", i)
+				c := refCopy{index: i, arg: result[i], argType: argType, param: paramType, fix: g.intExpr(length)}
+				copies, result[i] = addCopy(copies, c, fc.Args[i])
 			} else if argType == paramType {
 				result[i] = fmt.Sprintf("&%s", result[i])
 			} else if numericWidth(argType) >= 0 && numericWidth(paramType) >= 0 {
@@ -898,6 +896,10 @@ func (g *CodeGenerator) coerceCallArgs(fc *ast.FunctionCall, args []string) (res
 			continue
 		}
 
+		if byRef == nil || params[i].IsByVal {
+			// Another parameter stands for the variable itself.
+			result[i] = g.operand(fc.Args[i], result[i])
+		}
 		pw := numericWidth(paramType)
 		if pw < 0 {
 			continue // non-numeric parameter

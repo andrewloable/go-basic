@@ -39,38 +39,42 @@ func (c *Compiler) compileUsing(args []ast.Expression, line int) {
 	c.emit(OpBuiltin, int32(builtinUsing), line)
 }
 
-// declareFixed records the length of a STRING * n variable or array.
+// declareFixed records the length of a STRING * n variable or array. It is that at
+// the declaration: a procedure can have another constant with the same name. For a
+// variable of the main program the declaration in the main program counts.
 func (c *Compiler) declareFixed(idx int32, d ast.DimDecl) {
+	if _, known := c.chunk.FixedLens[idx]; known && c.proc != nil && !c.isLocal[idx] {
+		return
+	}
 	if d.StringLength != nil {
-		c.fixedLen[idx] = d.StringLength
+		c.setFixed(idx, d.StringLength, d.BasePos.Line)
 	}
 }
 
-// fixedLength returns the length of a STRING * n variable. It is a constant, and
-// is evaluated only here because its CONST must have been compiled.
-func (c *Compiler) fixedLength(idx int32, line int) (int, bool) {
-	expr, ok := c.fixedLen[idx]
+func (c *Compiler) setFixed(idx int32, length ast.Expression, line int) {
+	n, ok := c.constLength(length, line)
 	if !ok {
+		return
+	}
+	if c.chunk.FixedLens == nil {
+		c.chunk.FixedLens = make(map[int32]int)
+	}
+	c.chunk.FixedLens[idx] = n
+}
+
+// constLength evaluates the n of STRING * n.
+func (c *Compiler) constLength(length ast.Expression, line int) (int, bool) {
+	v, err := c.evalConstExpr("length&", length) // &: rounded
+	if err != nil {
+		c.addError("length of a STRING * n at line %d: %s", line, err)
 		return 0, false
 	}
-	n, known := c.chunk.FixedLens[idx]
-	if !known {
-		v, err := c.evalConstExpr("length&", expr) // &: rounded
-		if err != nil {
-			c.addError("length of a STRING * n at line %d: %s", line, err)
-		}
-		if c.chunk.FixedLens == nil {
-			c.chunk.FixedLens = make(map[int32]int)
-		}
-		n = int(v.asInt())
-		c.chunk.FixedLens[idx] = n
-	}
-	return n, true
+	return int(v.asInt()), true
 }
 
 // emitFix gives the string on the stack the length of the variable idx.
 func (c *Compiler) emitFix(idx int32, line int) {
-	if n, ok := c.fixedLength(idx, line); ok {
+	if n, ok := c.chunk.FixedLens[idx]; ok {
 		c.emit(OpPush, c.addConstant(IntVal(int64(n))), line)
 		c.emit(OpBuiltin, int32(builtinFix), line)
 	}
@@ -78,7 +82,7 @@ func (c *Compiler) emitFix(idx int32, line int) {
 
 // emitFixArray fills the elements of the array idx with blanks after its DIM.
 func (c *Compiler) emitFixArray(idx int32, line int) {
-	if n, ok := c.fixedLength(idx, line); ok {
+	if n, ok := c.chunk.FixedLens[idx]; ok {
 		c.emit(OpPushArray, idx, line)
 		c.emit(OpPush, c.addConstant(IntVal(int64(n))), line)
 		c.emit(OpBuiltin, int32(builtinFixArray), line)
@@ -117,7 +121,9 @@ func (vm *VM) execTextBuiltin(id BuiltinID) error {
 	case builtinFixArray:
 		n := int(vm.pop().asInt())
 		last := len(vm.arrayArgs) - 1
-		data := vm.arrayArgs[last].data
+		arr := vm.arrayArgs[last]
+		arr.fixed = n
+		data := arr.data
 		vm.arrayArgs = vm.arrayArgs[:last]
 		for i := range data {
 			data[i] = StringVal(runtime.FixStr(data[i].Str, n))

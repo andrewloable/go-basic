@@ -1,7 +1,6 @@
 package codegen
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/loabletech/go-basic/internal/ast"
@@ -16,12 +15,10 @@ import (
 // such a parameter, is a pointer in Go:
 //
 //	func S(B_ref *[]float32) {
-//		B, B_old := *B_ref, *B_ref
-//		defer func() { if !rt.SameArray(B, B_old) { *B_ref = B } }()
+//		(*B_ref) = make([]float32, 10)
 //
-// Limit: a replaced array reaches the caller when the procedure returns. Until
-// then, another name of the same array (SHARED, or a second parameter) and an
-// ON ERROR handler of the main program still see the old one.
+// arrayRef returns the code for such an array. So all names of one array see a
+// REDIM at once.
 // ---------------------------------------------------------------------------
 
 // arrayParam describes an array parameter of a SUB, FUNCTION or DEF FN.
@@ -119,7 +116,7 @@ func (g *CodeGenerator) collectArrayParams(program *ast.Program) {
 			g.arrayArgs(n, func(name string, p *ast.Parameter) {
 				from := own(s, g.arrayName(name))
 				if from == nil {
-					from = g.passedArray(name, s.body)
+					from = g.passedArray(name, s.params, s.body)
 				}
 				passings = append(passings, passing{from, g.arrayParams[p]})
 			})
@@ -172,8 +169,9 @@ func (g *CodeGenerator) arrayArgs(n any, visit func(name string, p *ast.Paramete
 
 // passedArray describes the array with the BASIC name that a procedure or the
 // main program with this body passes on. It is not a parameter.
-func (g *CodeGenerator) passedArray(name string, body []ast.Statement) *arrayParam {
+func (g *CodeGenerator) passedArray(name string, params []ast.Parameter, body []ast.Statement) *arrayParam {
 	a, goName := &arrayParam{}, g.arrayName(name)
+	consts := g.constsIn(params, body)
 	for _, stmts := range [][]ast.Statement{body, g.program.Statements} {
 		walkNodes(stmts, func(n any) bool {
 			var decls []ast.DimDecl
@@ -193,7 +191,7 @@ func (g *CodeGenerator) passedArray(name string, body []ast.Statement) *arrayPar
 				a.dims = len(d.Dimensions)
 				a.dynamic = a.dynamic || redim || d.IsDynamic
 				for _, r := range d.Dimensions {
-					a.dynamic = a.dynamic || !g.isConstBound(r.Lower) || !g.isConstBound(r.Upper)
+					a.dynamic = a.dynamic || !isConstBound(r.Lower, consts) || !isConstBound(r.Upper, consts)
 				}
 			}
 			return !isProcedure(n)
@@ -201,31 +199,10 @@ func (g *CodeGenerator) passedArray(name string, body []ast.Statement) *arrayPar
 		if a.dims > 0 {
 			return a
 		}
+		consts = g.constsIn(nil, nil)
 	}
 	if u := g.arrays[mangleName(name)]; u != nil {
 		a.dims = u.dims
 	}
 	return a
-}
-
-// arrayRefCode returns the start of a procedure with these parameters: the
-// local copies of the array pointers, and their write-back. An array that was
-// not replaced is not written back: the procedure may have replaced it under
-// its SHARED name.
-func (g *CodeGenerator) arrayRefCode(params []ast.Parameter) string {
-	var out strings.Builder
-	for i := range params {
-		if !g.isArrayRef(&params[i]) {
-			continue
-		}
-		name := g.arrayName(params[i].Name)
-		fmt.Fprintf(&out, "\t%s, %s_old := *%s_ref, *%s_ref\n", name, name, name, name)
-		lower := ""
-		if g.passBounds {
-			fmt.Fprintf(&out, "\t%s_lower := *%s_lower_ref\n", name, name)
-			lower = fmt.Sprintf("; *%s_lower_ref = %s_lower", name, name)
-		}
-		fmt.Fprintf(&out, "\tdefer func() { if !rt.SameArray(%s, %s_old) { *%s_ref = %s%s } }()\n", name, name, name, name, lower)
-	}
-	return out.String()
 }

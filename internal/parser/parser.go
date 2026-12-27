@@ -101,6 +101,9 @@ type Parser struct {
 
 	defaultSuffix map[ast.Position]bool // names that lose their suffix, see names.go
 	injected      []lexer.Token         // tokens to read before the next one of l
+
+	ownNames map[string]bool // see scanOwnNames
+	skipping bool            // in a $IF branch that is not compiled
 }
 
 // New creates a new Parser for the given lexer.
@@ -118,6 +121,7 @@ func New(l *lexer.Lexer) *Parser {
 	p := &Parser{l: l, spelling: make(map[string]string), namedConsts: make(map[string]int64)}
 	p.recs = scanRecords(*l)
 	p.defaultSuffix = scanDefaultSuffixes(*l)
+	p.ownNames = scanOwnNames(*l)
 	// Prime the two-token window: call nextToken twice so both curToken and
 	// peekToken hold real tokens before ParseProgram starts.
 	p.nextToken()
@@ -187,10 +191,14 @@ func (p *Parser) ParseProgram() *ast.Program {
 // proportional to the window size (two tokens), not the input size.
 func (p *Parser) nextToken() {
 	p.curToken, p.curRaw = p.peekToken, p.peekRaw
+	p.checkComment()
 	if len(p.injected) > 0 {
 		p.peekToken, p.injected = p.injected[0], p.injected[1:]
 	} else {
 		p.peekToken = p.l.NextToken()
+	}
+	if p.isOwnName(p.peekToken) {
+		p.peekToken.Type = lexer.TOKEN_IDENTIFIER
 	}
 	p.peekRaw = p.peekToken.Literal
 	if t := p.peekToken.Type; t == lexer.TOKEN_IDENTIFIER || t == lexer.TOKEN_LABEL {

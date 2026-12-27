@@ -1,6 +1,6 @@
 # Turbo BASIC Language Reference
 
-A comprehensive reference for Turbo BASIC (Borland, 1987) — a native-code compiler for MS-DOS, approximately 90% compatible with GW-BASIC/BASICA, and the predecessor to PowerBASIC. This document covers all commands, functions, statements, and language features.
+A comprehensive reference for Turbo BASIC (Borland, 1987) — a native-code compiler for MS-DOS, approximately 90% compatible with GW-BASIC/BASICA, and the predecessor to PowerBASIC. This document describes the language as it was on DOS. go-basic does not support all of it: see [Limits of go-basic](#25-limits-of-go-basic).
 
 ---
 
@@ -30,6 +30,7 @@ A comprehensive reference for Turbo BASIC (Borland, 1987) — a native-code comp
 22. [Metacommands (Compiler Directives)](#22-metacommands-compiler-directives)
 23. [Turbo BASIC Extensions vs. GW-BASIC](#23-turbo-basic-extensions-vs-gw-basic)
 24. [Common Error Codes](#24-common-error-codes)
+25. [Limits of go-basic](#25-limits-of-go-basic)
 
 ---
 
@@ -338,6 +339,9 @@ RETURN
 EXIT FOR        ' exit FOR loop
 EXIT DO         ' exit DO loop
 EXIT WHILE      ' exit WHILE loop
+EXIT LOOP       ' exit the innermost DO or WHILE loop
+EXIT SELECT     ' exit SELECT CASE block
+EXIT IF         ' exit IF block (not a single-line IF)
 EXIT SUB        ' exit subroutine
 EXIT FUNCTION   ' exit function
 EXIT DEF        ' exit DEF FN
@@ -443,8 +447,10 @@ Required when calling a SUB or FUNCTION before its definition.
 | `COS(x)`     | Cosine (x in radians) |
 | `TAN(x)`     | Tangent (x in radians) |
 | `ATN(x)`     | Arctangent (returns radians) |
-| `RND`        | Random number 0 ≤ n < 1 |
+| `RND[(x)]`   | Random number 0 ≤ n < 1. `x = 0`: the last number again; `x < 0`: start the sequence of `x` |
 | `RANDOMIZE [seed]` | Seed the random number generator (statement) |
+
+go-basic uses the generator of QBasic: without `RANDOMIZE` every run gives the same numbers, starting with `.7055475`. `RANDOMIZE n` as the first use gives the same sequence in every run; a second `RANDOMIZE n` in the same run does not restart it. `RANDOMIZE` without a seed uses `TIMER`.
 
 ---
 
@@ -1087,6 +1093,8 @@ SYSTEM                                      ' exit program, return to DOS
 
 Metacommands begin with `$` and are processed at compile time (not at runtime). They may appear as comments or as standalone lines.
 
+**In go-basic:** `$INCLUDE` is not supported. The condition of `$IF` can use named constants (`%Version`), not variables.
+
 | Metacommand | Description |
 |-------------|-------------|
 | `$DYNAMIC`  | Make subsequent arrays dynamic (heap-allocated) |
@@ -1105,9 +1113,10 @@ Metacommands begin with `$` and are processed at compile time (not at runtime). 
 | `$EVENT OFF` | Disable background event checking |
 
 ```basic
-$INCLUDE "mylib.bas"
+$INCLUDE "mylib.bas"   ' not supported by go-basic
 
-$IF Version > 1
+%Version = 2           ' named constant
+$IF %Version > 1
     PRINT "Extended version"
 $ELSE
     PRINT "Basic version"
@@ -1203,6 +1212,101 @@ The following features were **added** by Turbo BASIC beyond standard GW-BASIC / 
 | 71 | Disk not ready |
 | 72 | Disk media error |
 | 76 | Path not found |
+
+---
+
+## 25. Limits of go-basic
+
+This section is about programs made with `go-basic compile` or `go-basic transpile`. The bytecode VM has its own list at the end.
+
+`compile` needs the Go toolchain. `transpile` does not, but the Go code that it writes does.
+
+### Statements and functions that are not supported
+
+These stop `compile` with an error:
+
+| Group | Not supported |
+|-------|---------------|
+| Other programs and files | `RUN`, `CHAIN`, `SHELL` without a command, `$INCLUDE` (also as `'$INCLUDE: 'file'`), `FILES`, `DIR$` |
+| Events | `ON KEY`, `ON TIMER`, `ON COM`, `ON PEN`, `ON PLAY`, `ON STRIG`, `KEY(n) ON`, `TIMER ON`, `PEN ON` and the other statements that switch a trap on or off |
+| Keyboard and screen | `KEY`, `INSTAT`, the function `SCREEN(row, col)` |
+| Memory and hardware | `BLOAD`, `BSAVE`, `VARPTR`, `VARSEG`, `VARPTR$`, `INP`, `OUT`, `WAIT`, `IOCTL`, `IOCTL$`, `MEMSET`, `ENDMEM`, `CALL ABSOLUTE`, `CALL INTERRUPT` |
+| Other | `SHIFT`, `ROTATE`, `MTIMER`, `ERDEV`, `ERDEV$`, the statement `ENVIRON`, `ENVIRON$(n)` with a number, `PAINT` with a pattern, the function `PLAY(n)`, `RETURN label` |
+
+A program can use the name of an unsupported function, such as `DIR$` or `INP`, for an array or a `FUNCTION` of its own.
+
+`EXIT` outside of the block that it names is an error too.
+
+### Accepted, but with no or another effect
+
+| Statement | What happens |
+|-----------|--------------|
+| `SHELL command` | Runs the command in the shell of the operating system. Its exit code is ignored |
+| `POKE`, `DEF SEG` | Nothing |
+| `PEEK`, `PEN`, `STICK`, `STRIG` | Return 0 |
+| `DATE$ = ...`, `TIME$ = ...` | The clock does not change |
+| `WIDTH`, `TRON`, `TROFF` | Nothing |
+| `$COM`, `$SOUND`, `$STACK`, `$SEGMENT`, `$INLINE`, `$EVENT` | Ignored |
+| `LPRINT` | Prints to the screen |
+| `GET$ n, var$` | Read as the file statement `GET`: error 52 at run time |
+| `PLAY "MB..."` | The program waits until the music ends, as with `MF` |
+| `SCREEN 3`, `SCREEN 4` | No graphics |
+| `SCREEN mode, ...` | The arguments after the mode are ignored; there are no pages |
+| `STOP` | Ends the program |
+
+### Procedures and arrays
+
+- A parameter that the procedure only reads is passed by value. It does not see a change of the same variable through `SHARED` or through another parameter:
+
+  ```basic
+  N = 1
+  CALL S(N)
+  SUB S(A)
+      SHARED N
+      N = 5
+      PRINT A      ' prints 1; with a parameter by reference it would be 5
+  END SUB
+  ```
+
+- An argument of another numeric type than its parameter is copied, and written back when the procedure returns. (QuickBASIC does not accept such a call.) If the procedure changes the parameter and also the variable under its `SHARED` name, the value of the parameter wins:
+
+  ```basic
+  G% = 1
+  CALL S(G%)
+  PRINT G%         ' prints 2; as one variable it would be 12
+  SUB S(X)         ' X is SINGLE
+      SHARED G%
+      X = X + 1
+      G% = G% + 10
+  END SUB
+  ```
+
+- A `SUB` cannot take a 1-D array in one call and a 2-D array in another: the Go compiler reports an error.
+- A field of a `TYPE` cannot be an array.
+- Recursion without end stops the program with "Error 7: Out of memory" after about a million calls. `ON ERROR` cannot trap it, and data that was not yet written to an open file is lost.
+
+### Jumps
+
+`GOTO`, `GOSUB`, `ON ERROR GOTO` and `RESUME` cannot jump to a label inside a block (`IF`, `FOR` and so on) from outside the block. This is a compile error.
+
+### Files
+
+`PUT` of a variable-length string to a `RANDOM` file writes only the bytes of the string. QuickBASIC writes a 2-byte length first.
+
+### Bytecode VM
+
+The VM (`internal/vm`) is used only by the tests; the command line cannot start it. It differs from the compiled programs:
+
+| Feature | In the VM |
+|---------|-----------|
+| `ON ERROR`, `ERROR`, `RESUME` | Compile error |
+| `GET`, `PUT`, `FIELD`, `LSET`, `RSET` | Compile error; sequential files work |
+| `KILL`, `NAME`, `CHDIR`, `MKDIR`, `RMDIR` | Compile error |
+| `PSET`, `LINE`, `CIRCLE`, `PAINT`, `DRAW`, `VIEW`, `WINDOW`, `PMAP` | Compile error |
+| `SCREEN`, `CLS`, `LOCATE`, `COLOR`, `PALETTE` | No effect |
+| `BEEP`, `SOUND`, `PLAY` | No effect |
+| `SINGLE` values | Calculated and printed as `DOUBLE`: `1 / 3` prints `.3333333333333333` |
+| An argument of another numeric type than its parameter | Not copied: a change under the `SHARED` name is seen at once |
 
 ---
 

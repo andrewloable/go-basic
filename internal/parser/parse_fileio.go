@@ -43,6 +43,7 @@ func (p *Parser) parseOnStatement() ast.Statement {
 		if p.curTokenIs(lexer.TOKEN_GOSUB) {
 			p.nextToken()
 			target := p.parseJumpTarget()
+			p.addErrorAt(pos, "ON %s is not supported", eventType)
 			return &ast.OnEventGosubStatement{
 				BasePos: pos, EventType: eventType, EventParam: eventParam, Target: target,
 			}

@@ -15,7 +15,7 @@ func TestBehaviourVMFix(t *testing.T) {
 		{name: "ubound_only_use", want: "10 0", src: "PRINT UBOUND(A); LBOUND(A)\n"},
 		{name: "erase_before_use", want: "0 5", src: "ERASE A\nPRINT A(3)\nA(3) = 5\nPRINT A(3)\n"},
 		{name: "erase_static_keeps_bounds", want: "2 4 0 []", src: "CONST N = 2\nDIM A(N TO N * 2), S$(3)\nA(3) = 5\nS$(1) = \"x\"\nERASE A, S$\nPRINT LBOUND(A); UBOUND(A); A(3); \"[\"; S$(1); \"]\"\n"},
-		{name: "erase_records", want: "0 [] 7", src: "TYPE T\nX AS INTEGER\nS AS STRING * 3\nEND TYPE\nDIM P(3) AS T\nP(1).X = 4\nP(1).S = \"abc\"\nERASE P\nPRINT P(1).X; \"[\"; RTRIM$(P(1).S); \"]\";\nP(1).X = 7\nPRINT P(1).X\n"},
+		{name: "erase_records", exact: true, want: " 0 [   ] 7 \n", src: "TYPE T\nX AS INTEGER\nS AS STRING * 3\nEND TYPE\nDIM P(3) AS T\nP(1).X = 4\nP(1).S = \"abc\"\nERASE P\nPRINT P(1).X; \"[\"; P(1).S; \"]\";\nP(1).X = 7\nPRINT P(1).X\n"},
 		{name: "clear_arrays", want: "0 [] 0 6", src: "DIM A(3), S$(2)\nREDIM D(4)\nA(1) = 5\nS$(1) = \"x\"\nD(1) = 4\nCLEAR\nPRINT A(1); \"[\"; S$(1); \"]\"\nREDIM D(6)\nPRINT D(1); UBOUND(D)\n"},
 		{name: "round_operands", want: "2 4 1 3", src: "X = 2.6\nY = 3.7\nPRINT 7 \\ X; Y AND 7; 7 MOD X; NOT -Y\n"},
 		{name: "large_integers", want: "-1 -1 -1 -1", src: "A& = 2000000000\nB& = -2000000000\nPRINT A& * A& * A& > 7D+27; A& * A& * B& < -7D+27; A& * A& * 2 + A& * A& * 2 > 1D+19; B& * A& * 2 - A& * A& * 2 < -1D+19\n"},

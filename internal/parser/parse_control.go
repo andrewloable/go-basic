@@ -141,6 +141,9 @@ func (p *Parser) parseForStatement() ast.Statement {
 	}
 
 	counter := p.parseIdentifierAsIdent()
+	if _, _, isField := p.splitRecord(counter.Name); isField {
+		p.addErrorAt(counter.BasePos, "the variable of FOR cannot be a field of a TYPE")
+	}
 	if !p.curTokenIs(lexer.TOKEN_EQ) {
 		p.addError("expected = after FOR variable")
 		p.skipToEndOfLine()
@@ -392,6 +395,12 @@ func (p *Parser) parseExitStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip EXIT
 	exitType := strings.ToUpper(p.curToken.Literal)
+	if _, ok := exitBlocks[exitType]; !ok {
+		p.addErrorAt(pos, "expected FOR, DO, WHILE, LOOP, SELECT, IF, SUB, FUNCTION or DEF after EXIT")
+		p.skipToEndOfLine()
+		return nil
+	}
+	p.checkExit(pos, exitType)
 	p.nextToken()
 	return &ast.ExitStatement{BasePos: pos, ExitType: exitType}
 }

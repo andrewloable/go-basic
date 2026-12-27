@@ -55,7 +55,7 @@ func (c *Compiler) declareFieldType(idx int32, record, field string) {
 			continue
 		}
 		if f.Length != nil {
-			c.fixedLen[idx] = f.Length
+			c.setFixed(idx, f.Length, 0) // a literal, see collectTypes
 		}
 		t = asTypes[strings.ToUpper(f.TypeName)]
 		if t == 0 && name != field {
@@ -120,7 +120,7 @@ func (c *Compiler) isStringTarget(target ast.Expression) bool {
 	case *ast.Identifier:
 		return c.typeOf(c.getVarIndex(t.Name+t.TypeSuffix)) == '$'
 	case *ast.ArrayAccess:
-		return c.typeOf(c.getVarIndex(t.Name+t.TypeSuffix)) == '$'
+		return c.typeOf(c.getArrayIndex(t.Name+t.TypeSuffix)) == '$'
 	case *ast.FieldAccessExpression:
 		if ref, ok := c.fieldRef(t); ok {
 			return c.typeOf(ref.idx) == '$'

@@ -2,7 +2,6 @@ package codegen
 
 import (
 	"fmt"
-	"slices"
 	"strconv"
 
 	"github.com/loabletech/go-basic/internal/ast"
@@ -166,46 +165,33 @@ func (g *CodeGenerator) emitColor(s *ast.ColorStatement) {
 // Graphics GET / PUT (sprite capture and blit)
 // ---------------------------------------------------------------------------
 
-// unusedZero reports whether the elements of the array with the Go name that
-// have a subscript 0 do not exist in BASIC: OPTION BASE 1 without a lower bound.
-func (g *CodeGenerator) unusedZero(name string) bool {
-	b := g.boundsOf(name)
-	return g.optionBase() == 1 && !b.hasLower() && !slices.Contains(b.explicit, true)
-}
-
-// spriteWhole emits a whole array with one dimension for spriteArray.
-func (g *CodeGenerator) spriteWhole(name, elem string, pointer bool) string {
-	switch {
-	case g.unusedZero(name) && pointer:
-		return fmt.Sprintf("func() *[]%s { a_ := %s[1:]; return &a_ }()", elem, name)
-	case g.unusedZero(name):
-		return name + "[1:]"
-	case pointer:
-		return "&" + name
-	}
-	return name + "[:]"
-}
-
 // spriteArray emits the array operand of GET (a pointer to a slice) or PUT (a
 // slice). A(n) is the part of the array that starts at element n. For an array
 // with two or more dimensions see spriteMulti.
 func (g *CodeGenerator) spriteArray(e ast.Expression, pointer bool) string {
 	switch e := e.(type) {
 	case *ast.Identifier:
-		name := g.useArray(e.Name+e.TypeSuffix, 1)
-		return g.spriteWhole(name, g.arrayElemType(e.Name+e.TypeSuffix), pointer)
+		return spriteWhole(g.arrayRef(g.useArray(e.Name+e.TypeSuffix, 1)), pointer)
 	case *ast.ArrayAccess:
 		name := g.useArray(e.Name+e.TypeSuffix, len(e.Indices))
 		if len(e.Indices) == 1 {
-			part := fmt.Sprintf("%s[int(%s)%s:]", name, g.wholeNumber(e.Indices[0], g.emitExpr(e.Indices[0])), g.boundsOf(name).offset(0, "-"))
+			part := fmt.Sprintf("%s[%s:]", g.arrayRef(name), g.dimIndex(g.boundsOf(name), 0, e.Indices[0]))
 			if pointer {
 				return fmt.Sprintf("func() *[]%s { a_ := %s; return &a_ }()", g.arrayElemType(e.Name+e.TypeSuffix), part)
 			}
 			return part
 		}
-		return g.spriteWhole(name, g.arrayElemType(e.Name+e.TypeSuffix), pointer)
+		return spriteWhole(g.arrayRef(name), pointer)
 	}
 	return g.emitExpr(e)
+}
+
+// spriteWhole returns the whole array ref with one dimension for spriteArray.
+func spriteWhole(ref string, pointer bool) string {
+	if pointer {
+		return "&" + ref
+	}
+	return ref + "[:]"
 }
 
 // spriteMulti returns what GET and PUT need for an array with two or more
@@ -226,17 +212,10 @@ func (g *CodeGenerator) spriteMulti(e ast.Expression) (elem, array, index string
 	if g.arrayDimsOf(array) < 2 {
 		return "", "", "", false
 	}
-	first := ""
-	if g.unusedZero(array) {
-		first = "-1"
-	}
 	for d, idx := range indices {
-		index += ", " + g.bitOperand(idx, g.emitExpr(idx)) + g.boundsOf(array).offset(d, "-") + first
+		index += ", " + g.bitOperand(idx, g.emitExpr(idx)) + g.boundsOf(array).offset(d, "-")
 	}
-	if first != "" {
-		return g.arrayElemType(name), "rt.SpriteFromOne(" + array + ")", index, true
-	}
-	return g.arrayElemType(name), array, index, true
+	return g.arrayElemType(name), g.arrayRef(array), index, true
 }
 
 // emitPalette emits PALETTE and PALETTE USING.

@@ -241,15 +241,15 @@ PRINT x`
 }
 
 func TestCompileExitSub(t *testing.T) {
-	// EXIT SUB emits OpRet; test via GOSUB
-	src := `GOSUB earlyExit
+	// EXIT SUB emits OpRet
+	src := `CALL EarlyExit
 PRINT "done"
 END
-earlyExit:
+SUB EarlyExit
 PRINT "before"
 EXIT SUB
 PRINT "unreachable"
-RETURN`
+END SUB`
 	output := compileAndRun(t, src)
 	if !strings.Contains(output, "before") {
 		t.Fatalf("expected 'before', got %q", output)

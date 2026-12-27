@@ -149,6 +149,9 @@ func (r *Resolver) Resolve() (*SymbolTable, []string) {
 		}
 	}
 
+	// ---- Types, subscripts and clashing names: see check.go ----
+	r.Errors = append(r.Errors, check(r.Program, r.Table, r.Errors)...)
+
 	return r.Table, r.Errors
 }
 
@@ -450,6 +453,8 @@ func (r *Resolver) resolveStatement(stmt ast.Statement) {
 		r.resolveExpressionIfNotNil(s.Value)
 	case *ast.KillStatement:
 		r.resolveExpressionIfNotNil(s.Filename)
+	case *ast.ShellStatement:
+		r.resolveExpressionIfNotNil(s.Command)
 	case *ast.NameStatement:
 		r.resolveExpressionIfNotNil(s.OldName)
 		r.resolveExpressionIfNotNil(s.NewName)

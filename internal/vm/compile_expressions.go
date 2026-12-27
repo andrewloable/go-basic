@@ -383,6 +383,10 @@ func (c *Compiler) compileFunctionCall(fc *ast.FunctionCall) {
 
 	// Check if this is a built-in function.
 	if id, ok := builtinMap[name]; ok {
+		if id == BuiltinLen && len(fc.Args) == 1 && c.recordOf(fc.Args[0]) != "" {
+			c.compileRecordLen(c.recordOf(fc.Args[0]), line)
+			return
+		}
 		c.compileBuiltin(id, name, fc.Args, line)
 		return
 	}
@@ -436,9 +440,9 @@ func (c *Compiler) compileBounds(name string, args []ast.Expression, line int) {
 func (c *Compiler) boundsArray(arg ast.Expression) int32 {
 	switch a := arg.(type) {
 	case *ast.Identifier:
-		return c.getVarIndex(a.Name + a.TypeSuffix)
+		return c.getArrayIndex(a.Name + a.TypeSuffix)
 	case *ast.ArrayAccess:
-		return c.getVarIndex(a.Name + a.TypeSuffix)
+		return c.getArrayIndex(a.Name + a.TypeSuffix)
 	}
 	return -1
 }
@@ -468,7 +472,7 @@ func (c *Compiler) compileArrayAccess(aa *ast.ArrayAccess) {
 		return
 	}
 
-	nameIdx := c.getVarIndex(name)
+	nameIdx := c.getArrayIndex(name)
 	for _, idx := range aa.Indices {
 		c.compileExpression(idx)
 	}

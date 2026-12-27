@@ -82,10 +82,10 @@ func (g *CodeGenerator) emitMultiDimArray(name string, d ast.DimDecl) {
 	if g.declared[name] {
 		assign = "="
 	}
-	g.writeLinef("%s %s make(%s, int(%s)+1%s)", name, assign, outerType, uppers[0], bounds.offset(0, "-"))
 	g.declared[name] = true
 	g.arrayDims[name] = ndim
-
+	name = g.arrayRef(name)
+	g.writeLinef("%s %s make(%s, int(%s)+1%s)", name, assign, outerType, uppers[0], bounds.offset(0, "-"))
 	// Now emit the nested initialization loops.
 	// For 2D (dims=[d0, d1]):
 	//   for i_ := range A { A[i_] = make([]float32, int(d1)+1) }
@@ -142,7 +142,7 @@ func (g *CodeGenerator) emitRedim(s *ast.RedimStatement) {
 		if len(d.Dimensions) == 1 {
 			goT := g.declElemType(d)
 			uppers, done := g.dimUppers(name, d)
-			g.writeLinef("%s = make([]%s, int(%s)+1%s) // REDIM", name, goT, uppers[0], g.boundsOf(name).offset(0, "-"))
+			g.writeLinef("%s = make([]%s, int(%s)+1%s) // REDIM", g.arrayRef(name), goT, uppers[0], g.boundsOf(name).offset(0, "-"))
 			done()
 			g.arrayDims[name] = 1
 		} else if len(d.Dimensions) > 1 {
@@ -248,7 +248,7 @@ func (g *CodeGenerator) emitInputFromStdin(s *ast.ReadStatement) {
 		if aa, ok := v.(*ast.ArrayAccess); ok {
 			// Only the type is needed. The index may depend on a variable
 			// that this statement reads: INPUT I, A(I).
-			args = append(args, g.arrayName(aa.Name+aa.TypeSuffix))
+			args = append(args, g.arrayRef(g.arrayName(aa.Name+aa.TypeSuffix)))
 		} else if fa, ok := v.(*ast.FieldAccessExpression); ok {
 			args = append(args, zeroOf(g.goTypeForExpr(fa))) // also INPUT I, R(I).N
 		} else {
@@ -309,7 +309,6 @@ func (g *CodeGenerator) emitSubDecl(s *ast.SubDeclaration) {
 	params := g.emitParams(s.Params, byRef)
 	start := g.funcBuf.Len()
 	g.funcWriteLinef(0, "func %s(%s) {", name, params)
-	g.funcBuf.WriteString(g.arrayRefCode(s.Params))
 	// Save and restore state — including the declared map so SUBs get their own scope.
 	origBuf := g.buf
 	origIndent := g.indent
@@ -390,7 +389,6 @@ func (g *CodeGenerator) emitFuncDecl(s *ast.FunctionDeclaration) {
 	start := g.funcBuf.Len()
 	g.funcWriteLinef(0, "func %s(%s) %s {", name, params, retType)
 	g.funcWriteLinef(1, "var %s %s", retVar, retType)
-	g.funcBuf.WriteString(g.arrayRefCode(s.Params))
 
 	// Save and restore state — including the declared map so FUNCTIONs get their own scope.
 	origBuf := g.buf
@@ -466,7 +464,6 @@ func (g *CodeGenerator) emitDefFn(s *ast.DefFnDeclaration) {
 		defer g.setResultVar(s.Name, retVar, retType)()
 		g.funcWriteLinef(1, "var %s %s", retVar, retType)
 	}
-	g.funcBuf.WriteString(g.arrayRefCode(s.Params))
 
 	origBuf := g.buf
 	origIndent := g.indent
@@ -537,7 +534,7 @@ func (g *CodeGenerator) emitParams(params []ast.Parameter, byRef map[string]bool
 		}
 		parts = append(parts, fmt.Sprintf("%s%s %s", name, ref, goT))
 		if p.IsArray && g.passBounds {
-			parts = append(parts, fmt.Sprintf("%s_lower%s %s[%d]int", name, ref, ptr, g.paramDims(&params[i])))
+			parts = append(parts, fmt.Sprintf("%s_lower %s[%d]int", name, ptr, g.paramDims(&params[i])))
 		}
 	}
 	return strings.Join(parts, ", ")

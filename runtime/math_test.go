@@ -475,13 +475,31 @@ func TestRandomize(t *testing.T) {
 	}
 }
 
-func TestRandomizeZeroUsesTime(t *testing.T) {
-	// We can only verify it does not panic and produces valid values.
+// Known values of QBasic.
+func TestRndSequence(t *testing.T) {
 	r := NewRNG()
-	r.Randomize(0)
-	v := r.Rnd(1)
-	if v < 0 || v >= 1 {
-		t.Errorf("after Randomize(0), Rnd(1) = %g out of range", v)
+	for i, want := range []float64{.7055475, .533424, .5795186, .2895625} {
+		if got := r.Rnd(1); math.Abs(got-want) > 1e-7 {
+			t.Errorf("value %d: %g, want %g", i, got, want)
+		}
+	}
+	if got := NewRNG().Rnd(-1); math.Abs(got-.224007) > 1e-7 {
+		t.Errorf("Rnd(-1) = %g, want .224007", got)
+	}
+}
+
+// RANDOMIZE keeps the low 8 bits of the state.
+func TestRandomizeDoesNotRestart(t *testing.T) {
+	r := NewRNG()
+	r.Randomize(1)
+	if r.state != 0x3FF000 { // 1 is 3FF00000 00000000 as a DOUBLE
+		t.Errorf("state %X, want 3FF000", r.state)
+	}
+	r.Rnd(1)
+	low := r.state & 0xFF
+	r.Randomize(1)
+	if r.state != 0x3FF000|low {
+		t.Errorf("state %X, want %X", r.state, 0x3FF000|low)
 	}
 }
 

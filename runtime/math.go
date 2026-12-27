@@ -21,8 +21,6 @@ package runtime
 
 import (
 	"math"
-	"math/rand"
-	"time"
 )
 
 // BoolInt returns the BASIC value of a comparison: -1 for true, 0 for false.
@@ -276,59 +274,41 @@ func Cdbl(x float64) float64 {
 // a global variable declaration in the program's main() initialisation block.
 // ---------------------------------------------------------------------------
 
-// RNG holds the state for BASIC's RND function.
+// RNG holds the state for BASIC's RND function. It is the 24-bit generator of
+// QBasic and QuickBASIC, so that a program gets the same numbers as there: without
+// RANDOMIZE the same sequence in every run, starting with .7055475.
 type RNG struct {
-	src  *rand.Rand
-	last float64
+	state uint32 // 24 bits; the last number is state / 2^24
 }
 
-// NewRNG creates a new random number generator with a time-based seed.
-func NewRNG() *RNG {
-	seed := time.Now().UnixNano()
-	r := &RNG{
-		src: rand.New(rand.NewSource(seed)),
-	}
-	// Generate an initial value so that RND(0) has something to return.
-	r.last = r.src.Float64()
-	return r
-}
+// NewRNG creates a random number generator with the start value of QBasic.
+func NewRNG() *RNG { return &RNG{state: 0x50000} }
 
 // Rnd implements BASIC's RND function with its three distinct behaviours:
 //   - RND or RND(positive): advance the sequence and return the next number in [0, 1).
 //   - RND(0): return the last generated number without advancing the sequence.
 //     This lets a program replay the same value, e.g. for animated retries.
-//   - RND(negative): reseed the generator with the absolute value of the argument
-//     (encoded as raw IEEE 754 bits for reproducibility), then return the first
-//     number from the new sequence. This gives deterministic results from code.
+//   - RND(negative): reseed the generator with the bits of the argument as a
+//     SINGLE, then return the first number from the new sequence. This gives
+//     deterministic results from code.
 //
 // The caller passes arg=1 when the BASIC source writes plain RND (no argument),
 // because the code generator normalises zero-argument calls to RND(1).
 func (r *RNG) Rnd(arg float64) float64 {
-	switch {
-	case arg < 0:
-		// Reseed with the absolute value of the argument cast to int64.
-		// Using the raw bits ensures different negative values give different sequences.
-		r.src = rand.New(rand.NewSource(int64(math.Float64bits(arg))))
-		r.last = r.src.Float64()
-	case arg == 0:
-		// Return the last generated number; do not advance.
-		return r.last
-	default:
-		// arg > 0 (or called without argument, which the caller passes as 1).
-		r.last = r.src.Float64()
+	if arg < 0 {
+		bits := math.Float32bits(float32(arg))
+		r.state = bits + bits>>24
 	}
-	return r.last
+	if arg != 0 {
+		r.state = (r.state*0xFD43FD + 0xC39EC3) & 0xFFFFFF
+	}
+	return float64(r.state) / (1 << 24)
 }
 
-// Randomize reseeds the RNG. If seed is 0, use time-based seed.
+// Randomize is RANDOMIZE seed. As in QBasic it replaces only the upper 16 bits of
+// the state: a second RANDOMIZE with the same seed does not restart the sequence,
+// but the same seed at the start of a program always gives the same one.
 func (r *RNG) Randomize(seed float64) {
-	var s int64
-	if seed == 0 {
-		s = time.Now().UnixNano()
-	} else {
-		s = int64(seed)
-	}
-	r.src = rand.New(rand.NewSource(s))
-	// Generate an initial value so RND(0) returns a valid number after reseed.
-	r.last = r.src.Float64()
+	high := uint32(math.Float64bits(seed) >> 32)
+	r.state = r.state&0xFF | (high>>16^high&0xFFFF)<<8
 }

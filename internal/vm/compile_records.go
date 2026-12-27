@@ -57,7 +57,7 @@ func (r fieldRef) op(scalar, element Opcode) Opcode {
 	return scalar
 }
 
-// fieldPath splits P.I.X into the variable P, its TYPE ("" if it is not a
+// fieldPath splits P.I.X into the variable P (with arrayMark for an array), its TYPE ("" if it is not a
 // record), the path I.X and the indices of P.
 func (c *Compiler) fieldPath(e ast.Expression) (owner, typeName, path string, indices []ast.Expression, ok bool) {
 	switch e := e.(type) {
@@ -68,6 +68,7 @@ func (c *Compiler) fieldPath(e ast.Expression) (owner, typeName, path string, in
 		if len(e.Indices) == 0 || c.findArrayProc(owner) != nil {
 			return "", "", "", nil, false
 		}
+		owner += arrayMark
 		indices = e.Indices
 	case *ast.GroupExpr:
 		return c.fieldPath(e.Inner)
@@ -80,7 +81,7 @@ func (c *Compiler) fieldPath(e ast.Expression) (owner, typeName, path string, in
 	default:
 		return "", "", "", nil, false
 	}
-	return owner, c.recVars[c.scopedIndex(owner, owner)], "", indices, true
+	return owner, c.recVars[c.scopedIndex(owner, strings.TrimSuffix(owner, arrayMark))], "", indices, true
 }
 
 // recordOf returns the TYPE of the whole record that e names, or "".
@@ -121,6 +122,33 @@ func (c *Compiler) fieldRef(e *ast.FieldAccessExpression) (fieldRef, bool) {
 		}
 	}
 	return fieldRef{idx: c.fieldIndex(owner, path), indices: indices}, true
+}
+
+// compileRecordLen pushes the length of a record in a file.
+func (c *Compiler) compileRecordLen(typeName string, line int) {
+	size := 0
+	for _, f := range c.flatFields(typeName) {
+		t := asTypes[strings.ToUpper(f.TypeName)]
+		if t == 0 {
+			t = f.Name[len(f.Name)-1]
+		}
+		switch t {
+		case '%':
+			size += 2
+		case '&', '!':
+			size += 4
+		case '#':
+			size += 8
+		default:
+			if f.Length == nil {
+				c.addError("LEN: field %s of TYPE %s has no fixed length at line %d", f.Name, typeName, line)
+				return
+			}
+			n, _ := c.constLength(f.Length, line)
+			size += n
+		}
+	}
+	c.emit(OpPush, c.addConstant(IntVal(int64(size))), line)
 }
 
 // fixIndexes stores the indices of the array element in e in temporaries, so

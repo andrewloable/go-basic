@@ -1,8 +1,6 @@
 package vm
 
 import (
-	"strings"
-
 	"github.com/loabletech/go-basic/internal/ast"
 )
 
@@ -11,9 +9,10 @@ import (
 //
 // A by-reference parameter with the type of its argument is another name of the
 // caller's variable: a change is seen at once through SHARED, and through a
-// second parameter for the same variable. An argument of another type is copied,
-// and written back after the call if the parameter has changed. If such a variable
-// is passed twice, the second parameter is another name of the first one.
+// second parameter for the same variable. If a numeric argument has another type,
+// each access converts the value. A STRING * n variable is copied, and written back
+// after the call if the parameter has changed. If such a variable is passed twice,
+// the second parameter is another name of the first one.
 // ---------------------------------------------------------------------------
 
 // varRef is a variable in vars, or an array element.
@@ -21,9 +20,50 @@ type varRef struct {
 	vars map[string]Value // nil for a parameter of the same call, and for elem
 	name string
 	elem *Value
+	conv *refConv // set if the types differ; the other fields are not used
 }
 
-// Kinds of the target of OpRefArg. refElement is added for an array element.
+// refConv is a reference whose variable has another numeric type than the parameter.
+// The parameter keeps the digits that the variable cannot hold.
+type refConv struct {
+	target        varRef
+	param, stored byte  // types of the parameter and of the variable
+	value         Value // last value of the parameter
+	written       Value // what it became in the variable
+}
+
+func (r varRef) load() (Value, bool) {
+	switch {
+	case r.conv != nil:
+		v, ok := r.conv.target.load()
+		if !ok {
+			return v, false
+		}
+		if v != r.conv.written { // changed under another name
+			r.conv.value, r.conv.written = convertNumber(v, r.conv.param), v
+		}
+		return r.conv.value, true
+	case r.elem != nil:
+		return *r.elem, true
+	}
+	v, ok := r.vars[r.name]
+	return v, ok
+}
+
+func (r varRef) store(v Value) {
+	switch {
+	case r.conv != nil:
+		r.conv.value, r.conv.written = v, convertNumber(v, r.conv.stored)
+		r.conv.target.store(r.conv.written)
+	case r.elem != nil:
+		*r.elem = v
+	default:
+		r.vars[r.name] = v
+	}
+}
+
+// Kinds of the target of OpRefArg. refElement is added for an array element. The
+// types of the parameter and the variable are in bits 8 to 23 if they differ.
 const (
 	refGlobal  = iota
 	refLocal   // of the caller
@@ -31,14 +71,13 @@ const (
 	refElement = 4
 )
 
+// isVariable reports whether r is not a parameter of the same call.
+func (r varRef) isVariable() bool { return r.vars != nil || r.elem != nil || r.conv != nil }
+
 func (f *CallFrame) load(name string) (Value, bool) {
 	if ref, ok := f.refs[name]; ok {
-		switch {
-		case ref.elem != nil:
-			return *ref.elem, true
-		case ref.vars != nil:
-			v, ok := ref.vars[ref.name]
-			return v, ok
+		if ref.isVariable() {
+			return ref.load()
 		}
 		name = ref.name
 	}
@@ -48,12 +87,8 @@ func (f *CallFrame) load(name string) (Value, bool) {
 
 func (f *CallFrame) store(name string, v Value) {
 	if ref, ok := f.refs[name]; ok {
-		switch {
-		case ref.elem != nil:
-			*ref.elem = v
-			return
-		case ref.vars != nil:
-			ref.vars[ref.name] = v
+		if ref.isVariable() {
+			ref.store(v)
 			return
 		}
 		name = ref.name
@@ -66,12 +101,15 @@ func (f *CallFrame) store(name string, v Value) {
 func (c *Compiler) emitRefArgs(backs []copyBack, line int) []copyBack {
 	var copies []copyBack
 	for _, b := range backs {
-		length, fixed := c.fixedLength(b.target, line)
-		paramLength, paramFixed := c.fixedLength(b.param, line)
-		if c.valueType(b.param) == c.valueType(b.target) && fixed == paramFixed && length == paramLength {
+		paramType, targetType := c.valueType(b.param), c.valueType(b.target)
+		_, fixed := c.chunk.FixedLens[b.target] // a parameter has no fixed length
+		if paramType == targetType && !fixed || paramType != '$' && targetType != '$' {
 			kind := int64(refGlobal)
 			if c.isLocal[b.target] {
 				kind = refLocal
+			}
+			if paramType != targetType {
+				kind |= int64(paramType)<<8 | int64(targetType)<<16
 			}
 			c.emitRefArg(b, b.target, kind, line)
 			continue
@@ -110,7 +148,7 @@ func (c *Compiler) checkArrayArg(arg ast.Expression, p *procInfo, param ast.Para
 	if idx < 0 || isRecord || c.recVars[idx] != "" {
 		return
 	}
-	own := c.localIndexIn(p, strings.ToUpper(param.Name))
+	own := c.localIndexIn(p, paramKey(param))
 	c.declareType(own, param.Type)
 	if c.valueType(idx) != c.valueType(own) {
 		c.addError("type mismatch: an array argument of %s has another type than the parameter %s at line %d", p.name, param.Name, line)
@@ -119,6 +157,8 @@ func (c *Compiler) checkArrayArg(arg ast.Expression, p *procInfo, param ast.Para
 
 func (vm *VM) execRefArg(inst Instruction) error {
 	kind, param := vm.pop().asInt(), vm.pop().Str
+	paramType, targetType := byte(kind>>8), byte(kind>>16)
+	kind &= 0xFF
 	name := vm.chunk.Constants[inst.Operand].Str
 	vars, arrays := vm.globals, vm.arrays
 	var refs map[string]varRef
@@ -139,10 +179,13 @@ func (vm *VM) execRefArg(inst Instruction) error {
 	default:
 		if own, ok := refs[name]; ok { // the caller's variable is a reference too
 			ref = own
-			if ref.vars == nil && ref.elem == nil {
+			if !ref.isVariable() {
 				ref.vars = vars
 			}
 		}
+	}
+	if paramType != 0 {
+		ref = varRef{conv: &refConv{target: ref, param: paramType, stored: targetType, written: StringVal("")}}
 	}
 	if vm.refArgs == nil {
 		vm.refArgs = make(map[string]varRef)

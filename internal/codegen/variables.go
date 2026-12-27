@@ -64,6 +64,15 @@ func (g *CodeGenerator) useArray(name string, dims int) string {
 	return goName
 }
 
+// arrayRef returns the Go code for the array with the Go name: a parameter can be
+// a pointer to it, see arrayref.go.
+func (g *CodeGenerator) arrayRef(goName string) string {
+	if g.arrayPtrs[goName] {
+		return "(*" + goName + "_ref)"
+	}
+	return goName
+}
+
 // arrayName returns the Go name of the array with the BASIC name.
 func (g *CodeGenerator) arrayName(name string) string {
 	mangled := mangleName(name)
@@ -157,21 +166,27 @@ func isBuiltinIdent(name string) bool {
 	return false
 }
 
-// isUnsupportedIdent reports whether the upper-cased name is a built-in
-// function that the generator does not support. It must not silently become a
-// variable with the value 0.
-func isUnsupportedIdent(name string) bool {
-	switch name {
-	case "MTIMER", "INSTAT", "ENDMEM", "ERDEV", "ERDEV$":
-		return true
-	}
-	return false
-}
-
-// isFuncName reports whether the BASIC name is a SUB, FUNCTION or DEF FN.
+// isFuncName reports whether the BASIC name is a SUB, FUNCTION or DEF FN. S$ is
+// not the name of SUB S or of a numeric FUNCTION S.
 func (g *CodeGenerator) isFuncName(name string) bool {
 	upper := strings.ToUpper(name)
-	return g.subFuncNames[upper] || g.subFuncNames[strings.TrimRight(upper, "%&!#$")]
+	base := strings.TrimRight(upper, "%&!#$")
+	if g.subFuncNames[upper] || base == upper || !g.subFuncNames[base] || g.program == nil {
+		return g.subFuncNames[upper] || g.subFuncNames[base]
+	}
+	for _, stmt := range g.program.Statements {
+		declared, goT := "", ""
+		switch s := stmt.(type) {
+		case *ast.FunctionDeclaration:
+			declared, goT = s.Name, g.goTypeForReturnType(s.ReturnType, s.Name)
+		case *ast.DefFnDeclaration:
+			declared, goT = s.Name, g.goTypeForIdent(s.Name)
+		}
+		if strings.EqualFold(strings.TrimRight(declared, "%&!#$"), base) && isStringType(name) == (goT == "string") {
+			return true
+		}
+	}
+	return false
 }
 
 // function returns the name, as it is declared, and the Go type of the FUNCTION
@@ -225,16 +240,18 @@ type varScope struct {
 	procShared, procLocal map[string]bool
 	procStatic            map[string]bool
 	localBounds           map[string]*arrayBounds
+	arrayPtrs             map[string]bool
 }
 
 func (g *CodeGenerator) saveScope() varScope {
-	return varScope{g.autoArrays, g.procShared, g.procLocal, g.procStatic, g.localBounds}
+	return varScope{g.autoArrays, g.procShared, g.procLocal, g.procStatic, g.localBounds, g.arrayPtrs}
 }
 
 func (g *CodeGenerator) restoreScope(s varScope) {
 	g.autoArrays, g.procShared, g.procLocal = s.autoArrays, s.procShared, s.procLocal
 	g.procStatic = s.procStatic
 	g.localBounds = s.localBounds
+	g.arrayPtrs = s.arrayPtrs
 }
 
 // enterScope marks what is declared at the start of a procedure: the
@@ -243,6 +260,7 @@ func (g *CodeGenerator) enterScope(params []ast.Parameter, body []ast.Statement)
 	g.autoArrays = nil
 	g.procShared, g.procLocal = make(map[string]bool), make(map[string]bool)
 	g.procStatic = make(map[string]bool)
+	g.arrayPtrs = make(map[string]bool)
 	for _, stmt := range body {
 		if s, ok := stmt.(*ast.ScopeStatement); ok {
 			for i := range s.Variables {
@@ -277,6 +295,7 @@ func (g *CodeGenerator) enterScope(params []ast.Parameter, body []ast.Statement)
 		name, goT := mangleName(p.Name), g.goTypeForParamType(p.Type, p.Name)
 		if p.IsArray {
 			name = g.arrayName(p.Name)
+			g.arrayPtrs[name] = g.isArrayRef(&params[i])
 			goT = strings.Repeat("[]", g.paramDims(&params[i])) + goT
 		}
 		g.declared[name] = true
@@ -294,7 +313,7 @@ func (g *CodeGenerator) addDimNames(body []ast.Statement, names map[string]bool)
 				names[g.declName(d)] = true
 			}
 		}
-		return true
+		return !isProcedure(n)
 	})
 }
 
@@ -394,7 +413,7 @@ func (g *CodeGenerator) autoArrayCode(static bool) string {
 			continue
 		}
 		if a.dims == 1 && (g.optionBase() == 0 || g.boundsOf(a.name).lowerVar == "") {
-			g.writeLinef("%s = make([]%s, 11)", a.name, a.elem)
+			g.writeLinef("%s = make([]%s, %d)", a.name, a.elem, 11-g.optionBase())
 			continue
 		}
 		d := ast.DimDecl{ElementType: a.elem}
@@ -682,7 +701,7 @@ func (g *CodeGenerator) collectDefFnGlobals(stmts []ast.Statement) {
 			case *ast.Identifier:
 				if name := n.Name + n.TypeSuffix; n == bare {
 					add(name, true)
-				} else if !isBuiltinIdent(strings.ToUpper(name)) && !isUnsupportedIdent(strings.ToUpper(name)) {
+				} else if !isBuiltinIdent(strings.ToUpper(name)) {
 					add(name, false)
 				}
 			case *ast.ArrayAccess:

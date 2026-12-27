@@ -63,7 +63,7 @@ func (c *Compiler) compileStoreTo(target ast.Expression, stmt string, line int, 
 				c.compileExpression(idx)
 			}
 			value()
-			nameIdx := c.getVarIndex(t.Name + t.TypeSuffix)
+			nameIdx := c.getArrayIndex(t.Name + t.TypeSuffix)
 			c.markDims(nameIdx, len(t.Indices))
 			c.emit(OpStoreArray, nameIdx, line)
 			return
@@ -106,10 +106,12 @@ func (c *Compiler) compileDim(s *ast.DimStatement) {
 func (c *Compiler) compileDimDecl(d ast.DimDecl, keepStatic bool, line int) {
 	name := d.Name + d.TypeSuffix
 	idx := c.getVarIndex(name)
+	if len(d.Dimensions) > 0 {
+		idx = c.getArrayIndex(name)
+	}
 	c.declareType(idx, d.ElementType)
 	c.declareFixed(idx, d)
 	if len(d.Dimensions) == 0 {
-		c.fixedLength(idx, line) // its CONST may be one of this procedure
 		if c.proc != nil {
 			delete(c.constMap, strings.ToUpper(name)) // hidden by the variable
 		}
@@ -117,7 +119,7 @@ func (c *Compiler) compileDimDecl(d ast.DimDecl, keepStatic bool, line int) {
 	}
 	if rec := c.recVars[idx]; rec != "" {
 		for _, f := range c.flatFields(rec) {
-			field := c.fieldIndex(strings.ToUpper(name), strings.ToUpper(f.Name))
+			field := c.fieldIndex(strings.ToUpper(name)+arrayMark, strings.ToUpper(f.Name))
 			c.compileDimArray(d, field, keepStatic, line)
 		}
 		return
@@ -178,7 +180,7 @@ func (c *Compiler) compileArrayAssignment(s *ast.ArrayAssignment) {
 		return
 	}
 	name := s.Array.Name + s.Array.TypeSuffix
-	nameIdx := c.getVarIndex(name)
+	nameIdx := c.getArrayIndex(name)
 
 	for _, idx := range s.Array.Indices {
 		c.compileExpression(idx)
@@ -217,6 +219,15 @@ func (c *Compiler) compileDefFn(s *ast.DefFnDeclaration) {
 // EXIT
 // ---------------------------------------------------------------------------
 
+// compileWithExit compiles an IF or SELECT block, which EXIT kind can leave.
+func (c *Compiler) compileWithExit(kind string, compile func()) {
+	c.pushLoop(kind, 0)
+	compile()
+	for _, jump := range c.popLoop().breakJumps {
+		c.patchJump(jump)
+	}
+}
+
 func (c *Compiler) compileExit(s *ast.ExitStatement) {
 	line := s.Pos().Line
 
@@ -242,9 +253,16 @@ func (c *Compiler) compileExit(s *ast.ExitStatement) {
 		} else {
 			c.addError("EXIT WHILE without WHILE at line %d", line)
 		}
+	case "SELECT", "IF":
+		kind := strings.ToUpper(s.ExitType)
+		if info := c.findLoop(kind); info != nil {
+			info.breakJumps = append(info.breakJumps, c.emitJump(OpJmp, line))
+		} else {
+			c.addError("EXIT %s outside of its block at line %d", kind, line)
+		}
 	case "LOOP": // leaves the innermost DO or WHILE loop
 		for i := len(c.loopStack) - 1; i >= 0; i-- {
-			if info := &c.loopStack[i]; info.loopType != "FOR" {
+			if info := &c.loopStack[i]; info.loopType == "DO" || info.loopType == "WHILE" {
 				info.breakJumps = append(info.breakJumps, c.emitJump(OpJmp, line))
 				return
 			}

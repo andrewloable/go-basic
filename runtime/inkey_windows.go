@@ -12,7 +12,7 @@ var (
 	procGetStdHandle      = kernel32.NewProc("GetStdHandle")
 	procGetConsoleMode    = kernel32.NewProc("GetConsoleMode")
 	procSetConsoleMode    = kernel32.NewProc("SetConsoleMode")
-	procPeekConsoleInputW = kernel32.NewProc("PeekConsoleInputW")
+	procGetNumberOfEvents = kernel32.NewProc("GetNumberOfConsoleInputEvents")
 	procReadConsoleInputW = kernel32.NewProc("ReadConsoleInputW")
 
 	stdinHandle  syscall.Handle
@@ -99,19 +99,20 @@ func pollKey() string {
 		return ""
 	}
 
-	// Check if there are pending input events.
+	return nextKey(readConsoleEvent)
+}
+
+// readConsoleEvent removes the oldest event from the console input buffer. ok is
+// false if there is none; it does not wait.
+func readConsoleEvent() (rec inputRecord, ok bool) {
 	var numEvents uint32
-	r, _, _ := procPeekConsoleInputW.Call(
+	r, _, _ := procGetNumberOfEvents.Call(
 		uintptr(stdinHandle),
-		0, 0,
 		uintptr(unsafe.Pointer(&numEvents)),
 	)
 	if r == 0 || numEvents == 0 {
-		return ""
+		return rec, false
 	}
-
-	// Read the next input event.
-	var rec inputRecord
 	var numRead uint32
 	r, _, _ = procReadConsoleInputW.Call(
 		uintptr(stdinHandle),
@@ -119,11 +120,26 @@ func pollKey() string {
 		1,
 		uintptr(unsafe.Pointer(&numRead)),
 	)
-	if r == 0 || numRead == 0 {
-		return ""
-	}
+	return rec, r != 0 && numRead != 0
+}
 
-	// Only process key-down events.
+// nextKey reads events until one is a key for INKEY$, or until there are no more.
+// It skips the others: mouse, focus, key-up, and keys such as Shift.
+func nextKey(read func() (inputRecord, bool)) string {
+	for {
+		rec, ok := read()
+		if !ok {
+			return ""
+		}
+		if key := eventKey(rec); key != "" {
+			return key
+		}
+	}
+}
+
+// eventKey returns the key of a key-down event in the form of INKEY$, or "" for
+// another event and for a key that INKEY$ does not report.
+func eventKey(rec inputRecord) string {
 	if rec.EventType != keyEventType || rec.KeyDown == 0 {
 		return ""
 	}
@@ -151,12 +167,7 @@ func pollKey() string {
 	}
 
 	// No printable character — map the scan code to QBasic convention.
-	scanStr := mapWindowsScanCode(scan)
-	if scanStr != "" {
-		return scanStr
-	}
-
-	return ""
+	return mapWindowsScanCode(scan)
 }
 
 // mapWindowsScanCode maps Windows virtual scan codes to QBasic two-byte strings.

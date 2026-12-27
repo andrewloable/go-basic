@@ -406,7 +406,7 @@ func InstallTextWriterWithSize(cols, rows int) {
 	TextBuf.Store(NewTextBuffer(cols, rows))
 
 	// Without a window nothing shows the text buffer: leave stdout as it is.
-	if GraphicsHeadless {
+	if noWindow() {
 		return
 	}
 

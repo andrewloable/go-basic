@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/loabletech/go-basic/internal/ast"
@@ -12,8 +13,8 @@ import (
 //
 // They are Go strings that always have n characters: every statement that stores
 // a string goes through fixValue, and a declaration fills the variable with
-// blanks. A procedure gets such a variable as a normal STRING parameter, so
-// the caller restores the length after the call; see wrapCall. The Go type of a
+// blanks. A procedure gets a copy of such a variable as a normal STRING
+// parameter; see wrapCall. The Go type of a
 // TYPE with such fields has the method fix_, which fills them.
 // ---------------------------------------------------------------------------
 
@@ -34,6 +35,30 @@ func (g *CodeGenerator) fixedLength(v ast.Expression) ast.Expression {
 		return length
 	}
 	return nil
+}
+
+// goExpression is a BASIC expression whose Go code, an int, is known already.
+type goExpression struct {
+	ast.Expression
+	code string
+}
+
+// lengthName returns the Go variable for g.lengths[i].
+func lengthName(i int) string { return fmt.Sprintf("strlen%d_", i) }
+
+// mainLength returns the n of a STRING * n that is declared in the main program,
+// for use anywhere. A procedure can have another variable or constant with the
+// name of the constant in it, so the main program calculates the length once.
+func (g *CodeGenerator) mainLength(length ast.Expression) ast.Expression {
+	if _, ok := length.(*ast.NumberLiteral); ok || length == nil {
+		return length
+	}
+	i := slices.Index(g.lengths, length)
+	if i < 0 {
+		i = len(g.lengths)
+		g.lengths = append(g.lengths, length)
+	}
+	return &goExpression{length, lengthName(i)}
 }
 
 // emitFixVar emits the code that gives the variable or array ref its length.
@@ -64,7 +89,7 @@ func (g *CodeGenerator) emitFixMethod(s *ast.TypeBlockStatement) {
 	g.funcWriteLinef(0, "func (r_ *%s) fix_() {", goTypeName(s.Name))
 	for _, f := range s.Fields {
 		if f.Length != nil {
-			g.funcWriteLinef(1, "rt.FixVar(&r_.%s, %s)", mangleName(f.Name), g.intExpr(f.Length))
+			g.funcWriteLinef(1, "rt.FixVar(&r_.%s, %s)", mangleName(f.Name), g.intExpr(g.mainLength(f.Length)))
 		} else if g.hasFixedFields(f.TypeName, 0) {
 			g.funcWriteLinef(1, "r_.%s.fix_()", mangleName(f.Name))
 		}
@@ -81,6 +106,7 @@ func (g *CodeGenerator) fixDecl(name string, d ast.DimDecl) {
 // fixNew is fixDecl for the Go name of a variable, the type and the length in its
 // declaration, and its number of dimensions.
 func (g *CodeGenerator) fixNew(name, typ string, length ast.Expression, dims int) {
+	name = g.arrayRef(name)
 	if length != nil {
 		g.emitFixVar("&"+name, length)
 	} else if g.hasFixedFields(typ, 0) {
@@ -117,6 +143,9 @@ func (g *CodeGenerator) fixAfterClear() {
 				}
 				for _, d := range decls {
 					if name := g.declName(d); all || g.sharedVars[name] && !g.hidden(name) {
+						if !all {
+							d.StringLength = g.mainLength(d.StringLength)
+						}
 						g.fixDecl(name, d)
 					}
 				}
