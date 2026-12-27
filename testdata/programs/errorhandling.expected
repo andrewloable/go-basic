@@ -46,7 +46,7 @@ label_handler:
 	rt.Out.Hold()
 	rt.Out.Item("This should not print")
 	rt.Out.Newline()
-	rt.RestoreTerminal()
+	rt.EndProgram(true)
 	os.Exit(0)
 label_handler:
 	if false { goto label_handler }

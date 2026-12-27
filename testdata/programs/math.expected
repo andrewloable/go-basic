@@ -74,6 +74,6 @@ func basicMain() {
 	rt.Out.Item("2^10:      ")
 	rt.Out.Item(rt.ToSingle(rt.Pow(float64(2), float64(10))))
 	rt.Out.Newline()
-	rt.RestoreTerminal()
+	rt.EndProgram(true)
 	os.Exit(0)
 }

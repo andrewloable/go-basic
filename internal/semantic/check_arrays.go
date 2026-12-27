@@ -20,7 +20,9 @@ type arrayInfo struct {
 	elem    valueType
 	dims    int // number of subscripts, or 0 if not known yet
 	isParam bool
-	typed   bool // elem comes from a DIM
+	typed   bool   // elem comes from a DIM
+	typ     string // the type in the first DIM, or the default type
+	auto    bool   // there is no DIM
 	uses    []arrayUse
 }
 
@@ -37,6 +39,7 @@ type passing struct {
 	// The argument is a name without parentheses: from is looked up at the end.
 	scope *checkScope
 	name  string
+	bare  bool
 }
 
 func (c *checker) declareArray(s *checkScope, d ast.DimDecl, redim bool) {
@@ -52,9 +55,9 @@ func (c *checker) declareArray(s *checkScope, d ast.DimDecl, redim bool) {
 	switch t := c.typeNamed(d.ElementType, name); {
 	case a.isParam:
 	case !a.typed:
-		a.elem, a.typed = t, true
-	case d.ElementType != "" && a.elem != t:
-		a.elem = valueType{}
+		a.elem, a.typed, a.typ = t, true, c.typeText(d.ElementType, name)
+	case d.ElementType != "" && a.typ != "" && a.typ != c.typeText(d.ElementType, name):
+		c.duplicate(d.BasePos, a.name, "an array of "+a.typ)
 	}
 	switch n := len(d.Dimensions); {
 	case a.isParam:
@@ -64,6 +67,27 @@ func (c *checker) declareArray(s *checkScope, d ast.DimDecl, redim bool) {
 	case a.dims != n:
 		c.wrongDims(d.BasePos, a, n)
 	}
+}
+
+// typeText returns the type in an AS clause, or the default type of name.
+func (c *checker) typeText(asType, name string) string {
+	if asType = strings.ToUpper(asType); asType != "" {
+		if full := map[string]string{"%": "INTEGER", "&": "LONG", "!": "SINGLE", "#": "DOUBLE", "$": "STRING"}[asType]; full != "" {
+			return full
+		}
+		return asType
+	}
+	switch c.table.ResolveType(name) {
+	case TypeInteger:
+		return "INTEGER"
+	case TypeLong:
+		return "LONG"
+	case TypeSingle:
+		return "SINGLE"
+	case TypeString:
+		return "STRING"
+	}
+	return "DOUBLE"
 }
 
 func (c *checker) wrongDims(pos ast.Position, a *arrayInfo, dims int) {
@@ -92,7 +116,7 @@ func (c *checker) array(s *checkScope, name string, create bool) *arrayInfo {
 	if !create {
 		return nil
 	}
-	a := &arrayInfo{name: name, elem: c.typeNamed("", name)}
+	a := &arrayInfo{name: name, elem: c.typeNamed("", name), auto: true}
 	s.arrays[name] = a
 	return a
 }
@@ -124,6 +148,8 @@ func (c *checker) arrayArgument(s *checkScope, arg ast.Expression, to *arrayInfo
 	p := passing{to: to, pos: arg.Pos(), scope: s, name: name}
 	if _, ok := arg.(*ast.ArrayAccess); ok {
 		p.from = c.array(s, name, true)
+	} else {
+		p.bare = true
 	}
 	c.passings = append(c.passings, p)
 }
@@ -137,7 +163,7 @@ func (c *checker) checkDims() {
 			p.from = c.array(p.scope, p.name, false)
 		}
 		switch {
-		case p.from == nil:
+		case p.from == nil || p.from.auto && p.bare:
 			c.mismatch(p.pos, "%s is no array, but the parameter %s is one", p.name, p.to.name)
 		case conflict(p.from.elem, p.to.elem):
 			c.mismatch(p.pos, "the elements of %s are not of the type of the parameter %s", p.from.name, p.to.name)

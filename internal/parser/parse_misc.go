@@ -29,9 +29,7 @@ func (p *Parser) parseNameStatement() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip NAME
 	oldName := p.parseExpression(PREC_LOWEST)
-	if p.curTokenIs(lexer.TOKEN_AS) {
-		p.nextToken()
-	}
+	p.require(lexer.TOKEN_AS, "AS")
 	newName := p.parseExpression(PREC_LOWEST)
 	return &ast.NameStatement{BasePos: pos, OldName: oldName, NewName: newName}
 }
@@ -411,7 +409,7 @@ func (p *Parser) parseBlockUntil(terminators ...lexer.TokenType) []ast.Statement
 			return stmts
 		}
 
-		if p.curToken.Type == lexer.TOKEN_EOL {
+		if p.curToken.Type == lexer.TOKEN_EOL || p.curToken.Type == lexer.TOKEN_COLON {
 			p.nextToken()
 			continue
 		}
@@ -480,6 +478,8 @@ func (p *Parser) parseTypeBlock() ast.Statement {
 			break
 		}
 		errs := len(p.errors)
+		fieldPos := p.curPos()
+		p.requireName("a field")
 		fieldName := p.spell(p.curToken.Literal) // a keyword is a valid field name
 		p.nextToken()
 		typeName := ""
@@ -493,9 +493,11 @@ func (p *Parser) parseTypeBlock() ast.Statement {
 				length = p.parseExpression(PREC_LOWEST)
 			}
 			p.expectStatementEnd(errs)
+		} else if len(p.errors) == errs {
+			p.addError("expected AS after the field name, got %s (%q)", lexer.TokenName(p.curToken.Type), p.curToken.Literal)
 		}
 		if fieldName != "" {
-			fields = append(fields, ast.TypeField{Name: fieldName, TypeName: typeName, Length: length})
+			fields = append(fields, ast.TypeField{BasePos: fieldPos, Name: fieldName, TypeName: typeName, Length: length})
 		}
 		p.skipToEndOfLine()
 	}
@@ -535,9 +537,7 @@ func (p *Parser) parseFnAssign() ast.Statement {
 	if p.curTokenIs(lexer.TOKEN_LPAREN) {
 		p.nextToken()
 		args = p.parseExpressionList()
-		if p.curTokenIs(lexer.TOKEN_RPAREN) {
-			p.nextToken()
-		}
+		p.closeParen()
 	}
 	call := &ast.FunctionCall{BasePos: pos, Name: name + suffix, Args: args}
 	return &ast.LetStatement{
@@ -557,9 +557,7 @@ func (p *Parser) parseFnCallExpression() ast.Expression {
 	}
 	p.nextToken() // skip (
 	args := p.parseExpressionList()
-	if p.curTokenIs(lexer.TOKEN_RPAREN) {
-		p.nextToken()
-	}
+	p.closeParen()
 	return &ast.FunctionCall{BasePos: pos, Name: name + suffix, Args: args}
 }
 
@@ -757,9 +755,7 @@ func (p *Parser) parseCallStatement() ast.Statement {
 	if p.curTokenIs(lexer.TOKEN_LPAREN) {
 		p.nextToken()
 		args = p.parseExpressionList()
-		if p.curTokenIs(lexer.TOKEN_RPAREN) {
-			p.nextToken()
-		}
+		p.closeParen()
 	}
 
 	return newCall(pos, name, args)
@@ -795,13 +791,9 @@ func (p *Parser) parsePsetStatement() ast.Statement {
 	}
 	p.nextToken()
 	x := p.parseExpression(PREC_LOWEST)
-	if p.curTokenIs(lexer.TOKEN_COMMA) {
-		p.nextToken()
-	}
+	p.require(lexer.TOKEN_COMMA, "a comma")
 	y := p.parseExpression(PREC_LOWEST)
-	if p.curTokenIs(lexer.TOKEN_RPAREN) {
-		p.nextToken()
-	}
+	p.closeParen()
 
 	color := p.parseOptionalGraphicsArg()
 
@@ -820,13 +812,9 @@ func (p *Parser) parseCircleStatement() ast.Statement {
 		p.nextToken()
 	}
 	x := p.parseExpression(PREC_LOWEST)
-	if p.curTokenIs(lexer.TOKEN_COMMA) {
-		p.nextToken()
-	}
+	p.require(lexer.TOKEN_COMMA, "a comma")
 	y := p.parseExpression(PREC_LOWEST)
-	if p.curTokenIs(lexer.TOKEN_RPAREN) {
-		p.nextToken()
-	}
+	p.closeParen()
 
 	if p.curTokenIs(lexer.TOKEN_COMMA) {
 		p.nextToken()
@@ -852,13 +840,9 @@ func (p *Parser) parsePaintStatement() ast.Statement {
 		p.nextToken()
 	}
 	x := p.parseExpression(PREC_LOWEST)
-	if p.curTokenIs(lexer.TOKEN_COMMA) {
-		p.nextToken()
-	}
+	p.require(lexer.TOKEN_COMMA, "a comma")
 	y := p.parseExpression(PREC_LOWEST)
-	if p.curTokenIs(lexer.TOKEN_RPAREN) {
-		p.nextToken()
-	}
+	p.closeParen()
 	fill := p.parseOptionalGraphicsArg()
 	border := p.parseOptionalGraphicsArg()
 	return &ast.PaintStmt{BasePos: pos, X: x, Y: y, FillColor: fill, BorderColor: border, IsStep: isStep}

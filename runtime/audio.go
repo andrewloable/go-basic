@@ -20,7 +20,10 @@ var sleepFn = time.Sleep
 // Sound generates a tone at freqHz for a duration measured in 18.2-tick-per-
 // second BASIC clock ticks. The tone comes from SoundBackend.
 func Sound(freq, duration float64) {
-	if freq <= 0 || duration <= 0 {
+	if !(freq >= 37 && freq <= 32767 && duration >= 0 && duration <= 65535) {
+		Raise(5)
+	}
+	if duration == 0 {
 		return
 	}
 	durationSec := duration / 18.2

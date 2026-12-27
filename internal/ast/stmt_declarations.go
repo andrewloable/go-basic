@@ -271,6 +271,7 @@ type TypeBlockStatement struct {
 
 // TypeField represents a single field in a TYPE block.
 type TypeField struct {
+	BasePos  Position
 	Name     string
 	TypeName string
 	Length   Expression // n of STRING * n, else nil

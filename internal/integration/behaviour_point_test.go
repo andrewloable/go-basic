@@ -13,6 +13,6 @@ func TestBehaviourPoint(t *testing.T) {
 			src: "SCREEN 9\nWINDOW (0,0)-(1,1)\nPSET (1, 1), 3\nN% = 3\nPRINT POINT(0); POINT(1); POINT(2); POINT(N%)\n"},
 		{name: "get_put_step", want: "5 5",
 			src: "SCREEN 9\nDIM A&(100)\nX% = 1\nPSET (12,12), 5\nPSET (10,10), 1\nGET STEP (X%,1)-STEP(3,3), A&\n" +
-				"PUT STEP (90,90), A&, PSET\nPRINT POINT(12,12); POINT(101,101)\n"},
+				"PUT STEP (90,90), A&, PSET\nPRINT POINT(12,12); POINT(105,105)\n"},
 	}))
 }

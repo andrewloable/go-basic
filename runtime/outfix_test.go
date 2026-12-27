@@ -88,8 +88,8 @@ func TestPrinterRow(t *testing.T) {
 	for range 30 {
 		p.Newline()
 	}
-	if p.Row() != screenRows {
-		t.Errorf("after scrolling: row %d, want %d", p.Row(), screenRows)
+	if p.Row() != screenRows-1 {
+		t.Errorf("after scrolling: row %d, want %d", p.Row(), screenRows-1)
 	}
 }
 

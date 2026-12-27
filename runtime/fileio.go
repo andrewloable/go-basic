@@ -48,8 +48,10 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -84,6 +86,8 @@ type BasicFile struct {
 	printer  *Printer
 	lastRec  int  // RANDOM: last record read or written, 0 after OPEN
 	pastEnd  bool // RANDOM and BINARY: the last GET met the end of the file
+	readOnly bool // the file cannot be written
+	noRead   bool // ACCESS WRITE
 }
 
 // FieldDef describes a FIELD variable mapping within a record buffer.
@@ -123,7 +127,10 @@ func NewFileManager() *FileManager {
 // Opening a number that is already in use is an error (File already open), and
 // also a file that is open under another number, if one of the two is opened for
 // OUTPUT or APPEND.
-func (fm *FileManager) FileOpen(num int, name string, mode FileMode, recLen int) error {
+//
+// access is the ACCESS clause: "READ", "WRITE" or "READ WRITE". Without it, a RANDOM
+// or BINARY file that cannot be written is opened to read it.
+func (fm *FileManager) FileOpen(num int, name string, mode FileMode, recLen int, access ...string) error {
 	if num < 1 || num > 255 {
 		return newError(52)
 	}
@@ -139,6 +146,16 @@ func (fm *FileManager) FileOpen(num int, name string, mode FileMode, recLen int)
 	if name == "" {
 		return newError(64)
 	}
+	name = dosPath(name)
+	switch device := deviceOf(name); device {
+	case "":
+	case "NUL":
+		name = os.DevNull
+	case "COM":
+		return newError(68)
+	default:
+		return fm.openDevice(num, device, mode)
+	}
 	if info, err := os.Stat(name); err == nil {
 		if info.IsDir() {
 			return newError(75)
@@ -150,6 +167,7 @@ func (fm *FileManager) FileOpen(num int, name string, mode FileMode, recLen int)
 
 	var f *os.File
 	var err error
+	readOnly, noRead := false, false
 
 	switch mode {
 	case FileModeInput:
@@ -158,17 +176,30 @@ func (fm *FileManager) FileOpen(num int, name string, mode FileMode, recLen int)
 		f, err = os.Create(name)
 	case FileModeAppend:
 		f, err = os.OpenFile(name, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-	case FileModeRandom:
-		f, err = os.OpenFile(name, os.O_RDWR|os.O_CREATE, 0644)
-	case FileModeBinary:
-		f, err = os.OpenFile(name, os.O_RDWR|os.O_CREATE, 0644)
+	case FileModeRandom, FileModeBinary:
+		switch {
+		case len(access) > 0 && access[0] == "READ":
+			readOnly = true
+			f, err = os.Open(name)
+		case len(access) > 0 && access[0] == "WRITE":
+			noRead = true
+			f, err = os.OpenFile(name, os.O_WRONLY|os.O_CREATE, 0644)
+		default:
+			f, err = os.OpenFile(name, os.O_RDWR|os.O_CREATE, 0644)
+			if errors.Is(err, fs.ErrPermission) && len(access) == 0 {
+				if r, readErr := os.Open(name); readErr == nil {
+					f, err, readOnly = r, nil, true
+				}
+			}
+		}
 	default:
 		return newError(54)
 	}
 
 	if err != nil {
-		if mode != FileModeInput {
-			// These modes create the file, so only its directory can be missing.
+		// The other modes create the file, so only its directory can be missing.
+		_, dirErr := os.Stat(filepath.Dir(name))
+		if mode != FileModeInput && !readOnly || dirErr != nil {
 			return PathError(err)
 		}
 		return err
@@ -179,10 +210,14 @@ func (fm *FileManager) FileOpen(num int, name string, mode FileMode, recLen int)
 		Mode:   mode,
 		RecLen: recLen,
 		Number: num,
+
+		readOnly: readOnly,
+		noRead:   noRead,
 	}
 
 	if mode == FileModeRandom {
 		bf.FieldBuf = make([]byte, recLen)
+		bf.startRecord()
 	}
 
 	if mode == FileModeAppend {
@@ -202,6 +237,127 @@ func (fm *FileManager) FileOpen(num int, name string, mode FileMode, recLen int)
 
 	fm.files[num] = bf
 	return nil
+}
+
+// record is the text of PRINT # to, or of INPUT # from, the record buffer of a RANDOM
+// file. Each has its own position in the buffer.
+type record struct {
+	file *BasicFile
+	pos  int
+	full bool
+}
+
+func (r *record) Read(p []byte) (int, error) {
+	n := copy(p, r.file.FieldBuf[r.pos:])
+	r.pos += n
+	if n == 0 {
+		return 0, io.EOF
+	}
+	return n, nil
+}
+
+func (r *record) Write(p []byte) (int, error) {
+	start := r.pos
+	r.pos += copy(r.file.FieldBuf[r.pos:], p)
+	r.full = r.full || r.pos-start < len(p)
+	r.file.refresh(start, r.pos)
+	return len(p), nil
+}
+
+// Flush reports text that did not fit in the record.
+func (r *record) Flush() error {
+	if r.full {
+		r.full = false
+		return newError(50)
+	}
+	return nil
+}
+
+// startRecord moves PRINT # and INPUT # to the start of the record buffer.
+func (bf *BasicFile) startRecord() {
+	bf.Reader = bufio.NewReader(&record{file: bf})
+	bf.printer = NewPrinter(&record{file: bf}, "\r\n")
+}
+
+// dosPath returns the path with the separator of the operating system.
+func dosPath(name string) string {
+	if os.PathSeparator == '/' {
+		return strings.ReplaceAll(name, "\\", "/")
+	}
+	return name
+}
+
+// deviceOf returns "SCRN", "KYBD", "CON", "NUL" or "COM" if name is a device of DOS or
+// BASIC, and "" for a file. The printer is the screen, as for LPRINT.
+func deviceOf(name string) string {
+	name, colon := strings.CutSuffix(strings.ToUpper(name), ":")
+	switch name {
+	case "CON", "NUL":
+		return name
+	case "PRN", "LPT1", "LPT2", "LPT3":
+		return "SCRN"
+	}
+	if name, _, found := strings.Cut(name, ":"); found && len(name) == 4 {
+		switch name[:3] {
+		case "COM": // COM1:9600,N,8,1
+			return "COM"
+		case "LPT":
+			return "SCRN"
+		}
+	}
+	if colon {
+		switch name {
+		case "SCRN", "KYBD":
+			return name
+		case "CONS":
+			return "CON"
+		case "COM1", "COM2":
+			return "COM"
+		}
+	}
+	return ""
+}
+
+// openDevice opens the keyboard or the screen as a file.
+func (fm *FileManager) openDevice(num int, device string, mode FileMode) error {
+	bf := &BasicFile{Mode: FileModeOutput, RecLen: 128, Number: num}
+	switch {
+	case mode == FileModeInput && device != "SCRN":
+		bf.Mode = FileModeInput
+		bf.Reader = bufio.NewReader(&textReader{file: keyboardReader{}})
+	case mode != FileModeInput && device != "KYBD":
+		bf.printer = NewPrinter(screenWriter{}, "\r\n")
+	default:
+		return newError(54)
+	}
+	// For the statements that need a file, such as CLOSE and LOF.
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		return err
+	}
+	bf.Handle = f
+	fm.files[num] = bf
+	return nil
+}
+
+// keyboardReader reads the lines that the user types.
+type keyboardReader struct{}
+
+func (keyboardReader) Read(p []byte) (int, error) {
+	line, err := readLine(false)
+	if err != nil {
+		return 0, err
+	}
+	Out.Entered(line, false)
+	return copy(p, line+"\n"), nil
+}
+
+// screenWriter prints on the screen.
+type screenWriter struct{}
+
+func (screenWriter) Write(p []byte) (int, error) {
+	Out.write(string(p))
+	return len(p), nil
 }
 
 // isBusy reports whether the file info is open in a way that forbids to open it
@@ -305,7 +461,9 @@ func (r *textReader) Read(p []byte) (int, error) {
 //
 // The parser here handles quoted strings (with doubled-quote escaping) so that
 // strings written with WRITE # (which quote-wraps strings) can be read back
-// faithfully with INPUT #. Blanks and line ends before an item are skipped.
+// faithfully with INPUT #. Blanks and line ends before an item are skipped, as
+// the manuals of QuickBASIC and Turbo BASIC say. (PC-BASIC takes an empty line as an
+// empty item.)
 func (fm *FileManager) FileInput(num int) (string, error) {
 	bf, err := fm.getFile(num)
 	if err != nil {
@@ -475,6 +633,9 @@ func (fm *FileManager) Printer(num int) (*Printer, error) {
 	if bf.Mode == FileModeInput {
 		return nil, newError(54)
 	}
+	if bf.readOnly {
+		return nil, newError(75)
+	}
 	if bf.printer == nil {
 		bf.printer = NewPrinter(fm.getWriter(bf), "\r\n")
 	}
@@ -616,6 +777,9 @@ func (fm *FileManager) RandomGet(num int, rec int) error {
 		return err
 	}
 
+	if bf.noRead {
+		return newError(75)
+	}
 	n, err := bf.Handle.Read(bf.FieldBuf)
 	if err != nil && err != io.EOF {
 		return err
@@ -623,6 +787,7 @@ func (fm *FileManager) RandomGet(num int, rec int) error {
 	clear(bf.FieldBuf[n:]) // a record that is not in the file has zero bytes
 	bf.lastRec = rec
 	bf.pastEnd = n < bf.RecLen
+	bf.startRecord()
 	bf.refresh(0, bf.RecLen)
 	return nil
 }
@@ -651,10 +816,14 @@ func (fm *FileManager) RandomPut(num int, rec int) error {
 		return err
 	}
 
+	if bf.readOnly {
+		return newError(75)
+	}
 	if _, err = bf.Handle.Write(bf.FieldBuf); err != nil {
 		return err
 	}
 	bf.lastRec = rec
+	bf.startRecord()
 	return nil
 }
 
@@ -731,6 +900,9 @@ func (fm *FileManager) BinaryGetCur(num int, size int) (string, error) {
 	if size < 0 {
 		return "", newError(5)
 	}
+	if bf.noRead {
+		return "", newError(75)
+	}
 	buf := make([]byte, size)
 	n, err := io.ReadFull(bf.Handle, buf)
 	// GET$ at the end of the file is no error: the string is shorter or empty.
@@ -749,6 +921,9 @@ func (fm *FileManager) BinaryPutCur(num int, data string) error {
 	}
 	if bf.Mode != FileModeBinary {
 		return fmt.Errorf("file #%d not open for binary access: %w", num, newError(54))
+	}
+	if bf.readOnly {
+		return newError(75)
 	}
 	_, err = bf.Handle.Write([]byte(data))
 	return err
@@ -769,7 +944,7 @@ func (fm *FileManager) Eof(num int) (bool, error) {
 		return false, newError(54)
 	}
 
-	if bf.Reader != nil {
+	if bf.Reader != nil && bf.Mode != FileModeRandom {
 		_, err := bf.Reader.Peek(1)
 		return err == io.EOF, nil
 	}
@@ -900,13 +1075,16 @@ func (fm *FileManager) FileSeekPos(num int) (int64, error) {
 // Kill deletes files (BASIC's KILL). The last element of name may contain the
 // wildcards * and ?. Directories are never deleted, and as in DOS, where KILL
 // skips hidden files, * and ? do not match a leading dot.
-func Kill(name string) error {
+func (fm *FileManager) Kill(name string) error {
+	name = dosPath(name)
 	dir, pattern := filepath.Split(name)
 	if !strings.ContainsAny(pattern, "*?") {
 		if info, err := os.Lstat(name); err != nil {
 			return err
 		} else if info.IsDir() {
 			return newError(53)
+		} else if fm.isBusy(info, FileModeOutput) {
+			return newError(55)
 		}
 		return os.Remove(name)
 	}
@@ -933,6 +1111,9 @@ func Kill(name string) error {
 			continue
 		}
 		found = true
+		if info, err := e.Info(); err == nil && fm.isBusy(info, FileModeOutput) {
+			return newError(55)
+		}
 		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
 			return err
 		}
@@ -944,9 +1125,12 @@ func Kill(name string) error {
 }
 
 // RenameFile is BASIC's NAME old AS new. It never replaces an existing file.
-func RenameFile(oldName, newName string) error {
-	if _, err := os.Lstat(oldName); err != nil {
+func (fm *FileManager) RenameFile(oldName, newName string) error {
+	oldName, newName = dosPath(oldName), dosPath(newName)
+	if info, err := os.Lstat(oldName); err != nil {
 		return err
+	} else if fm.isBusy(info, FileModeOutput) {
+		return newError(55)
 	}
 	if _, err := os.Lstat(newName); err == nil {
 		return newError(58)
@@ -954,8 +1138,15 @@ func RenameFile(oldName, newName string) error {
 	return PathError(os.Rename(oldName, newName))
 }
 
+// Chdir is BASIC's CHDIR.
+func Chdir(name string) error { return PathError(os.Chdir(dosPath(name))) }
+
+// Mkdir is BASIC's MKDIR.
+func Mkdir(name string) error { return PathError(os.Mkdir(dosPath(name), 0o755)) }
+
 // Rmdir removes an empty directory (BASIC's RMDIR).
 func Rmdir(name string) error {
+	name = dosPath(name)
 	if info, err := os.Lstat(name); err == nil && !info.IsDir() {
 		return newError(76)
 	}

@@ -17,7 +17,7 @@ func (g *CodeGenerator) emitPoint(x, y ast.Expression, step bool) (string, strin
 	xs := "float64(" + g.emitExpr(x) + ")"
 	ys := "float64(" + g.emitExpr(y) + ")"
 	if step {
-		return "rt.LastX()+" + xs, "rt.LastY()+" + ys
+		return "rt.StepX(" + xs + ")", "rt.StepY(" + ys + ")"
 	}
 	return xs, ys
 }
@@ -37,7 +37,7 @@ func (g *CodeGenerator) emitCircle(s *ast.CircleStmt) {
 	if s.End != nil {
 		end = g.emitExpr(s.End)
 	}
-	aspect := "1"
+	aspect := "rt.DefaultAspect()"
 	if s.Aspect != nil {
 		aspect = g.emitExpr(s.Aspect)
 	}
@@ -60,9 +60,7 @@ func (g *CodeGenerator) emitLine(s *ast.LineStmt) {
 		boxMode += ", " + g.bitOperand(s.Style, g.emitExpr(s.Style))
 	}
 	if s.IsStep2 {
-		// The second point is relative to the first one, which must be
-		// evaluated only once.
-		g.writeLinef("{ lineX_, lineY_ := %s, %s; rt.DrawLine(lineX_, lineY_, lineX_+%s, lineY_+%s, %s, %s) }",
+		g.writeLinef("rt.DrawLineStep(%s, %s, %s, %s, %s, %s)",
 			x1, y1, x2, y2, color, boxMode)
 		return
 	}
@@ -88,15 +86,20 @@ func (g *CodeGenerator) emitPaint(s *ast.PaintStmt) {
 	if s.FillColor != nil {
 		fillColor = "float64(" + g.emitExpr(s.FillColor) + ")"
 	}
-	borderColor := fillColor
-	if s.BorderColor != nil {
-		borderColor = "float64(" + g.emitExpr(s.BorderColor) + ")"
+	if s.BorderColor == nil { // the fill color, which must be evaluated only once
+		g.writeLinef("rt.PaintFill(%s, %s, %s)", x, y, fillColor)
+		return
 	}
+	borderColor := "float64(" + g.emitExpr(s.BorderColor) + ")"
 	g.writeLinef("rt.Paint(%s, %s, %s, %s)", x, y, fillColor, borderColor)
 }
 
 func (g *CodeGenerator) emitView(s *ast.ViewStatement) {
 	if s.IsPrint {
+		if s.Top == nil && s.Bottom == nil {
+			g.writeLine("rt.ViewPrintReset()")
+			return
+		}
 		top := "1"
 		bottom := "25"
 		if s.Top != nil {

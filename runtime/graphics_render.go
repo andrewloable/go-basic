@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+	"hash/maphash"
 	"math"
 	"os"
 	goruntime "runtime"
@@ -288,6 +289,7 @@ func startGraphicsWindow(req gfxStartRequest) {
 // program itself have run by then, so its open files are closed.
 func exitOnBasicError() {
 	r := recover()
+	resetTextWindow()
 	RestoreTerminal() // INKEY$ may have changed it; also when the program ends normally
 	if r == nil {
 		return
@@ -302,6 +304,57 @@ func exitOnBasicError() {
 	os.Exit(1)
 }
 
+// EndProgram does what the program needs before it ends: it waits for the end of the
+// sound, and gives the terminal back. With wait, for END but not for SYSTEM, it also
+// waits for a key in the window, so that the last picture can be seen. The user can
+// close the window instead: PRINT # and PUT have written their data to the files by then.
+func EndProgram(wait bool) {
+	WaitSound()
+	if wait && gfxWindowCreated.Load() {
+		syncText()
+		if screenSum() != seenScreen {
+			for len(gfxKeyBuf) > 0 { // typed before the end
+				<-gfxKeyBuf
+			}
+			gfxEnded.Store(true)
+			<-gfxKeyBuf
+		}
+	}
+	resetTextWindow()
+	RestoreTerminal()
+}
+
+// gfxEnded tells the window that the program has ended and waits for a key.
+var gfxEnded atomic.Bool
+
+// WindowEnded reports whether the program has ended and only waits for a key.
+func WindowEnded() bool { return gfxEnded.Load() }
+
+// seenScreen is the screenSum when the program got the last key from the window. A
+// program that has waited for a key itself after its last output, does not wait again.
+var seenScreen uint64
+
+var screenSeed = maphash.MakeSeed()
+
+// screenSum returns a number for what the window shows.
+func screenSum() uint64 {
+	var h maphash.Hash
+	h.SetSeed(screenSeed)
+	for _, row := range CurrentScreen.Framebuffer {
+		h.Write(row)
+	}
+	if tb := TextBuf.Load(); tb != nil {
+		tb.mu.Lock()
+		defer tb.mu.Unlock()
+		for _, row := range tb.Cells {
+			for _, c := range row {
+				h.Write([]byte{c.Char, c.Fg, c.Bg})
+			}
+		}
+	}
+	return h.Sum64()
+}
+
 // RunMain runs the BASIC program in a goroutine while keeping the main OS
 // thread available for Ebitengine window creation (required by macOS).
 // The generated main() should call rt.RunMain(basicMain).
@@ -311,17 +364,16 @@ func RunMain(basicProgram func()) {
 		// In headless mode or without the package runtime/window, no window will ever be created. Run directly.
 		defer exitOnBasicError()
 		basicProgram()
-		WaitSound()
+		EndProgram(true)
 		return
 	}
 
 	go func() {
 		defer exitOnBasicError()
 		basicProgram()
-		WaitSound()
+		EndProgram(true)
 		// Clean up text writer if active before exiting.
 		UninstallTextWriter()
-		RestoreTerminal() // before main can return
 		// Signal the Ebitengine window to exit and the main thread to stop.
 		gfxExiting.Store(true)
 		close(mainDone)
@@ -502,6 +554,7 @@ func graphicsReadLine(newline bool) string {
 				if newline {
 					writeScreen("\n") // echo newline
 				}
+				seenScreen = screenSum()
 				return string(buf)
 			}
 			if k == "\x08" || k == "\x7f" {
@@ -528,6 +581,7 @@ func graphicsReadLine(newline bool) string {
 func InkeyFromGraphics() string {
 	select {
 	case k := <-gfxKeyBuf:
+		seenScreen = screenSum()
 		return k
 	default:
 		return ""

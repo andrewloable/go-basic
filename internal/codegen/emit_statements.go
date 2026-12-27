@@ -101,11 +101,11 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 	case *ast.RestoreStatement:
 		g.emitRestore(s)
 	case *ast.EndStatement:
-		g.emitEnd("os.Exit(0)")
+		g.emitEnd(true, "os.Exit(0)")
 	case *ast.StopStatement:
-		g.emitEnd("os.Exit(0) // STOP")
+		g.emitEnd(true, "os.Exit(0) // STOP")
 	case *ast.SystemStatement:
-		g.emitEnd("os.Exit(0) // SYSTEM")
+		g.emitEnd(false, "os.Exit(0) // SYSTEM")
 	case *ast.LineNumberStatement:
 		g.emitLineNumber(s)
 	case *ast.LabelStatement:
@@ -161,17 +161,17 @@ func (g *CodeGenerator) emitStatement(stmt ast.Statement) {
 	case *ast.SeekStatement:
 		g.emitSeek(s)
 	case *ast.KillStatement:
-		g.emitChecked(fmt.Sprintf("rt.Kill(%s)", g.emitExpr(s.Filename)))
+		g.needFileManager = true
+		g.emitChecked(fmt.Sprintf("fm.Kill(%s)", g.emitExpr(s.Filename)))
 	case *ast.ShellStatement:
 		g.emitChecked(fmt.Sprintf("rt.ShellStatement(%s)", g.emitExpr(s.Command)))
 	case *ast.NameStatement:
-		g.emitChecked(fmt.Sprintf("rt.RenameFile(%s, %s)", g.emitExpr(s.OldName), g.emitExpr(s.NewName)))
+		g.needFileManager = true
+		g.emitChecked(fmt.Sprintf("fm.RenameFile(%s, %s)", g.emitExpr(s.OldName), g.emitExpr(s.NewName)))
 	case *ast.ChdirStatement:
-		g.imports["os"] = true
-		g.emitChecked(fmt.Sprintf("rt.PathError(os.Chdir(%s))", g.emitExpr(s.Path)))
+		g.emitChecked(fmt.Sprintf("rt.Chdir(%s)", g.emitExpr(s.Path)))
 	case *ast.MkdirStatement:
-		g.imports["os"] = true
-		g.emitChecked(fmt.Sprintf("rt.PathError(os.Mkdir(%s, 0755))", g.emitExpr(s.Path)))
+		g.emitChecked(fmt.Sprintf("rt.Mkdir(%s)", g.emitExpr(s.Path)))
 	case *ast.RmdirStatement:
 		g.emitChecked(fmt.Sprintf("rt.Rmdir(%s)", g.emitExpr(s.Path)))
 	case *ast.LocateStatement:
@@ -731,12 +731,10 @@ func (g *CodeGenerator) emitOnComputedGoto(s *ast.OnComputedGotoStatement) {
 	g.writeLine("}")
 }
 
-// emitEnd ends the program with the Go statement exit.
-func (g *CodeGenerator) emitEnd(exit string) {
+// emitEnd ends the program with the Go statement exit. With wait, a window stays open
+// until the user has seen the last picture.
+func (g *CodeGenerator) emitEnd(wait bool, exit string) {
 	g.imports["os"] = true
-	if g.sound {
-		g.writeLine("rt.WaitSound()")
-	}
-	g.writeLine("rt.RestoreTerminal()")
+	g.writeLinef("rt.EndProgram(%t)", wait)
 	g.writeLine(exit)
 }

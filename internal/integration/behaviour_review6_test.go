@@ -7,7 +7,7 @@ func TestBehaviourReview6(t *testing.T) {
 	runBehaviour(t, skipVM(vmNoGraphics, []behaviourCase{
 		// WINDOW inside VIEW, STEP after each statement, sprites, then CLS in the
 		// viewport. POINT(0) is relative to the viewport while it is active.
-		{name: "window_view_step_sprite_cls", want: "6 60 120 9 9 120 0 7 0 200",
+		{name: "window_view_step_sprite_cls", want: "6 60 120 9 9 0 0 7 0 320",
 			src: "SCREEN 9\nDIM S%(200)\nWINDOW (0,0)-(100,100)\nVIEW (100,100)-(300,300),,7\n" +
 				"PSET (50,50),2\nLINE -STEP(10,10),3\nCIRCLE STEP(0,0),5,4\nPAINT STEP(0,0),6,4\n" +
 				"A = POINT(60,60): B = POINT(2): C = POINT(0)\n" +
@@ -27,9 +27,9 @@ func TestBehaviourReview6(t *testing.T) {
 			src: "SCREEN 9\nDIM A%(200)\nPSET (-5,-5),1: PSET (700,400),2\nLINE (-50,-50)-(700,400),3\n" +
 				"LINE (-20,-20)-(-10,900),4,B\nLINE (-20,340)-(900,900),5,BF\nCIRCLE (0,0),50,6\n" +
 				"CIRCLE (639,349),60,7,.1,3\nCIRCLE (320,-10),30,8,,,.5\nPAINT (-1,-1),1\n" +
-				"GET (-5,-5)-(5,5),A%\nPUT (-5,-5),A%,PSET\nPUT (636,346),A%,PSET\nDRAW \"BM-20,-20 C3 M700,500 U900\"\n" +
+				"GET (0,0)-(10,10),A%\nPUT (0,0),A%,PSET\nPUT (629,339),A%,PSET\nDRAW \"BM-20,-20 C3 M700,500 U900\"\n" +
 				"VIEW (100,100)-(120,120),1,2\nLINE (-50,10)-(50,10),4\nCIRCLE (10,10),40,5\nPAINT (0,0),6,4\n" +
-				"PUT (18,18),A%,PRESET\nPAINT (-1,-1),7\nX = POINT(21,10)\nCLS\nVIEW\n" +
+				"PUT (10,10),A%,PRESET\nPAINT (-1,-1),7\nX = POINT(21,10)\nCLS\nVIEW\n" +
 				"PRINT POINT(99,99); POINT(0,349); POINT(121,110); POINT(110,110); X\n"},
 	}))
 }

@@ -81,7 +81,7 @@ func TestScrollMovesPixels(t *testing.T) {
 	pretendWindow(t)
 	ScreenMode(9)
 	Pset(300, 14, 5) // in the second text row
-	for i := 1; i <= 25; i++ {
+	for i := 1; i <= 24; i++ {
 		fmt.Println("line", i)
 	}
 	UninstallTextWriter()
@@ -91,11 +91,11 @@ func TestScrollMovesPixels(t *testing.T) {
 	if got := rowText(0); got != "line 2" {
 		t.Errorf("first row = %q, want line 2", got)
 	}
-	if got := rowPixels(24); len(got) != 1 {
+	if got := rowPixels(23); len(got) != 1 {
 		t.Errorf("last row has pixels %v, want it empty", got)
 	}
-	if got := rowPixels(23); got[15] == 0 {
-		t.Errorf("row of line 25 has pixels %v, want text", got)
+	if got := rowPixels(22); got[15] == 0 {
+		t.Errorf("row of line 24 has pixels %v, want text", got)
 	}
 }
 
@@ -166,7 +166,7 @@ func TestUninstallDoesNotWaitForChild(t *testing.T) {
 	if d := time.Since(start); d > 3*time.Second {
 		t.Errorf("UninstallTextWriter took %v", d)
 	}
-	if got := rowText(23); got != "line 2000" {
+	if got := rowText(22); got != "line 2000" {
 		t.Errorf("last line = %q, want line 2000", got)
 	}
 }
@@ -183,14 +183,14 @@ func TestDrawEndPoints(t *testing.T) {
 		{"S8 R10", 120, 100},
 		{"S2 R10", 105, 100},
 		{"R10", 110, 100},
-		{"A1 U10", 90, 100},
+		{"A1 U10", 87, 100},
 		{"A2 U10", 100, 110},
-		{"A3 U10", 110, 100},
-		{"TA90 U10", 90, 100},
-		{"TA-90 U10", 110, 100},
-		{"TA45 R100", 171, 29},
+		{"A3 U10", 113, 100},
+		{"TA90 U10", 87, 100},
+		{"TA-90 U10", 114, 100},
+		{"TA45 R100", 171, 48},
 		{"TA90 A0 U10", 100, 90},
-		{"A1 M+10,0", 100, 90},
+		{"A1 M+10,0", 100, 93},
 		{"S8 M+10,-5", 120, 90},
 		{"BM 50 , 60", 50, 60},
 		{"B M 50,60 R 7", 57, 60},

@@ -46,6 +46,6 @@ func basicMain() {
 		rt.Out.Item("x is exactly 15")
 		rt.Out.Newline()
 	}
-	rt.RestoreTerminal()
+	rt.EndProgram(true)
 	os.Exit(0)
 }

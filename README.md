@@ -19,14 +19,14 @@ rt.Out.Newline()
 {
 	end_0 := float32(5)
 	step_0 := float32(1)
-	for I = float32(1); (step_0 > 0 && I <= end_0) || (step_0 < 0 && I >= end_0) || (step_0 == 0); I += step_0 {
+	for I = float32(1); (step_0 >= 0 && I <= end_0) || (step_0 < 0 && I >= end_0); I += step_0 {
 		rt.Out.Hold()
 		rt.Out.Item("COUNT:")
 		rt.Out.Item(I)
 		rt.Out.Newline()
 	}
 }
-rt.RestoreTerminal()
+rt.EndProgram(true)
 os.Exit(0)
 ```
 
@@ -111,6 +111,7 @@ go-basic transpile <file.bas>                Transpile to Go source (stdout)
 go-basic transpile <file.bas> -o <file.go>   Transpile and write to a file
 go-basic compile <file.bas>                  Compile to executable binary
 go-basic compile <file.bas> -o <output>      Compile with custom output name
+go-basic version                             Show the version
 go-basic help                                Show detailed help
 ```
 
@@ -170,6 +171,8 @@ Displays the full help including all supported BASIC features, screen modes, and
 | SCREEN 7 | 320x200 | 16 | EGA |
 | SCREEN 8 | 640x200 | 16 | EGA |
 | SCREEN 9 | 640x350 | 16 | EGA |
+| SCREEN 10 | 640x350 | 4 | EGA, monochrome |
+| SCREEN 11 | 640x480 | 2 | VGA |
 | SCREEN 12 | 640x480 | 16 | VGA |
 | SCREEN 13 | 320x200 | 256 | VGA/MCGA |
 

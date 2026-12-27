@@ -1,6 +1,7 @@
 package semantic
 
 import (
+	"math"
 	"strings"
 
 	"github.com/andrewloable/go-basic/internal/ast"
@@ -88,6 +89,13 @@ func (c *checker) declaration(s *checkScope, d ast.DimDecl, isArray bool) {
 	}
 	for _, r := range d.Dimensions {
 		c.number(s, r.Lower, r.Upper)
+		lower, known := 0.0, r.Lower == nil
+		if !known {
+			lower, known = c.constValue(s, r.Lower, 0)
+		}
+		if upper, ok := c.constValue(s, r.Upper, 0); ok && known && math.RoundToEven(upper) < math.RoundToEven(lower) {
+			c.errorf(r.BasePos, "the upper bound of %s is less than the lower bound", d.Name)
+		}
 	}
 	c.asType(d.BasePos, d.ElementType)
 	c.stringLength(s, d.StringLength)
@@ -100,7 +108,7 @@ func (c *checker) variableName(s *checkScope, pos ast.Position, name string, isA
 	if p == nil && isArray {
 		p = c.function(key) // A%(1) is a call of FUNCTION A AS INTEGER
 	}
-	if p != nil && p.scope != s {
+	if p != nil && (p.scope != s || p.isSub) {
 		c.duplicateProc(pos, name, p)
 	}
 }
@@ -185,11 +193,11 @@ func (c *checker) typeBlock(s *checkScope, t *ast.TypeBlockStatement) {
 	fields := make(map[string]bool)
 	for _, f := range t.Fields {
 		if key := strings.ToUpper(f.Name); fields[key] {
-			c.duplicate(t.BasePos, f.Name, "twice a field of TYPE "+t.Name)
+			c.duplicate(f.BasePos, f.Name, "twice a field of TYPE "+t.Name)
 		} else {
 			fields[key] = true
 		}
-		c.asType(t.BasePos, f.TypeName)
+		c.asType(f.BasePos, f.TypeName)
 		c.stringLength(s, f.Length)
 	}
 }

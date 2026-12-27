@@ -20,6 +20,6 @@ func basicMain() {
 	rt.Out.Hold()
 	rt.Out.Item("Hello, World!")
 	rt.Out.Newline()
-	rt.RestoreTerminal()
+	rt.EndProgram(true)
 	os.Exit(0)
 }

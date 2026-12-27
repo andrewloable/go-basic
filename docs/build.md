@@ -46,9 +46,13 @@ Tests with a real window, keyboard and sound card are skipped unless `GOBASIC_DE
 GOBASIC_DEVICE_TESTS=1 go test -p 1 -run 'TestWindow|TestGorilla|TestSound|TestProgramWithDevices' . ./internal/integration
 ```
 
-On Linux they need `xvfb`, `xdotool`, `openbox`, `imagemagick`, `pulseaudio`, `pulseaudio-utils` and `libasound2-plugins`. The other systems run only `TestProgramWithDevices`, which opens a window for a moment.
+On Linux they need `xvfb`, `xdotool`, `openbox`, `imagemagick`, `pulseaudio`, `pulseaudio-utils` and `libasound2-plugins`. The other systems run only `TestProgramWithDevices`, which opens a window for a moment, and `TestSoundSpeed`.
 
-The window tests compare the window with the pictures in `testdata/window`. After a wanted change, run them with `-args -update-pictures` and look at every changed picture.
+The window tests compare the window with the pictures in `testdata/window`. After a wanted change, take them again and look at every changed picture:
+
+```sh
+GOBASIC_DEVICE_TESTS=1 go test -run 'TestWindow|TestGorilla' ./internal/integration -args -update-pictures
+```
 
 ## Code Coverage
 

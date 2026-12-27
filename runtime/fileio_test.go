@@ -1564,28 +1564,28 @@ func TestKillRenameRmdir(t *testing.T) {
 	if err := os.Mkdir(at("sub.tmp"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	code("KILL dir", Kill(at("sub.tmp")), 53)
-	code("KILL missing", Kill(at("missing")), 53)
-	code("KILL no match", Kill(at("*.zzz")), 53)
-	code("KILL in missing dir", Kill(filepath.Join(dir, "no", "*.tmp")), 53)
-	code("KILL ?", Kill(at("a?.tmp")), 0)
+	code("KILL dir", NewFileManager().Kill(at("sub.tmp")), 53)
+	code("KILL missing", NewFileManager().Kill(at("missing")), 53)
+	code("KILL no match", NewFileManager().Kill(at("*.zzz")), 53)
+	code("KILL in missing dir", NewFileManager().Kill(filepath.Join(dir, "no", "*.tmp")), 53)
+	code("KILL ?", NewFileManager().Kill(at("a?.tmp")), 0)
 	left("KILL ?", ".hidden", "a10.tmp", "b.txt", "noext", "sub.tmp", "x1.dat", "x[1].dat")
-	code("KILL *", Kill(at("*.tmp")), 0)
-	code("KILL [", Kill(at("x[1]*")), 0)
+	code("KILL *", NewFileManager().Kill(at("*.tmp")), 0)
+	code("KILL [", NewFileManager().Kill(at("x[1]*")), 0)
 	left("KILL *", ".hidden", "b.txt", "noext", "sub.tmp", "x1.dat")
 
-	code("NAME onto file", RenameFile(at("b.txt"), at("noext")), 58)
-	code("NAME missing", RenameFile(at("missing"), at("noext")), 53)
-	code("NAME to missing dir", RenameFile(at("b.txt"), filepath.Join(dir, "no", "x")), 76)
+	code("NAME onto file", NewFileManager().RenameFile(at("b.txt"), at("noext")), 58)
+	code("NAME missing", NewFileManager().RenameFile(at("missing"), at("noext")), 53)
+	code("NAME to missing dir", NewFileManager().RenameFile(at("b.txt"), filepath.Join(dir, "no", "x")), 76)
 	if data, _ := os.ReadFile(at("noext")); string(data) != "noext" {
 		t.Errorf("NAME replaced the file: %q", data)
 	}
-	code("NAME", RenameFile(at("b.txt"), at("c.txt")), 0)
+	code("NAME", NewFileManager().RenameFile(at("b.txt"), at("c.txt")), 0)
 
 	code("RMDIR file", Rmdir(at("c.txt")), 76)
 	code("RMDIR missing", Rmdir(at("missing")), 76)
 	code("RMDIR", Rmdir(at("sub.tmp")), 0)
 	left("RMDIR", ".hidden", "c.txt", "noext", "x1.dat")
-	code("KILL *.*", Kill(at("*.*")), 0)
+	code("KILL *.*", NewFileManager().Kill(at("*.*")), 0)
 	left("KILL *.*", ".hidden")
 }

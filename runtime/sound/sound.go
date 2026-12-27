@@ -43,7 +43,10 @@ func (q *queue) add(pcm []byte, now time.Time, bytesPerSecond int) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	at := int(now.Sub(q.start).Seconds()*float64(bytesPerSecond)) &^ 1
-	if q.start.IsZero() || at < q.end {
+	// A device that has played all tones reads silence all the time. If it is far
+	// behind, it has stopped for a while: do not make up for that.
+	stopped := len(q.pcm) == 0 && at-q.end > bytesPerSecond/5
+	if q.start.IsZero() || at < q.end || stopped {
 		at = q.end // the device has read this far already
 		q.start = now.Add(-time.Duration(float64(at) / float64(bytesPerSecond) * float64(time.Second)))
 	}
@@ -81,7 +84,7 @@ func open(sampleRate int) {
 	}
 	<-ready
 	player = context.NewPlayer(&tones)
-	player.SetBufferSize(sampleRate / 50 * 2) // 20 ms: a tone starts soon after play
+	player.SetBufferSize(sampleRate / 10 * 2) // 100 ms: a device can ask for 70 ms at once
 	player.Play()
 	time.Sleep(100 * time.Millisecond) // a device can lose the first moment: let it be silent
 }

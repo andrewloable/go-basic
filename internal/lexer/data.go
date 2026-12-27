@@ -35,7 +35,8 @@ func (l *Lexer) readDataText() (string, bool) {
 		item = rest[:i]
 	}
 	// The minus of a negative number is a token of its own.
-	if dataNumber.MatchString(item) {
+	if m := dataNumber.FindStringSubmatch(item); m != nil {
+		l.dataText = strings.TrimRight(strings.TrimSuffix(item, m[3]), " \t")
 		return "", false
 	}
 	for i := 0; i < len(item); i++ {

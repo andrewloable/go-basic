@@ -1,6 +1,9 @@
 package runtime
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // Pictures and errors that were compared with PC-BASIC.
 
@@ -76,9 +79,10 @@ func TestGraphicsArgumentErrors(t *testing.T) {
 }
 
 // A character in the last column of the last row does not scroll the screen, but
-// the next one does, and a new line moves on by one row only.
+// the next one does. A new line after a full row leaves an empty row, as anywhere.
 func TestLastCell(t *testing.T) {
 	tb := NewTextBuffer(4, 3)
+	tb.setRegion(0, 2)
 	put := func(s string) {
 		for i := range len(s) {
 			tb.PutChar(s[i])
@@ -101,11 +105,11 @@ func TestLastCell(t *testing.T) {
 	put("e")
 	check("    abcde   ")
 	put("fgh\n")
-	check("abcdefgh    ")
+	check("efgh        ")
 	put("ijkl")
 	tb.SetCursor(0, 0)
 	put("T")
-	check("Tbcdefghijkl")
+	check("Tfgh    ijkl")
 }
 
 func TestVGAColors(t *testing.T) {
@@ -140,5 +144,157 @@ func TestTextColorInGraphics(t *testing.T) {
 	}
 	if got := CurrentScreen.Palette[0]; got != (Color{0, 0, 170}) {
 		t.Errorf("background = %v, want blue", got)
+	}
+}
+
+// The text of SCREEN 12 has 30 rows of 16 pixels, and CSRLIN follows them.
+func TestThirtyRows(t *testing.T) {
+	pretendWindow(t)
+	row := func(want int) {
+		t.Helper()
+		if got := Out.Row(); got != want {
+			t.Errorf("CSRLIN = %d, want %d", got, want)
+		}
+	}
+	lines := func(n int) {
+		for range n {
+			Out.Item("x")
+			Out.Newline()
+		}
+	}
+	ScreenMode(12)
+	lines(27)
+	row(28)
+	lines(10)
+	row(29)
+	ViewPrint(10, 20)
+	row(10)
+	lines(40)
+	row(20)
+	DrawLine(0, 0, 639, 479, 4, "BF")
+	Cls(2)
+	row(10)
+	for y, want := range map[float64]float64{143: 4, 144: 0, 319: 0, 320: 4} {
+		if got := Point(5, y); got != want {
+			t.Errorf("CLS 2: pixel row %v = %v, want %v", y, got, want)
+		}
+	}
+	Cls(0)
+	row(10)
+	ViewPrintReset()
+	Locate(30, 1)
+	lines(2)
+	row(29)
+	if a, b := rowText(27), rowText(29); a != "x" || b != "x" {
+		t.Errorf("rows 28 and 30 = %q, %q, want x", a, b)
+	}
+	ScreenMode(9)
+	lines(30)
+	row(24)
+}
+
+// A circle is round on a 4:3 screen. The radii are those of PC-BASIC.
+func TestDefaultAspect(t *testing.T) {
+	defer ScreenMode(0)
+	for mode, want := range map[int][2]int{1: {60, 50}, 2: {100, 42}, 9: {100, 73}, 12: {100, 100}} {
+		ScreenMode(mode)
+		x, y := CurrentScreen.Width/2, CurrentScreen.Height/2
+		Circle(float64(x), float64(y), float64(want[0]), 1, 0, 0, DefaultAspect())
+		if Point(float64(x), float64(y-want[1])) != 1 || Point(float64(x), float64(y-want[1]-1)) != 0 || Point(float64(x+want[0]), float64(y)) != 1 {
+			t.Errorf("SCREEN %d: the circle is not %d pixels high", mode, 2*want[1]+1)
+		}
+	}
+}
+
+func TestKeyLine(t *testing.T) {
+	for in, want := range map[string]string{"abc": "abc", "\u00e9t\u00e9": "\x82t\x82", "\u4e2d": "?", "\x82": "\x82"} {
+		if got := keyLine(in); got != want {
+			t.Errorf("keyLine(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Text windows: CLS clears only the window, and the cursor stays inside.
+func TestTextWindow(t *testing.T) {
+	for _, mode := range []int{0, 9} {
+		pretendWindow(t)
+		ScreenMode(9)
+		ScreenMode(mode)
+		Out.Item("title")
+		ViewPrint(5, 10)
+		Out.Item("gone")
+		Cls(-1)
+		Out.Item("text")
+		if a, b, r := rowText(0), rowText(4), Out.Row(); a != "title" || b != "text" || r != 5 {
+			t.Errorf("SCREEN %d: rows 1 and 5 = %q, %q, CSRLIN %d; want title, text, 5", mode, a, b, r)
+		}
+		if code := raised(t, func() { Locate(12, 1) }); code != 5 {
+			t.Errorf("SCREEN %d: LOCATE outside: error %d, want 5", mode, code)
+		}
+		Locate(25, 1)
+		Out.Item("status")
+		Out.Newline()
+		if a, r := rowText(24), Out.Row(); a != "status" || r != 10 {
+			t.Errorf("SCREEN %d: row 25 = %q, CSRLIN %d, want status, 10", mode, a, r)
+		}
+		Locate(7, 3)
+		ViewPrintReset()
+		if r, c := Out.Row(), Out.Pos(); r != 7 || c != 3 {
+			t.Errorf("SCREEN %d: cursor %d,%d after VIEW PRINT, want 7,3", mode, r, c)
+		}
+	}
+}
+
+func TestInputAcrossRows(t *testing.T) {
+	pretendWindow(t)
+	ScreenMode(1) // 40 columns
+	for range 44 {
+		WindowKey("x")
+	}
+	for range 8 {
+		WindowKey("\x08")
+	}
+	for range 4 {
+		WindowKey("y")
+	}
+	WindowKey("\r")
+	line, _ := InputPrompt("")
+	if want := strings.Repeat("x", 36) + "yyyy"; line != want || rowText(0)+rowText(1) != want || Out.Row() != 3 {
+		t.Errorf("line %q, rows %q, %q, CSRLIN %d", line, rowText(0), rowText(1), Out.Row())
+	}
+	Out.Item("A\aB")
+	if got := rowText(2); got != "AB" {
+		t.Errorf("row 3 = %q, want AB", got)
+	}
+}
+
+// A trapped error leaves the viewport and the last point.
+func TestStateAfterError(t *testing.T) {
+	defer ScreenMode(0)
+	ScreenMode(7)
+	ViewPort(10, 10, 100, 100, -1, -1)
+	Pset(5, 6, 1)
+	for name, f := range map[string]func(){
+		"VIEW":   func() { ViewPort(20, 20, 200, 150, 300, -1) },
+		"CIRCLE": func() { Circle(50, 50, -1, 1, 0, 0, 1) },
+		"PAINT":  func() { Paint(50, 50, 1, 300) },
+	} {
+		if code := raised(t, f); code != 5 || LastX() != 5 || LastY() != 6 {
+			t.Errorf("%s: error %d, last point %v,%v, want 5 and 5,6", name, code, LastX(), LastY())
+		}
+	}
+	Pset(110, 110, 3) // outside the viewport
+	ViewReset()
+	if got := Point(120, 120); got != 0 {
+		t.Errorf("the viewport is gone: pixel %v", got)
+	}
+	sprite := make([]int16, 100)
+	GraphicsGet(10, 10, 20, 20, &sprite)
+	if LastX() != 20 || LastY() != 20 {
+		t.Errorf("last point after GET %v,%v, want 20,20", LastX(), LastY())
+	}
+	DrawLineStep(10.4, 10, .4, 5, 1, "")
+	if LastX() != 10 {
+		t.Errorf("LINE (10.4,10)-STEP(.4,5) ends at %v, want 10", LastX())
 	}
 }

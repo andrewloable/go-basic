@@ -61,6 +61,7 @@ import (
 	"fmt"
 	"math"
 	"math/bits"
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -251,6 +252,7 @@ func ScreenMode(mode int) {
 		// Switching to text mode while the Ebitengine window is open:
 		// render text in the window instead of closing it.
 		setCurrentScreen(s)
+		Out.last, Out.rows = s.textRows()-2, s.textRows()
 		gfxTextMode.Store(true)
 		gfxActive.Store(true)
 		// Resize the window to 640x400 (80 cols × 8px, 25 rows × 16px).
@@ -273,22 +275,24 @@ func ScreenMode(mode int) {
 	// Close any existing graphics window before switching modes.
 	CloseGraphicsWindow()
 	setCurrentScreen(s)
+	Out.last, Out.rows = s.textRows()-2, s.textRows()
 	// Open a graphics window for non-text modes.
 	if mode != 0 {
 		OpenGraphicsWindow()
 		// Install text writer so PRINT/INPUT text renders into the framebuffer
 		// via the Ebitengine window instead of going to the terminal.
 		textCols := spec.w / 8
-		textRows := 25
-		if spec.h < 25*8 {
-			textRows = spec.h / 8
-		}
-		if spec.h == 480 {
-			textRows = 30 // SCREEN 11 and 12
-		}
-		InstallTextWriterWithSize(textCols, textRows)
+		InstallTextWriterWithSize(textCols, s.textRows())
 		TextBuf.Load().SetColor(s.FgColor, 0)
 	}
+}
+
+// textRows returns the number of text rows on the screen.
+func (s *Screen) textRows() int {
+	if s.Height == 480 {
+		return 30 // SCREEN 11 and 12
+	}
+	return screenRows
 }
 
 // setCurrentScreen replaces CurrentScreen.
@@ -661,11 +665,19 @@ func DrawLine(x1, y1, x2, y2, color float64, boxMode string, style ...int) {
 	}
 }
 
+// DrawLineStep is DrawLine for LINE (x1,y1)-STEP(dx,dy): the second point is relative
+// to the first. Without WINDOW both are in whole pixels.
+func DrawLineStep(x1, y1, dx, dy, color float64, boxMode string, style ...int) {
+	if !CurrentScreen.WindowActive {
+		x1, y1 = math.RoundToEven(x1), math.RoundToEven(y1)
+	}
+	DrawLine(x1, y1, x1+stepDistance(dx), y1+stepDistance(dy), color, boxMode, style...)
+}
+
 // Circle draws an ellipse or arc.
 // aspect: 1.0 = circle, <1 = wide ellipse, >1 = tall ellipse. The radius is the
 // longer one: the x radius up to an aspect of 1, the y radius above. The generated code
-// passes 1 when the program gives no aspect. BASIC computes that default from the
-// screen mode, because DOS pixels were not square; they are square here.
+// passes DefaultAspect when the program gives no aspect.
 // start/end are in radians, counter-clockwise; 0,0 means full circle. A negative
 // start or end stands for its absolute value plus a line from the centre to
 // that end of the arc.
@@ -674,8 +686,7 @@ func Circle(x, y, radius, color, start, end, aspect float64) {
 	defer gfxMu.Unlock()
 	gfxChanged = true
 	cx, cy := toScreen(x, y)
-	c := useColor(color)
-	setLastPoint(x, y)
+	c := colorIndex(color)
 	if s := CurrentScreen; s.WindowActive {
 		// The radius is measured along the x axis.
 		_, _, w, _ := s.viewArea()
@@ -684,6 +695,8 @@ func Circle(x, y, radius, color, start, end, aspect float64) {
 	if toInteger(radius) < 0 || math.Abs(start) > maxAngle || math.Abs(end) > maxAngle {
 		Raise(5)
 	}
+	setLastPoint(x, y)
+	CurrentScreen.DrawColor = c
 
 	rx := radius
 	ry := radius * aspect
@@ -785,14 +798,8 @@ func plotCirclePoints(cx, cy, x, y int, color byte) {
 //
 // BASIC: PAINT (x,y), fillColor, borderColor
 //
-// The implementation uses a BFS (breadth-first search) queue. This is the
-// standard "bucket fill" algorithm found in paint programs. Alternatives include
-// DFS (recursive, risks stack overflow on large areas) and scan-line fill
-// (faster but more complex to implement). BFS is chosen here for correctness
-// and simplicity.
-//
-// 4-directional connectivity means only up/down/left/right neighbours are
-// examined, not diagonals — matching Turbo BASIC's original behaviour.
+// Only the neighbours above, below, left and right count, not the diagonal ones.
+// See floodFill.
 func Paint(x, y, fillColor, borderColor float64) {
 	gfxMu.Lock()
 	defer gfxMu.Unlock()
@@ -800,11 +807,14 @@ func Paint(x, y, fillColor, borderColor float64) {
 	if CurrentScreen.Framebuffer == nil {
 		return
 	}
-	startX, startY := toScreen(x, y)
+	fill, border := colorIndex(fillColor), colorIndex(borderColor)
 	setLastPoint(x, y)
-	border := colorIndex(borderColor)
-	floodFill(startX, startY, useColor(fillColor), border)
+	CurrentScreen.DrawColor = fill
+	floodFill(CurrentScreen.CursorX, CurrentScreen.CursorY, fill, border)
 }
+
+// PaintFill is Paint without a border color: the fill color is the border too.
+func PaintFill(x, y, fillColor float64) { Paint(x, y, fillColor, fillColor) }
 
 // floodFill is Paint for a framebuffer position. The caller holds gfxMu.
 func floodFill(startX, startY int, fc, bc byte) {
@@ -865,12 +875,29 @@ func floodFill(startX, startY int, fc, bc byte) {
 	}
 }
 
-// rotateDirection turns a vector counter-clockwise by an angle in degrees. The y
-// axis of the screen points down.
+// DefaultAspect is the aspect of CIRCLE if the program gives none: a circle looks
+// round on a screen with the shape 4:3.
+func DefaultAspect() float64 {
+	return float64(CurrentScreen.Height*4) / float64(CurrentScreen.Width*3)
+}
+
+// rotateDirection turns a vector counter-clockwise by an angle in degrees, so that
+// it keeps its length on a screen with the shape 4:3. The y axis of the screen
+// points down.
 func rotateDirection(dx, dy, angle int) (int, int) {
+	x, y, aspect := float64(dx), float64(dy), DefaultAspect()
+	switch angle {
+	case 0, 360:
+		return dx, dy
+	case 90:
+		return int(y / aspect), -int(math.Floor(x * aspect))
+	case 180:
+		return -dx, -dy
+	case 270:
+		return -int(y / aspect), int(math.Floor(x * aspect))
+	}
 	sin, cos := math.Sincos(float64(angle) * math.Pi / 180)
-	x, y := float64(dx), float64(dy)
-	return int(math.Round(x*cos + y*sin)), int(math.Round(y*cos - x*sin))
+	return int(math.RoundToEven(x*cos + y*sin/aspect)), int(math.RoundToEven(y*cos - x*sin*aspect))
 }
 
 // drawMoves has the direction of the DRAW commands that move by a number of steps.
@@ -1011,10 +1038,17 @@ func setViewPort(x1, y1, x2, y2, fillColor, borderColor float64, relative bool) 
 	if ix1 == ix2 || iy1 == iy2 || s.Framebuffer != nil && (ix1 < 0 || iy1 < 0 || ix2 >= s.Width || iy2 >= s.Height) {
 		Raise(5)
 	}
+	var fc, bc byte
+	if fillColor >= 0 {
+		fc = colorIndex(fillColor)
+	}
+	if borderColor >= 0 {
+		bc = colorIndex(borderColor)
+	}
 	ViewReset() // the border is not clipped
 
 	if fillColor >= 0 {
-		fc := useColor(fillColor)
+		s.DrawColor = fc
 		for row := iy1; row <= iy2; row++ {
 			for col := ix1; col <= ix2; col++ {
 				pset(col, row, fc)
@@ -1023,7 +1057,7 @@ func setViewPort(x1, y1, x2, y2, fillColor, borderColor float64, relative bool) 
 	}
 
 	if borderColor >= 0 {
-		bc := useColor(borderColor)
+		s.DrawColor = bc
 		bresenhamLine(ix1-1, iy1-1, ix2+1, iy1-1, bc) // top
 		bresenhamLine(ix2+1, iy1-1, ix2+1, iy2+1, bc) // right
 		bresenhamLine(ix2+1, iy2+1, ix1-1, iy2+1, bc) // bottom
@@ -1150,6 +1184,20 @@ func lastPoint() (float64, float64) {
 	return s.toLogical(float64(px), float64(py))
 }
 
+// StepX returns the x coordinate of a point STEP(x, y). Without WINDOW the distance
+// is in whole pixels.
+func StepX(x float64) float64 { return LastX() + stepDistance(x) }
+
+// StepY returns the y coordinate of a point STEP(x, y).
+func StepY(y float64) float64 { return LastY() + stepDistance(y) }
+
+func stepDistance(v float64) float64 {
+	if CurrentScreen.WindowActive {
+		return v
+	}
+	return math.RoundToEven(v)
+}
+
 // LastX returns the x coordinate of the last point referenced.
 func LastX() float64 {
 	x, _ := lastPoint()
@@ -1207,11 +1255,47 @@ func ViewPrint(top, bottom float64) {
 	}
 	CurrentScreen.TextTop = int(top)
 	CurrentScreen.TextBottom = int(bottom)
-	if IsTextWriterActive() {
-		syncText()
-		writeScreen(fmt.Sprintf("\033[%d;%dr", int(top), int(bottom)))
-		Out.ResetColumn(0)
+	setTextWindow(int(top), int(bottom))
+}
+
+// setTextWindow makes the rows top to bottom of the window or the terminal scroll, and
+// moves the cursor to the first one.
+func setTextWindow(top, bottom int) {
+	syncText()
+	if IsTextWriterActive() || isTerminal(os.Stdout) {
+		terminalRows = !IsTextWriterActive()
+		writeScreen(fmt.Sprintf("\033[%d;%dr", top, bottom) + AnsiLocate(top, 1))
 	}
+	Out.row, Out.col = top-1, 0
+	Out.last = min(bottom, CurrentScreen.textRows()) - 1
+}
+
+// terminalRows is true after VIEW PRINT has limited the scrolling of the terminal.
+var terminalRows bool
+
+// resetTextWindow lets the whole terminal scroll again. The cursor stays.
+func resetTextWindow() {
+	if terminalRows {
+		terminalRows = false
+		writeScreen("\0337\033[r\0338")
+	}
+}
+
+// ViewPrintReset is VIEW PRINT without arguments: text scrolls in all rows but the
+// last one again.
+func ViewPrintReset() {
+	row, col, last := Out.row, Out.col, CurrentScreen.textRows()-1
+	CurrentScreen.TextTop, CurrentScreen.TextBottom = 0, 0
+	if terminalRows {
+		resetTextWindow()
+		Out.last = last - 1
+		return
+	}
+	if IsTextWriterActive() {
+		setTextWindow(1, last)
+		Locate(row+1, col+1) // the cursor stays
+	}
+	Out.last = last - 1
 }
 
 // screenPlaneInfo returns the bits-per-pixel-per-plane and number of planes
@@ -1295,9 +1379,10 @@ func graphicsGet(fx1, fy1, fx2, fy2 float64, arr *[]int32) int {
 	if y1 > y2 {
 		y1, y2 = y2, y1
 	}
-	if x1 < 0 || y1 < 0 || x2 >= s.Width || y2 >= s.Height {
+	if left, top, right, bottom := s.visible(); x1 < left || y1 < top || x2 > right || y2 > bottom {
 		Raise(5)
 	}
+	setLastPoint(fx2, fy2)
 	w := x2 - x1 + 1
 	h := y2 - y1 + 1
 	bppPerPlane, planes := screenPlaneInfo()
@@ -1409,9 +1494,10 @@ func graphicsPut(fx, fy float64, arr []int32, action string) {
 	if w <= 0 || h <= 0 {
 		return
 	}
-	if x < 0 || y < 0 || x+w > s.Width || y+h > s.Height {
+	if left, top, right, bottom := s.visible(); x < left || y < top || x+w-1 > right || y+h-1 > bottom {
 		Raise(5)
 	}
+	setLastPoint(fx, fy)
 
 	// First pass: decode all pixel values from the interleaved planar data.
 	pixels := make([][]byte, h)

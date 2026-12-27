@@ -44,6 +44,6 @@ func basicMain() {
 	rt.Out.Item("name = ")
 	rt.Out.Item(name_str)
 	rt.Out.Newline()
-	rt.RestoreTerminal()
+	rt.EndProgram(true)
 	os.Exit(0)
 }

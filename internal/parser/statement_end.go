@@ -3,6 +3,7 @@ package parser
 import (
 	"github.com/andrewloable/go-basic/internal/ast"
 	"github.com/andrewloable/go-basic/internal/lexer"
+	"unicode"
 )
 
 // parseWholeStatement parses one statement and checks that nothing follows it.
@@ -108,4 +109,25 @@ func (p *Parser) atOpenBlockEnd() bool {
 		}
 	}
 	return false
+}
+
+// closeParen skips the ) at the end of a list, or reports that it is missing.
+func (p *Parser) closeParen() { p.require(lexer.TOKEN_RPAREN, ")") }
+
+// require skips a token that the statement needs, or reports that it is missing.
+func (p *Parser) require(t lexer.TokenType, text string) {
+	if p.curTokenIs(t) {
+		p.nextToken()
+		return
+	}
+	p.addError("expected %s, got %s (%q)", text, lexer.TokenName(p.curToken.Type), p.curToken.Literal)
+}
+
+// requireName reports a current token that cannot be the name of a variable or
+// procedure. A keyword can be one: DIM POS(5).
+func (p *Parser) requireName(what string) {
+	lit := p.curToken.Literal
+	if p.curTokenIs(lexer.TOKEN_STRING) || lit == "" || !unicode.IsLetter(rune(lit[0])) {
+		p.addError("expected the name of %s, got %s (%q)", what, lexer.TokenName(p.curToken.Type), lit)
+	}
 }

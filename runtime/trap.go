@@ -34,6 +34,15 @@ func NextData(pool []interface{}, idx int) interface{} {
 	return pool[idx]
 }
 
+// DataItem is a number in DATA with a text that differs from the one of Go, such as
+// 007. READ gives the text to a string variable.
+type DataItem struct {
+	Text  string
+	Value float64
+}
+
+func (d DataItem) String() string { return d.Text }
+
 // DataNumber converts a DATA value for READ with a numeric variable. An empty
 // item is 0, and a text that is not a number a Syntax error.
 func DataNumber(item any) float64 {
@@ -42,6 +51,8 @@ func DataNumber(item any) float64 {
 		return n
 	case int:
 		return float64(n)
+	case DataItem:
+		return n.Value
 	}
 	text, _ := item.(string)
 	s := strings.TrimSpace(text)

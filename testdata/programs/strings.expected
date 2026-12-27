@@ -88,6 +88,6 @@ func basicMain() {
 	rt.Out.Item("STRING$(3,42): ")
 	rt.Out.Item(rt.StringRepeat(int(3), rt.CharByte(float64(42))))
 	rt.Out.Newline()
-	rt.RestoreTerminal()
+	rt.EndProgram(true)
 	os.Exit(0)
 }

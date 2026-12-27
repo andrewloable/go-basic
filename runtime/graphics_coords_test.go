@@ -103,10 +103,11 @@ func TestGetPutInViewport(t *testing.T) {
 	GraphicsGet(0, 0, 3, 3, &sprite)
 	GraphicsPut(20, 20, sprite, "PSET")
 	wantPixel(t, 31, 31, 5)
-	GraphicsPut(39, 39, sprite, "PSET") // half outside
-	wantPixel(t, 50, 50, 5)
-	GraphicsPut(40, 40, sprite, "PSET") // pixel (1,1) falls outside
-	wantPixel(t, 51, 51, 0)
+	GraphicsPut(37, 37, sprite, "PSET") // the last place inside
+	wantPixel(t, 48, 48, 5)
+	if code := raised(t, func() { GraphicsPut(38, 37, sprite, "PSET") }); code != 5 {
+		t.Errorf("PUT outside the viewport: error %d, want 5", code)
+	}
 }
 
 // --- last point, arcs, PRESET ---

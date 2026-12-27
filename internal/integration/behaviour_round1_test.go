@@ -28,3 +28,25 @@ func TestBehaviourRound1(t *testing.T) {
 		{name: "r1_loc", want: "0 1", src: "OPEN \"F\" FOR OUTPUT AS #1: PRINT #1,\"A\";: PRINT LOC(1);: PRINT #1,STRING$(128,\"x\");: PRINT LOC(1)\n"},
 	})
 }
+
+func TestBehaviourRound2(t *testing.T) {
+	runBehaviour(t, []behaviourCase{
+		{name: "devices", want: "hi 5 lpt x", src: "OPEN \"SCRN:\" FOR OUTPUT AS #1\nPRINT #1, \"hi\"; 5\nCLOSE\nOPEN \"lpt1:\" AS #2\nPRINT #2, \"lpt\"\nCLOSE #2\n" +
+			"OPEN \"NUL\" FOR OUTPUT AS #3: PRINT #3, \"gone\": CLOSE\nPRINT \"x\"\n"},
+		{name: "paths", vmSkip: "the VM has no MKDIR", want: "in 76", src: "MKDIR \"SUB1\"\nOPEN \".\\SUB1\\F.TXT\" FOR OUTPUT AS #1: PRINT #1, \"in\": CLOSE\n" +
+			"CHDIR \"SUB1\": OPEN \"F.TXT\" FOR INPUT AS #1: INPUT #1, A$: CLOSE: CHDIR \"..\"\nPRINT A$;\nON ERROR GOTO H\nOPEN \"NO\\F.TXT\" FOR OUTPUT AS #1\nEND\nH: PRINT ERR\nEND\n"},
+		{name: "width_and_pcopy", want: "ok", src: "WIDTH LPRINT 132\nWIDTH #1, 80\nWIDTH ,43\nWIDTH 80, 25\nPCOPY 1, 0\nPRINT \"ok\"\n"},
+		{name: "paint_color_once", vmSkip: vmNoGraphics, want: "1 5 0", src: "DECLARE FUNCTION F%()\nSCREEN 9\nCIRCLE (100,100),50,5\nPAINT (100,100), F%\nPRINT N%; POINT(100,100); POINT(400,300)\nEND\n" +
+			"FUNCTION F%\nSHARED N%\nN% = N% + 1\nF% = 4 + N%\nEND FUNCTION\n"},
+		{name: "data_text", vmSkip: "the VM keeps only the value", want: "007|.5|1.50|3E2|12#|- 5|1. 7 .5 1.5 300 12 -5", src: "READ A$,B$,C$,D$,E$,F$,G$\n" +
+			"PRINT A$;\"|\";B$;\"|\";C$;\"|\";D$;\"|\";E$;\"|\";F$;\"|\";G$;\nRESTORE\nREAD A,B,C,D,E,F: PRINT A;B;C;D;E;F\n" +
+			"DATA 007, .5, 1.50, 3E2, 12#, - 5, 1. ' comment\n"},
+		{name: "small_d_exponent", want: ".0015 100000", src: "X#=1.5d-3: READ Y#: PRINT X#; Y#\nDATA 1d5\n"},
+		{name: "input_empty_line", want: "a|b| 5 6 7", src: "OPEN \"F\" FOR OUTPUT AS #1: PRINT #1,\"a\": PRINT #1,\"\": PRINT #1,\"b\": PRINT #1,\"\": PRINT #1,5;6: PRINT #1,7: CLOSE\n" +
+			"OPEN \"F\" FOR INPUT AS #1: INPUT #1,A$,B$,O,P,Q\nPRINT A$;\"|\";B$;\"|\";O;P;Q\n"},
+		{name: "constant_mod", vmSkip: vmNoSingle, want: "6 2.645751 5 4 6", src: "D!=5\nPRINT D!+(1-5 MOD (.5*1.5)); SQR(10-7 MOD (2.5*1.5)); D!+100000*100000*(5 MOD .75)*100000; 7\\2+1; 2*(7 MOD 4)\n"},
+		{name: "tab_at_the_end", exact: true, want: "a        b   c\n", src: "PRINT \"a\"; TAB(10)\nPRINT \"b\"; SPC(3)\nPRINT \"c\"\n"},
+		{name: "using_details", want: "\\ab\\ 5 abcd 0.10000000000000000000 5", vmSkip: vmNoOnError, src: "PRINT USING \"\\ab\\ #\"; 5;: PRINT USING \" \\  \\ \"; \"abcdef\";\n" +
+			"PRINT USING \"#.####################\"; .1#;\nON ERROR GOTO H\nPRINT USING STRING$(25,\"#\"); 1\nEND\nH: PRINT ERR\n"},
+	})
+}

@@ -60,6 +60,7 @@ type OpenStatement struct {
 	BasePos  Position
 	Filename Expression
 	Mode     string
+	Access   string // READ, WRITE, READ WRITE or ""
 	FileNum  Expression
 	RecLen   Expression
 }

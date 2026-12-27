@@ -25,6 +25,50 @@ var builtinArgs = map[string]string{
 	"TAB": "n", "SPC": "n",
 }
 
+// optionalArgs is the number of arguments at the end that can be missing.
+var optionalArgs = map[string]int{"RND": 1, "MID$": 1, "INPUT$": 1, "POINT": 1, "LBOUND": 1, "UBOUND": 1, "FRE": 1, "POS": 1}
+
+// countBuiltin checks the number of arguments of the built-in function name.
+func (c *checker) countBuiltin(fc *ast.FunctionCall, name string) {
+	most := len(builtinArgs[name])
+	switch name {
+	case "SCREEN", "INP": // the parser reports them as not supported
+		return
+	case "INSTR": // the start position comes first
+		most = 3
+	case "LBOUND", "UBOUND":
+		most = 2
+	case "LEN", "ENVIRON$", "FRE", "POS":
+		most = 1
+	}
+	if _, ok := builtinVariable(name); most == 0 && !ok {
+		return // no built-in function
+	}
+	least := most - optionalArgs[name]
+	if name == "INSTR" {
+		least = 2
+	}
+	switch n := len(fc.Args); {
+	case n >= least && n <= most:
+	case least == most:
+		c.countArgs(fc.BasePos, name, most, n)
+	default:
+		c.errorf(fc.BasePos, "wrong number of arguments for %s: expected %d or %d, got %d", name, least, most, n)
+	}
+}
+
+// printItems checks the expressions of PRINT, which can also be TAB and SPC.
+func (c *checker) printItems(s *checkScope, exprs ...ast.Expression) {
+	for _, e := range exprs {
+		if fc, ok := e.(*ast.FunctionCall); ok && c.array(s, fc.Name, false) == nil && (fc.Name == "TAB" || fc.Name == "SPC") {
+			c.countBuiltin(fc, fc.Name)
+			c.number(s, fc.Args...)
+			continue
+		}
+		c.printable(s, e)
+	}
+}
+
 func number(single bool) valueType { return valueType{kind: numberKind, single: single} }
 
 // expression checks e and returns its type.
@@ -132,6 +176,9 @@ func (c *checker) identifier(s *checkScope, id *ast.Identifier) valueType {
 			c.countArgs(id.BasePos, p.name, len(p.params), 0)
 			return p.result
 		}
+		if builtinArgs[name] != "" {
+			c.bare = append(c.bare, id)
+		}
 	}
 	return c.scalar(s, name)
 }
@@ -225,7 +272,11 @@ func (c *checker) functionCall(s *checkScope, fc *ast.FunctionCall) valueType {
 	if sym := c.table.GlobalScope.Symbols[name]; sym != nil && sym.Params != nil { // only DECLARE
 		c.countArgs(fc.BasePos, fc.Name, len(sym.Params), len(fc.Args))
 	}
+	c.countBuiltin(fc, name)
 	switch name {
+	case "TAB", "SPC":
+		c.errorf(fc.BasePos, "%s can only be an item of PRINT", name)
+		return valueType{}
 	case "LBOUND", "UBOUND":
 		if len(fc.Args) > 1 {
 			c.number(s, fc.Args[1:]...)
@@ -271,8 +322,6 @@ func (c *checker) functionCall(s *checkScope, fc *ast.FunctionCall) valueType {
 		}
 	}
 	switch {
-	case name == "TAB" || name == "SPC":
-		return valueType{}
 	case strings.HasSuffix(name, "$"):
 		return valueType{kind: stringKind}
 	case want != "":
@@ -323,9 +372,11 @@ func (c *checker) target(s *checkScope, e ast.Expression) valueType {
 		}
 	case *ast.Identifier:
 		name := strings.ToUpper(e.Name + e.TypeSuffix)
-		if t, ok := builtinVariable(name); ok {
-			return t // DATE$ = "..."
+		if _, ok := builtinVariable(name); ok {
+			c.errorf(e.BasePos, "a variable is expected, but %s is a function", name)
+			return valueType{}
 		}
+		c.assigned[name] = true
 		if c.isResult(s, name) {
 			return s.resultType
 		}

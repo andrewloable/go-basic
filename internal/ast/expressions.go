@@ -38,6 +38,7 @@ type NumberLiteral struct {
 	Value        float64 // numeric value, always stored as float64 for uniformity
 	OriginalText string  // exact source text (e.g. "3.14", "42") for faithful emission
 	NumType      int     // NumInt / NumLong / NumSingle / NumDouble (see ast_base.go)
+	DataText     string  // of a DATA item: the source text, which READ gives to a string
 }
 
 func (n *NumberLiteral) expressionNode()      {}

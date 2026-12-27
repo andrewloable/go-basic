@@ -49,7 +49,7 @@ func TestTextWriterFlushesOnUninstall(t *testing.T) {
 
 	tb := TextBuf.Load()
 	var last strings.Builder
-	for _, cell := range tb.Cells[tb.Rows-2] { // the cursor is in the last row
+	for _, cell := range tb.Cells[tb.Rows-3] { // the cursor is in the row before the last
 		last.WriteByte(cell.Char)
 	}
 	if got := strings.TrimSpace(last.String()); got != "line 1000" {
@@ -165,7 +165,7 @@ func TestPanicReleasesFramebuffer(t *testing.T) {
 func TestFilledBoxOutsideScreen(t *testing.T) {
 	ScreenMode(13)
 	defer ScreenMode(0)
-	DrawLine(-1e9, 190, 1e9, 1e9, 7, "BF")
+	DrawLine(-32768, 190, 32767, 32767, 7, "BF")
 	for _, p := range []struct{ x, y, want float64 }{{0, 189, 0}, {0, 190, 7}, {319, 199, 7}} {
 		if got := Point(p.x, p.y); got != p.want {
 			t.Errorf("Point(%v, %v) = %v, want %v", p.x, p.y, got, p.want)

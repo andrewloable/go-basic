@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // stdin is the only buffered reader of the standard input: a second one would
@@ -36,14 +37,30 @@ func readLine(stay bool) (string, error) {
 	ahead, entered := typedAhead()
 	RestoreTerminal() // INKEY$ switches echo and line editing off
 	if entered {
-		return ahead, nil
+		return keyLine(ahead), nil
 	}
 	line, err := stdin.ReadString('\n')
 	line = ahead + line
 	if err != nil && line == "" {
 		return "", err
 	}
-	return strings.TrimRight(line, "\r\n"), nil
+	line = strings.TrimRight(line, "\r\n")
+	if isTerminal(os.Stdin) {
+		line = keyLine(line)
+	}
+	return line, nil
+}
+
+// keyLine converts a line from the keyboard to code page 437, as keyChar does.
+func keyLine(line string) string {
+	if !utf8.ValidString(line) {
+		return line // it is not UTF-8
+	}
+	var b strings.Builder
+	for _, r := range line {
+		b.WriteString(keyChar(string(r)))
+	}
+	return b.String()
 }
 
 // InputPrompt prints the prompt and reads a whole line, for LINE INPUT.

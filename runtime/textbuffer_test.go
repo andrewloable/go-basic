@@ -158,7 +158,7 @@ func TestTextBufferLineWrap(t *testing.T) {
 }
 
 func TestTextBufferScroll(t *testing.T) {
-	tb := NewTextBuffer(10, 3)
+	tb := NewTextBuffer(10, 4)
 	// Write 'A' on row 0, 'B' on row 1.
 	tb.PutChar('A')
 	tb.PutChar('\n')

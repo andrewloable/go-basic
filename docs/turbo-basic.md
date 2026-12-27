@@ -429,7 +429,7 @@ result = FNSquare(5)
 Multi-line (Turbo BASIC extension):
 ```basic
 DEF FNCube(x)
-    DEF FNCube = x * x * x
+    FNCube = x * x * x
 END DEF
 ```
 
@@ -607,7 +607,7 @@ LOCATE [row] [, col] [, cursor] [, start] [, stop]
 ### CLS
 
 ```basic
-CLS      ' clear the graphics viewport if VIEW is active, else the screen
+CLS      ' clear the graphics viewport (VIEW), else the text viewport (VIEW PRINT), else the screen
 CLS 0    ' clear the whole screen
 CLS 1    ' clear graphics viewport
 CLS 2    ' clear text viewport
@@ -668,7 +668,7 @@ attr     = SCREEN(row, col, 1)   ' attribute byte at text position
 ### OPEN
 
 ```basic
-OPEN filename$ FOR mode AS [#]filenum [LEN = reclen]
+OPEN filename$ FOR mode [ACCESS READ|WRITE|READ WRITE] AS [#]filenum [LEN = reclen]
 
 OPEN "data.txt"  FOR INPUT  AS #1
 OPEN "out.txt"   FOR OUTPUT AS #1
@@ -727,7 +727,8 @@ the `GET`: a loop `DO WHILE NOT EOF(1): GET #1, , X: ... LOOP` reads once more a
 
 `LOC` is the number of the last record in a `RANDOM` file and the byte position in a
 `BINARY` file. In a sequential file it is the number of the current block of 128 bytes: 0
-before the first access, 1 after the bytes 1 to 128, and so on.
+before the first access and, when the file is read, 1 after the bytes 1 to 128, and so on. When it is
+written, only full blocks count: 0 after 10 bytes, 1 after 210.
 
 ### File System Operations
 
@@ -798,7 +799,8 @@ LINE STEP (dx, dy) ...            ' endpoint relative to current position
 ```basic
 CIRCLE (x, y), radius [, color] [, start] [, end] [, aspect]
 ' start/end = arc angles in radians
-' aspect    = y/x ratio (1 = circle; other values = ellipse)
+' aspect    = y radius / x radius in pixels. Without it, the circle looks round
+'             on a 4:3 screen: 5/6 in SCREEN 1, 7 and 13, 1 in SCREEN 12
 '             radius is the x radius, or the y radius if aspect > 1
 ```
 
@@ -807,6 +809,8 @@ CIRCLE (x, y), radius [, color] [, start] [, end] [, aspect]
 ```basic
 PAINT (x, y) [, fillColor] [, borderColor]
 ```
+
+A coordinate or a radius outside -32768 to 32767 is error 6. A color outside 0 to 255 is error 5; a color above the highest one of the mode becomes the highest one.
 
 ### DRAW — Graphics macro language
 
@@ -826,14 +830,14 @@ DRAW string$
 | `Hn`      | Diagonal up-left n steps |
 | `Mx,y`    | Move to absolute (x, y) |
 | `M+x,+y`  | Move relative |
-| `Bn`      | Blind prefix: move without drawing |
-| `Nn`      | No-update prefix: move and return |
+| `B`       | The next move does not draw |
+| `N`       | The next move draws and then returns |
 | `Cn`      | Set color n |
 | `Sn`      | Scale factor (1–255; 4 = normal) |
 | `An`      | Angle: 0=0°, 1=90°, 2=180°, 3=270° |
 | `TAn`     | Turn angle: -360 to +360 degrees |
 | `Ppaint,border` | Paint fill |
-| `Xvar$`   | Execute substring |
+| `Xvar$`   | Execute substring (not supported) |
 
 ```basic
 DRAW "U20 R20 D20 L20"              ' draw a square
@@ -855,12 +859,24 @@ VIEW [(x1, y1)-(x2, y2)] [, fillColor] [, borderColor]
 VIEW PRINT [top TO bottom]    ' define text scroll region
 ```
 
+Without `VIEW PRINT`, text scrolls in all rows but the last one (rows 1 to 24 of 25). `LOCATE 25, 1` and a `PRINT` that ends with `;` write to the last row.
+
 ### WINDOW — Logical coordinate system
 
 ```basic
 WINDOW [(x1, y1)-(x2, y2)]    ' logical coordinates (y increases upward)
 WINDOW SCREEN [(x1, y1)-(x2, y2)]  ' y increases downward
 ```
+
+### COLOR in graphics modes
+
+```basic
+COLOR [background] [, palette]    ' SCREEN 1: palette 0 = green, red, yellow; 1 = cyan, magenta, white
+COLOR [foreground] [, background] ' SCREEN 7 to 10: the background is that of the whole screen
+COLOR [foreground]                ' SCREEN 12 and 13
+```
+
+`COLOR` in `SCREEN 2` is error 5.
 
 ### PALETTE
 
@@ -1282,8 +1298,13 @@ A program can use the name of an unsupported function, such as `DIR$` or `INP`, 
 | `GET$ n, var$` | Read as the file statement `GET`: error 52 at run time |
 | `PLAY "MB..."` | The program waits until the music ends, as with `MF` |
 | `SCREEN 3`, `SCREEN 4` | No graphics |
-| `COMMON /name/ A` | The name of the block is ignored |
-| `SCREEN mode, ...` | The arguments after the mode are ignored; there are no pages |
+| `COMMON /block/ A` | The name of the block is ignored |
+| `SCREEN mode, ...`, `PCOPY` | The arguments after the mode are ignored; there are no pages |
+| `OPEN "LPT1:"`, `"PRN"`, `"SCRN:"`, `"CONS:"` | The text goes to the screen |
+| `OPEN "COM1:..."` | Error 68 |
+| `OPEN ... SHARED`, `OPEN ... LOCK`, `LOCK`, `UNLOCK` | No effect: other programs can use the file |
+| `FILEATTR`, `SETMEM` | Not supported |
+| `DRAW "X..."` | Error 5, because there is no `VARPTR$` |
 | `STOP` | Ends the program |
 
 ### Spelling of old listings
@@ -1302,6 +1323,7 @@ All other words without a blank are names, as in QuickBASIC: `PRINT5`, `FORI`, `
 - The result of `INTEGER` arithmetic overflows only when it is stored in an `INTEGER`: with `A% = 30000`, `PRINT A% + A%` prints 60000. QuickBASIC stops with "Overflow".
 - A literal such as `.1` is `DOUBLE` when it is stored in a `DOUBLE`: after `X# = .1`, `PRINT X#` prints `.1`. QBasic prints `.1000000014901161`.
 - The quotient of two `INTEGER` values is `DOUBLE` when it is stored in a `DOUBLE`: after `X# = 1 / 3`, `PRINT X#` prints `.3333333333333333`. In QuickBASIC it has the precision of a `SINGLE`.
+- A number with `!` in the source, such as `.1!`, keeps the precision of a `DOUBLE` until it is stored in a `SINGLE`: `PRINT .1! + 0#` prints `.1`, not `.1000000014901161`.
 - A new `STRING * n` variable holds blanks. In QuickBASIC it holds `CHR$(0)`.
 - An assignment to a `FIELD` variable (`A$ = "x"` instead of `LSET A$ = "x"`) does not detach it from the record buffer: the next `GET` changes it again.
 
@@ -1342,7 +1364,21 @@ A `FOR` loop ends when the next value of its counter would be too large for the 
 
 `GOTO`, `GOSUB`, `ON ERROR GOTO` and `RESUME` cannot jump to a label inside a block (`IF`, `FOR` and so on) from outside the block. This is a compile error.
 
+After an error in the condition of a block `IF`, `RESUME NEXT` continues behind the whole block.
+
+### Graphics window
+
+- At the end of the program, the window stays open until a key is pressed or the user closes it. `SYSTEM` closes it at once. So does `END` if the program itself has waited for a key after its last output.
+- The window shows every mode in the shape 4:3, as an old monitor did. In all modes except 11 and 12 the pixels are therefore higher than wide.
+- The outline of an ellipse can differ from the one of QuickBASIC by single pixels.
+
 ### Files
+
+`WRITE #` doubles a quote inside of a string, and `INPUT #` reads a doubled quote as one. GW-BASIC does not double it, so such a string cannot be read back there.
+
+On macOS and Linux, `\` in a file name separates folders, as in DOS.
+
+A read-only file can be opened `FOR RANDOM` and `FOR BINARY`. A write to it, and to a file that is open with `ACCESS READ`, is error 75.
 
 `PUT` of a variable-length string to a `RANDOM` file writes only the bytes of the string. QuickBASIC writes a 2-byte length first.
 

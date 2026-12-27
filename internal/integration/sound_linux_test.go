@@ -136,8 +136,7 @@ func checkTones(t *testing.T, got []tone, freqs, starts, lengths []float64) {
 
 // PLAY has the right notes and tempo, and the last note is complete.
 func TestSoundPlay(t *testing.T) {
-	t.Parallel()
-	got := tones(record(t, "PLAY \"T120 O2 L4 A\"\nPLAY \"O3 L8 C D E MS G ML L4 A\"\n"))
+	got := tones(record(t, "PLAY \"O2 L4 A\"\nPLAY \"O3 L8 C D E MS G ML L4 A\"\n"))
 	c := 440 * math.Pow(2, 3.0/12) // the C above the A of octave 2
 	half := func(n float64) float64 { return c * math.Pow(2, n/12) }
 	checkTones(t, got,
@@ -148,7 +147,6 @@ func TestSoundPlay(t *testing.T) {
 
 // SOUND and BEEP: 18.2 ticks are one second.
 func TestSoundSound(t *testing.T) {
-	t.Parallel()
 	got := tones(record(t, "SOUND 440, 9.1\nDELAY .2\nSOUND 1000, 4.55\nDELAY .2\nSOUND 2000, 1.82\nEND\n"))
 	checkTones(t, got, []float64{440, 1000, 2000}, []float64{0, 0.7, 1.15}, []float64{0.5, 0.25, 0.1})
 }
@@ -156,7 +154,6 @@ func TestSoundSound(t *testing.T) {
 // The example has 27 notes. No click: the sound never jumps faster
 // than its tones move.
 func TestSoundExample(t *testing.T) {
-	t.Parallel()
 	samples := record(t, example(t, "play_music.bas"))
 	got := tones(samples)
 	if len(got) != 8+4+15 {

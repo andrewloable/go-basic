@@ -38,5 +38,10 @@ func TestQueue(t *testing.T) {
 	// after that keeps its distance.
 	q.add([]byte{7, 8}, at(6), rate)
 	q.add([]byte{9, 9}, at(10), rate)
-	check(&q, 7, 8, 0, 0, 9, 9, 0)
+	check(&q, 7, 8, 0, 0, 9, 9, 0, 0)
+
+	// The device stops for a minute: the next tone does not wait that long.
+	q.add([]byte{1, 1}, at(60000), rate)
+	q.add([]byte{2, 2}, at(60004), rate)
+	check(&q, 1, 1, 0, 0, 2, 2, 0)
 }

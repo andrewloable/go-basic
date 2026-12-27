@@ -64,9 +64,13 @@ func (g *CodeGenerator) emitOpen(s *ast.OpenStatement) {
 	}
 	recLen := "int(0)"
 	if s.RecLen != nil {
-		recLen = g.intExpr(s.RecLen)
+		recLen = "rt.RecNum(" + g.intExpr(s.RecLen) + ")" // LEN = 0 is an error
 	}
-	g.emitChecked(fmt.Sprintf("fm.FileOpen(%s, string(%s), %s, %s)", fileNum, filename, modeConst, recLen))
+	access := ""
+	if s.Access != "" {
+		access = fmt.Sprintf(", %q", s.Access)
+	}
+	g.emitChecked(fmt.Sprintf("fm.FileOpen(%s, string(%s), %s, %s%s)", fileNum, filename, modeConst, recLen, access))
 }
 
 func (g *CodeGenerator) emitClose(s *ast.CloseStatement) {

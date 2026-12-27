@@ -130,6 +130,7 @@ func (p *Parser) parseDimDecl() ast.DimDecl {
 // parseDeclName parses the name of a variable in a declaration.
 func (p *Parser) parseDeclName() ast.DimDecl {
 	decl := ast.DimDecl{BasePos: p.curPos()}
+	p.requireName("a variable")
 
 	name := p.curToken.Literal
 	// Split type suffix
@@ -165,9 +166,7 @@ func (p *Parser) parseBounds(decl *ast.DimDecl) {
 			}
 			p.nextToken()
 		}
-		if p.curTokenIs(lexer.TOKEN_RPAREN) {
-			p.nextToken() // skip )
-		}
+		p.closeParen()
 	}
 }
 
@@ -183,6 +182,7 @@ func (p *Parser) parseAsType(decl *ast.DimDecl) {
 				decl.StringLength = p.parseExpression(PREC_LOWEST)
 			}
 		} else {
+			p.requireName("a type")
 			decl.ElementType = strings.ToUpper(p.curToken.Literal)
 			p.nextToken()
 		}
@@ -207,6 +207,8 @@ func (p *Parser) parseSubDeclaration() ast.Statement {
 	pos := p.curPos()
 	errs := len(p.errors)
 	p.nextToken() // skip SUB
+	p.rejectNested(pos, "SUB")
+	p.requireName("the SUB")
 	name := p.curToken.Literal
 	p.nextToken() // skip name
 
@@ -239,6 +241,8 @@ func (p *Parser) parseFunctionDeclaration() ast.Statement {
 	pos := p.curPos()
 	errs := len(p.errors)
 	p.nextToken() // skip FUNCTION
+	p.rejectNested(pos, "FUNCTION")
+	p.requireName("the FUNCTION")
 	name := p.curToken.Literal
 	p.nextToken() // skip name
 
@@ -264,12 +268,20 @@ func (p *Parser) parseFunctionDeclaration() ast.Statement {
 	}
 }
 
+// rejectNested reports a procedure inside of another one.
+func (p *Parser) rejectNested(pos ast.Position, what string) {
+	if p.recs.proc != nil {
+		p.addErrorAt(pos, "%s inside of another procedure: is an END SUB or END FUNCTION missing?", what)
+	}
+}
+
 func (p *Parser) parseDeclare() ast.Statement {
 	pos := p.curPos()
 	p.nextToken() // skip DECLARE
 
 	if p.curTokenIs(lexer.TOKEN_SUB) {
 		p.nextToken() // skip SUB
+		p.requireName("the SUB")
 		name := p.curToken.Literal
 		p.nextToken()
 		params := p.parseParameterList()
@@ -278,6 +290,7 @@ func (p *Parser) parseDeclare() ast.Statement {
 
 	if p.curTokenIs(lexer.TOKEN_FUNCTION) {
 		p.nextToken() // skip FUNCTION
+		p.requireName("the FUNCTION")
 		name := p.curToken.Literal
 		p.nextToken()
 		params := p.parseParameterList()
@@ -347,9 +360,7 @@ func (p *Parser) parseParameterList() []ast.Parameter {
 			if p.curTokenIs(lexer.TOKEN_INTEGER) && p.peekTokenIs(lexer.TOKEN_RPAREN) {
 				p.nextToken() // Turbo BASIC: the number of dimensions, SUB T(A(1))
 			}
-			if p.curTokenIs(lexer.TOKEN_RPAREN) {
-				p.nextToken() // skip )
-			}
+			p.closeParen()
 		}
 
 		if p.curTokenIs(lexer.TOKEN_AS) {
@@ -366,9 +377,7 @@ func (p *Parser) parseParameterList() []ast.Parameter {
 		p.nextToken()
 	}
 
-	if p.curTokenIs(lexer.TOKEN_RPAREN) {
-		p.nextToken()
-	}
+	p.closeParen()
 
 	return params
 }
@@ -454,12 +463,16 @@ func (p *Parser) atDataEnd() bool {
 // are parsed normally. Unquoted strings (identifiers, operators, etc.) are
 // collected as a raw string value up to the next comma, colon or end of line.
 func (p *Parser) parseDataValue() ast.Expression {
-	valPos := p.curPos()
+	valPos, text := p.curPos(), p.curToken.DataText
 	switch p.curToken.Type {
 	case lexer.TOKEN_STRING:
 		return p.parseStringLiteral()
 	case lexer.TOKEN_INTEGER, lexer.TOKEN_LONG, lexer.TOKEN_SINGLE, lexer.TOKEN_DOUBLE:
-		return p.parseNumberLiteral()
+		num := p.parseNumberLiteral()
+		if nl, ok := num.(*ast.NumberLiteral); ok {
+			nl.DataText = text
+		}
+		return num
 	case lexer.TOKEN_MINUS:
 		// Negative numeric literal
 		p.nextToken()
@@ -467,7 +480,7 @@ func (p *Parser) parseDataValue() ast.Expression {
 			p.curTokenIs(lexer.TOKEN_SINGLE) || p.curTokenIs(lexer.TOKEN_DOUBLE) {
 			num := p.parseNumberLiteral()
 			if nl, ok := num.(*ast.NumberLiteral); ok {
-				nl.Value = -nl.Value
+				nl.Value, nl.DataText = -nl.Value, text
 				return nl
 			}
 		}
@@ -549,6 +562,7 @@ func (p *Parser) parseEraseStatement() ast.Statement {
 
 	var names []string
 	for {
+		p.requireName("an array")
 		names = append(names, p.curToken.Literal)
 		p.nextToken()
 		if !p.curTokenIs(lexer.TOKEN_COMMA) {

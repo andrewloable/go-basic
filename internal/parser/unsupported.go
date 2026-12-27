@@ -20,7 +20,7 @@ import (
 func isUnsupportedFunction(name string) bool {
 	switch name {
 	case "DIR$", "INSTAT", "SCREEN", "VARPTR", "VARPTR$", "VARSEG", "INP",
-		"ENDMEM", "ERDEV", "ERDEV$", "IOCTL$":
+		"ENDMEM", "ERDEV", "ERDEV$", "IOCTL$", "FILEATTR", "SETMEM":
 		return true
 	}
 	return false

@@ -457,6 +457,8 @@ type Token struct {
 	Literal string    // exact source text consumed to produce this token
 	Line    int       // 1-based source line of the first character of this token
 	Column  int       // 1-based byte column of the first character of this token
+
+	DataText string // for the first token of a number in DATA: the item as it is written
 }
 
 // keywords maps uppercase keyword strings to their token types.

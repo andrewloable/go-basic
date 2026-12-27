@@ -85,8 +85,9 @@ func TestFileErrorCodes(t *testing.T) {
 	check("record -1", fm.RandomPut(2, -1), 63)
 	check("record 0 in the program", fm.RandomPut(2, RecNum(0)), 63)
 	check("FIELD too long", fm.Field(2, []FieldDef{{Name: "a", Length: 9}}), 50)
-	_, err = fm.FileInput(2)
-	check("INPUT from random file", err, 54)
+	if _, err = fm.FileInput(2); err != nil { // from the record buffer
+		t.Errorf("INPUT from random file: %v", err)
+	}
 }
 
 func TestErrorInsideHandlerIsFatal(t *testing.T) {

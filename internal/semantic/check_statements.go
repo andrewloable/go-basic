@@ -12,6 +12,9 @@ func (c *checker) procedure(stmt ast.Statement, p *procedure) {
 		c.variableName(p.scope, param.BasePos, param.Name, param.IsArray)
 		c.asType(param.BasePos, param.Type)
 	}
+	if fn, ok := stmt.(*ast.FunctionDeclaration); ok {
+		c.asType(fn.BasePos, fn.ReturnType)
+	}
 	if fn, ok := stmt.(*ast.DefFnDeclaration); ok && fn.SingleLineExpr != nil {
 		c.assign(p.scope, fn.SingleLineExpr.Pos(), p.result, fn.SingleLineExpr)
 	}
@@ -111,10 +114,12 @@ func (c *checker) statement(s *checkScope, stmt ast.Statement) {
 
 	case *ast.PrintStatement:
 		c.text(s, st.Format)
-		c.printable(s, st.Expressions...)
+		c.printItems(s, st.Expressions...)
 	case *ast.ReadStatement:
+		c.needVariable(st.BasePos, st.Variables)
 		c.inputTargets(s, st.Variables, st.IsLineInput)
 	case *ast.FileInputStatement:
+		c.needVariable(st.BasePos, st.Variables)
 		c.number(s, st.FileNum)
 		if st.IsBinaryGet && len(st.Variables) > 1 { // GET$ file, count, variable
 			c.number(s, st.Variables[0])
@@ -128,7 +133,7 @@ func (c *checker) statement(s *checkScope, stmt ast.Statement) {
 		if st.IsBinaryPut {
 			c.text(s, st.Expressions...)
 		} else {
-			c.printable(s, st.Expressions...)
+			c.printItems(s, st.Expressions...)
 		}
 	case *ast.FileWriteStatement:
 		c.number(s, st.FileNum)
@@ -209,10 +214,10 @@ func (c *checker) statement(s *checkScope, stmt ast.Statement) {
 		c.number(s, st.X1, st.Y1, st.X2, st.Y2)
 	case *ast.GraphicsGetStatement:
 		c.number(s, st.X1, st.Y1, st.X2, st.Y2)
-		c.arrayPart(s, st.ArrayVar)
+		c.sprite(s, st.BasePos, st.ArrayVar)
 	case *ast.GraphicsPutStatement:
 		c.number(s, st.X, st.Y)
-		c.arrayPart(s, st.ArrayVar)
+		c.sprite(s, st.BasePos, st.ArrayVar)
 	}
 }
 
@@ -224,6 +229,11 @@ func (c *checker) let(s *checkScope, st *ast.LetStatement) {
 			c.functionCall(s, fc)
 			return
 		}
+	}
+	if name := strings.ToUpper(st.Name.Name + st.Name.TypeSuffix); name == "DATE$" || name == "TIME$" || name == "ERR" || name == "ERL" {
+		t, _ := builtinVariable(name)
+		c.assign(s, st.BasePos, t, st.Value)
+		return
 	}
 	c.assign(s, st.BasePos, c.target(s, st.Name), st.Value)
 }
@@ -274,6 +284,37 @@ func (c *checker) lset(s *checkScope, target, value ast.Expression, anyType bool
 		c.mismatch(target.Pos(), "a string variable is expected, not %s", t)
 	}
 	c.text(s, value)
+}
+
+// needVariable reports INPUT or READ without a variable.
+func (c *checker) needVariable(pos ast.Position, vars []ast.Expression) {
+	if len(vars) == 0 {
+		c.errorf(pos, "a variable is expected")
+	}
+}
+
+// sprite checks the array of GET and PUT for graphics.
+func (c *checker) sprite(s *checkScope, pos ast.Position, e ast.Expression) {
+	if e == nil {
+		c.errorf(pos, "a numeric array is expected")
+		return
+	}
+	var elem valueType
+	if name := wholeArrayName(e); name == "" {
+		elem = c.expression(s, e)
+		if _, ok := e.(*ast.ArrayAccess); !ok && elem.kind != unknownKind {
+			c.mismatch(e.Pos(), "a numeric array is expected")
+			return
+		}
+	} else if a := c.array(s, name, false); a != nil {
+		elem = a.elem
+	} else {
+		c.mismatch(e.Pos(), "%s is no array", name)
+		return
+	}
+	if elem.kind == stringKind || elem.kind == recordKind {
+		c.mismatch(e.Pos(), "a numeric array is expected")
+	}
 }
 
 // arrayPart checks an array, or the element of it where the data start.

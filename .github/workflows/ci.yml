@@ -41,7 +41,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libc6-dev libgl1-mesa-dev libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev libxxf86vm-dev libasound2-dev pkg-config xvfb xdotool openbox imagemagick pulseaudio pulseaudio-utils libasound2-plugins
-          Xvfb :99 -screen 0 1024x768x24 > /dev/null 2>&1 &
+          Xvfb :99 -screen 0 1024x768x24 -noreset > /dev/null 2>&1 &
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
 
       - run: go build ./...
@@ -57,7 +57,7 @@ jobs:
         run: go test -p 1 -v -timeout 20m -run 'TestWindow|TestGorilla|TestSound|TestProgramWithDevices' . ./internal/integration
       - name: Keep the pictures of failed window tests
         if: failure() && runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: window-pictures
           path: /tmp/gobasic-*.png
@@ -95,7 +95,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libc6-dev libgl1-mesa-dev libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev libxxf86vm-dev libasound2-dev pkg-config xvfb
-          Xvfb :99 -screen 0 1024x768x24 > /dev/null 2>&1 &
+          Xvfb :99 -screen 0 1024x768x24 -noreset > /dev/null 2>&1 &
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
 
       - name: Race detector
@@ -133,6 +133,7 @@ jobs:
       - name: Compile and run programs with it
         run: |
           cp examples/hello.bas examples/circle_draw.bas "$RUNNER_TEMP/tool"
+          echo SYSTEM >> "$RUNNER_TEMP/tool/circle_draw.bas" # do not wait for a key
           cd "$RUNNER_TEMP/tool"
           ./go-basic.exe version
           ./go-basic.exe compile hello.bas -o hello.exe

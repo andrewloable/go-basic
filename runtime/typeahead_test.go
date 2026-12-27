@@ -3,6 +3,7 @@
 package runtime
 
 import (
+	"bufio"
 	"os"
 	"slices"
 	"strings"
@@ -134,9 +135,8 @@ func TestTypedAheadIsShown(t *testing.T) {
 		os.Stdout = os.Stdin
 		_, _ = readLine(false)
 		os.Stdout = old
-		buf := make([]byte, 100)
-		n, _ := keyboard.Read(buf)
-		if got := string(buf[:n]); got != "42\r\n" {
+		got, _ := bufio.NewReader(keyboard).ReadString('\n')
+		if got != "42\r\n" {
 			t.Errorf("the terminal shows %q", got)
 		}
 	})
@@ -164,6 +164,38 @@ func TestShellAndSleepAfterInkey(t *testing.T) {
 		SleepKey()
 		if d := time.Since(begin); d < 200*time.Millisecond {
 			t.Errorf("SLEEP waited only %v", d)
+		}
+	})
+}
+
+// Text on a terminal: the pictures of the control characters, the characters that move
+// the cursor, whole items at the end of the line, and VIEW PRINT.
+func TestTerminalOutput(t *testing.T) {
+	withTerminal(t, func(keyboard *os.File) {
+		old, oldOut := os.Stdout, Out
+		defer func() { os.Stdout, Out = old, oldOut }()
+		os.Stdout = os.Stdin
+		for name, tc := range map[string]struct {
+			print func()
+			want  string
+		}{
+			"glyphs":  {func() { Out.Item("A\x03\x18\x1b[\x82") }, "A♥↑←[é"},
+			"utf-8":   {func() { Out.Item("é\x04") }, "é♦"},
+			"cursor":  {func() { Out.Item("A\x1cB\x1d\x1fC\x0b") }, "A\x1b[CB\x1b[D\x1b[BC\x1b[1;1H"},
+			"wrap":    {func() { Out.Item(strings.Repeat("x", 78)); Out.Item("abc") }, strings.Repeat("x", 78) + "\r\nabc"},
+			"no wrap": {func() { Out.Item(strings.Repeat("x", 77)); Out.Item("abc") }, strings.Repeat("x", 77) + "abc"},
+			"view": {func() { ViewPrint(3, 5); Cls(-1); Out.Item("t"); EndProgram(true) },
+				"\x1b[3;5r\x1b[3;1H\x1b[5;1H\x1b[2K\x1b[4;1H\x1b[2K\x1b[3;1H\x1b[2Kt\x1b7\x1b[r\x1b8"},
+		} {
+			ScreenMode(0)
+			Out = NewScreenPrinter(nil)
+			tc.print()
+			CurrentScreen.TextTop, CurrentScreen.TextBottom = 0, 0
+			_, _ = os.Stdout.WriteString("|")
+			got, _ := bufio.NewReader(keyboard).ReadString('|')
+			if got != tc.want+"|" {
+				t.Errorf("%s: %q, want %q", name, got, tc.want)
+			}
 		}
 	})
 }

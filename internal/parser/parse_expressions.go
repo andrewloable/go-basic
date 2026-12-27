@@ -210,6 +210,14 @@ func (p *Parser) parseInfixExpression(left ast.Expression) ast.Expression {
 	return &ast.BinaryExpr{BasePos: pos, Left: left, Operator: operator, Right: right}
 }
 
+func (p *Parser) isRelational() bool {
+	switch p.curToken.Type {
+	case lexer.TOKEN_EQ, lexer.TOKEN_NE, lexer.TOKEN_LT, lexer.TOKEN_GT, lexer.TOKEN_LE, lexer.TOKEN_GE:
+		return true
+	}
+	return false
+}
+
 // joinRelational makes one operator of two such as => or > =, which old listings
 // have for >=. The order of the two characters does not matter.
 func (p *Parser) joinRelational() {
@@ -247,7 +255,7 @@ func (p *Parser) parseNumberLiteral() ast.Expression {
 		numType = ast.NumDouble
 	}
 
-	val, err := strconv.ParseFloat(strings.Replace(lit, "D", "E", 1), 64)
+	val, err := strconv.ParseFloat(strings.Replace(strings.ToUpper(lit), "D", "E", 1), 64)
 	if err != nil {
 		p.addError("could not parse number: %q", lit)
 		p.nextToken()
@@ -406,9 +414,7 @@ func (p *Parser) parseIdentifierExpression() ast.Expression {
 		if p.curTokenIs(lexer.TOKEN_LPAREN) {
 			p.nextToken() // skip (
 			args := p.parseExpressionList()
-			if p.curTokenIs(lexer.TOKEN_RPAREN) {
-				p.nextToken()
-			}
+			p.closeParen()
 			expr = &ast.ArrayAccess{BasePos: pos, Name: fa.Field, Indices: args}
 		} else {
 			expr = fa
@@ -458,9 +464,7 @@ func (p *Parser) parseBuiltinFunction() ast.Expression {
 
 	p.nextToken() // skip (
 	args := p.parseExpressionList()
-	if p.curTokenIs(lexer.TOKEN_RPAREN) {
-		p.nextToken() // skip )
-	}
+	p.closeParen()
 	return &ast.FunctionCall{BasePos: pos, Name: name, Args: args}
 }
 
@@ -506,7 +510,7 @@ func isBuiltinFunction(name string) bool {
 		"LBOUND", "UBOUND", "SCREEN", "VARPTR", "VARSEG",
 		"TAB", "SPC", "INKEY$", "COMMAND$", "ENVIRON$",
 		"DATE$", "TIME$", "ENDMEM", "ERDEV", "ERDEV$",
-		"ERR", "ERL", "IOCTL$", "INPUT$":
+		"ERR", "ERL", "IOCTL$", "INPUT$", "FILEATTR", "SETMEM":
 		return true
 	}
 	return false

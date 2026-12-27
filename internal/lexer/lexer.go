@@ -63,14 +63,15 @@ import (
 // Lexer tokenizes Turbo BASIC source code into a stream of tokens.
 type Lexer struct {
 	input        string
-	pos          int  // current position in input (points to current char)
-	readPos      int  // current reading position (after current char)
-	ch           byte // current char under examination
-	line         int  // current line number (1-based)
-	col          int  // current column number (1-based)
-	atLineStart  bool // true if we're at the beginning of a line (for line number/label detection)
-	prevTokenEOL bool // true if previous token was EOL or start of input
-	inData       bool // true between DATA and the end of its statement
+	pos          int    // current position in input (points to current char)
+	readPos      int    // current reading position (after current char)
+	ch           byte   // current char under examination
+	line         int    // current line number (1-based)
+	col          int    // current column number (1-based)
+	atLineStart  bool   // true if we're at the beginning of a line (for line number/label detection)
+	prevTokenEOL bool   // true if previous token was EOL or start of input
+	inData       bool   // true between DATA and the end of its statement
+	dataText     string // for Token.DataText
 
 	// See spelling.go.
 	prevType    TokenType       // type of the previous token
@@ -200,6 +201,7 @@ func (l *Lexer) skipWhitespace() {
 // call can make the same context-sensitive decisions correctly.
 func (l *Lexer) NextToken() Token {
 	tok := l.scanToken()
+	tok.DataText, l.dataText = l.dataText, ""
 	l.boundsColon(&tok)
 	l.prevType = tok.Type
 	return tok

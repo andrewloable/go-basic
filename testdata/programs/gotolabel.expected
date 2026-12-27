@@ -55,6 +55,6 @@ label_done:
 	rt.Out.Hold()
 	rt.Out.Item("Done")
 	rt.Out.Newline()
-	rt.RestoreTerminal()
+	rt.EndProgram(true)
 	os.Exit(0)
 }

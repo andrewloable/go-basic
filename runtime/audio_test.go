@@ -30,10 +30,17 @@ func TestSoundNoOp(t *testing.T) {
 	tones, restore := installMockBackend(t)
 	defer restore()
 
-	// Negative/zero args should be ignored.
-	Sound(0, 10)
 	Sound(440, 0)
-	Sound(-100, 5)
+	for _, args := range [][2]float64{{0, 10}, {36, 1}, {-100, 5}, {32768, 1}, {440, -1}, {440, 65536}} {
+		func() {
+			defer func() {
+				if e, ok := recover().(error); !ok || ErrorCode(e) != 5 {
+					t.Errorf("SOUND %v: %v, want error 5", args, e)
+				}
+			}()
+			Sound(args[0], args[1])
+		}()
+	}
 	if len(*tones) != 0 {
 		t.Errorf("expected no tones for invalid args, got %d", len(*tones))
 	}

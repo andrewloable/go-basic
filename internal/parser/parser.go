@@ -156,8 +156,8 @@ func (p *Parser) ParseProgram() *ast.Program {
 	}
 
 	for p.curToken.Type != lexer.TOKEN_EOF {
-		// Skip blank lines
-		if p.curToken.Type == lexer.TOKEN_EOL {
+		// Skip blank lines and empty statements
+		if p.curToken.Type == lexer.TOKEN_EOL || p.curToken.Type == lexer.TOKEN_COLON {
 			p.nextToken()
 			continue
 		}

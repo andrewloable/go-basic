@@ -4,7 +4,6 @@
 package runtime
 
 import (
-	"bufio"
 	"io"
 	"math"
 	"os"
@@ -100,6 +99,8 @@ type Printer struct {
 
 	width int // columns of the screen, 0 for a file: its lines have no limit
 	row   int // of the screen, 0-based
+	last  int // the last row of the text window: it scrolls from there
+	rows  int // of the screen
 
 	holding bool   // between Hold and Show
 	held    []byte // the text since Hold
@@ -120,7 +121,7 @@ func NewPrinter(w io.Writer, eol string) *Printer { return &Printer{w: w, eol: e
 // NewScreenPrinter returns a Printer with the line width of the text screen. It
 // writes to w, or to os.Stdout if w is nil.
 func NewScreenPrinter(w io.Writer) *Printer {
-	return &Printer{w: w, eol: "\n", width: screenWidth}
+	return &Printer{w: w, eol: "\n", width: screenWidth, last: screenRows - 2, rows: screenRows}
 }
 
 // Hold makes the Printer keep the text until Show or Newline, so that a PRINT
@@ -152,7 +153,7 @@ func (p *Printer) Item(v any) {
 	if !ok {
 		s = NumStr(v) + " "
 	}
-	p.write(s)
+	p.text(s)
 }
 
 // Comma moves to the next print zone, always by at least one column. On the
@@ -202,9 +203,9 @@ func (p *Printer) Write(values ...any) {
 			p.write(",")
 		}
 		if s, ok := v.(string); ok {
-			p.write(`"` + strings.ReplaceAll(s, `"`, `""`) + `"`)
+			p.text(`"` + strings.ReplaceAll(s, `"`, `""`) + `"`)
 		} else {
-			p.write(strings.TrimSpace(NumStr(v)))
+			p.text(strings.TrimSpace(NumStr(v)))
 		}
 	}
 	p.Newline()
@@ -212,7 +213,7 @@ func (p *Printer) Write(values ...any) {
 
 // Flush writes the buffered text of a file and returns the first write error.
 func (p *Printer) Flush() error {
-	if w, ok := p.w.(*bufio.Writer); ok {
+	if w, ok := p.w.(interface{ Flush() error }); ok {
 		return w.Flush()
 	}
 	return nil
@@ -225,8 +226,8 @@ func (p *Printer) ResetColumn(col int) { p.col = max(col, 0) }
 // Entered follows the cursor after the user has typed line and the Enter key.
 // With stay, as in INPUT ; A, the cursor stays behind the text.
 func (p *Printer) Entered(line string, stay bool) {
+	p.advance(len(line))
 	if stay {
-		p.advance(len(line))
 		return
 	}
 	p.col = 0
@@ -252,34 +253,121 @@ func (p *Printer) advance(n int) {
 	}
 }
 
-// nextRow moves down; the last row stays the last one, because the screen scrolls.
+// nextRow moves down, or the screen scrolls: see TextBuffer.nextRowLocked.
 func (p *Printer) nextRow() {
-	if p.row != screenRows-1 {
+	if p.row == p.last || p.row == p.rows-1 {
+		p.row = p.last
+	} else {
 		p.row++
 	}
 }
 
+// text prints one item. As in BASIC, an item that does not fit on the rest of the
+// screen line starts on the next one.
+func (p *Printer) text(s string) {
+	n := strings.IndexByte(s, '\n')
+	if n < 0 {
+		n = len(s)
+	}
+	if p.width > 0 && p.col > 0 && p.col+n > p.width && p.w == nil && (IsTextWriterActive() || isTerminal(os.Stdout)) {
+		p.write(p.eol)
+	}
+	p.write(s)
+}
+
 func (p *Printer) write(s string) {
+	// The characters that need more than a copy: only then ask what the output is.
+	window, terminal := false, false
+	if p.w == nil && strings.ContainsFunc(s, func(r rune) bool { return r < ' ' && r != '\n' && r != '\r' || r > '~' }) {
+		window = IsTextWriterActive()
+		terminal = !window && isTerminal(os.Stdout)
+	}
+	begin := 0
 	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '\n':
+		switch c := s[i]; {
+		case c == '\n':
 			p.col = 0
 			p.nextRow()
-		case '\r':
+		case c == '\r':
 			p.col = 0
-		case '\a': // the bell does not move the cursor
+		case c == '\a': // the bell does not move the cursor
+		case c == '\t' && p.width > 0:
+			p.advance(8 - p.col%8)
+		case (window || terminal) && (c == 11 || c == 12 || c >= 28 && c <= 31):
+			p.put(encode(s[begin:i], terminal))
+			begin = i + 1
+			p.control(c, window)
 		default:
 			p.advance(1)
 		}
 	}
-	if p.w == nil && !utf8.ValidString(s) && isTerminal(os.Stdout) {
-		s = cp437ToUTF8(s)
-	}
+	p.put(encode(s[begin:], terminal))
+}
+
+// put writes s, or keeps it after Hold.
+func (p *Printer) put(s string) {
 	if p.holding {
 		p.held = append(p.held, s...)
-		return
+	} else if s != "" {
+		p.send(s)
 	}
-	p.send(s)
+}
+
+// control executes a character that moves the cursor of the screen or clears it.
+func (p *Printer) control(c byte, window bool) {
+	move := ""
+	switch {
+	case c == 12:
+		held := p.holding
+		p.Show()
+		Cls(-1)
+		p.holding = held
+		return
+	case c == 11:
+		p.row, p.col = 0, 0
+		move = AnsiLocate(1, 1)
+	case c == 28 && p.col < p.width-1:
+		p.col++
+		move = "\033[C"
+	case c == 28 && p.row < p.last:
+		p.row, p.col = p.row+1, 0
+		move = "\033[E"
+	case c == 29 && p.col > 0:
+		p.col--
+		move = "\033[D"
+	case c == 29 && p.row > 0:
+		p.row, p.col = p.row-1, p.width-1
+		move = "\033[A\033[" + strconv.Itoa(p.width) + "G"
+	case c == 30 && p.row > 0:
+		p.row--
+		move = "\033[A"
+	case c == 31 && p.row < p.last:
+		p.row++
+		move = "\033[B"
+	}
+	if window && move != "" {
+		move = AnsiLocate(p.row+1, p.col+1)
+	}
+	p.put(move)
+}
+
+// lowGlyphs are the pictures of the characters 1 to 31 and 127 for a terminal. The
+// characters with an effect stay as they are.
+var lowGlyphs = strings.NewReplacer(func() (pairs []string) {
+	for i, r := range []rune("☺☻♥♦♣♠\a\b\t\n\v\f\r♫☼►◄↕‼¶§▬↨↑↓→←") {
+		if r >= ' ' {
+			pairs = append(pairs, string(rune(i+1)), string(r))
+		}
+	}
+	return append(pairs, "\x7f", "⌂")
+}()...)
+
+// encode converts BASIC text for a terminal.
+func encode(s string, terminal bool) string {
+	if !terminal {
+		return s
+	}
+	return lowGlyphs.Replace(cp437ToUTF8(s))
 }
 
 // send writes s to the file or to the screen.

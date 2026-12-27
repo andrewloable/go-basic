@@ -24,7 +24,7 @@ func TestBehaviourFinalD(t *testing.T) {
 		{name: "eof_loop_reads_once_more", vmSkip: vmNoFields, want: "1 2 3 0", src: records + "DO WHILE NOT EOF(1)\nGET #1, , X%\nPRINT X%;\nLOOP\n"},
 		{name: "eof_get_string", want: "abc.-1 0 0", src: abc + "DO\nGET$ 1, 1, C$\nIF EOF(1) THEN EXIT DO\nPRINT C$;\nLOOP\nPRINT \".\"; EOF(1);\nSEEK #1, 3\nPRINT EOF(1);\nGET$ 1, 1, C$\nPRINT EOF(1)\n"},
 
-		{name: "loc_sequential", want: "0 1 1 2 0 1 2 258", src: "OPEN \"t.txt\" FOR OUTPUT AS #1\nPRINT LOC(1);\nPRINT #1, \"a\";\nPRINT LOC(1);\nPRINT #1, STRING$(127, \"b\");\nPRINT LOC(1);\nPRINT #1, STRING$(128, \"c\")\nCLOSE\n" +
+		{name: "loc_sequential", want: "0 0 1 2 0 1 2 258", src: "OPEN \"t.txt\" FOR OUTPUT AS #1\nPRINT LOC(1);\nPRINT #1, \"a\";\nPRINT LOC(1);\nPRINT #1, STRING$(127, \"b\");\nPRINT LOC(1);\nPRINT #1, STRING$(128, \"c\")\nCLOSE\n" +
 			"OPEN \"t.txt\" FOR INPUT AS #1\nA$ = INPUT$(0, #1)\nL = LOF(1)\nPRINT 2; LOC(1);\nA$ = INPUT$(128, #1)\nPRINT LOC(1);\nA$ = INPUT$(1, #1)\nPRINT LOC(1); L\n"},
 
 		{name: "paint_in_ellipse", vmSkip: vmNoGraphics, want: "0", src: "SCREEN 12\nCIRCLE (320,240), 50, 5, , , .5\nPAINT (320,230), 3, 5\nA = POINT(10,10)\nSCREEN 0\nPRINT A\n"},

@@ -102,9 +102,9 @@ func TestLastPointAfterScreen(t *testing.T) {
 	ViewPort(100, 100, 200, 150, -1, -1)
 	Pset(1, 2, 3)
 	Cls(-1)
-	wantLast(t, 50, 25)
+	wantLast(t, 51, 26)
 	SetWindow(0, 0, 10, 10, false)
 	Pset(1, 2, 3)
 	Cls(-1)
-	wantLast(t, 5, 5)
+	wantLast(t, 5.1, 4.8)
 }

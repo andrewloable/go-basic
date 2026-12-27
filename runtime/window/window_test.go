@@ -44,8 +44,12 @@ func TestProgramInWindow(t *testing.T) {
 		rt.ScreenMode(0)
 		time.Sleep(50 * time.Millisecond)
 		rt.ScreenMode(13)
-		time.Sleep(50 * time.Millisecond)
+		rt.Pset(1, 1, 3)
+		time.AfterFunc(50*time.Millisecond, func() { rt.WindowKey("a") }) // the window waits for it
 	})
+	if !rt.WindowEnded() {
+		t.Error("the program did not wait for a key at its end")
+	}
 	if err != ebiten.Termination {
 		t.Errorf("the window ended with %v", err)
 	}
@@ -55,5 +59,14 @@ func TestProgramInWindow(t *testing.T) {
 	want := [][2]int{{640, 350}, {640, 400}, {320, 200}}
 	if len(sizes) != len(want) || sizes[0] != want[0] || sizes[1] != want[1] || sizes[2] != want[2] {
 		t.Errorf("sizes %v, want %v", sizes, want)
+	}
+}
+
+func TestFit(t *testing.T) {
+	for _, tc := range [][6]int{{1280, 960, 0, 0, 1280, 960}, {1000, 600, 100, 0, 800, 600}, {400, 1000, 0, 350, 400, 300}} {
+		x, y, w, h := fit(tc[0], tc[1])
+		if got := [6]int{tc[0], tc[1], x, y, w, h}; got != tc {
+			t.Errorf("fit(%d, %d) = %v, want %v", tc[0], tc[1], got[2:], tc[2:])
+		}
 	}
 }

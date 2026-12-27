@@ -157,6 +157,9 @@ func (p *Parser) parsePrintExprList() printExprResult {
 			// Implicit concatenation: adjacent expressions treated as `;`
 			r.Separators = append(r.Separators, ";")
 		} else {
+			if fc, ok := expr.(*ast.FunctionCall); ok && (fc.Name == "TAB" || fc.Name == "SPC") {
+				r.Separators = append(r.Separators, ";") // BASIC assumes a semicolon after them
+			}
 			break
 		}
 	}
@@ -430,15 +433,17 @@ func (p *Parser) parseStatement() ast.Statement {
 	case lexer.TOKEN_WIDTH:
 		pos := p.curPos()
 		p.nextToken() // skip WIDTH
-		// WIDTH col [, row] — set text dimensions; currently a no-op
-		cols := p.parseExpression(PREC_LOWEST)
-		var rows ast.Expression
+		// WIDTH [col] [, row], WIDTH LPRINT n, WIDTH #n, col, WIDTH device$, col: no effect
+		if p.curTokenIs(lexer.TOKEN_LPRINT) || p.curTokenIs(lexer.TOKEN_HASH) {
+			p.nextToken()
+		}
+		if !p.curTokenIs(lexer.TOKEN_COMMA) {
+			p.parseExpression(PREC_LOWEST)
+		}
 		if p.curTokenIs(lexer.TOKEN_COMMA) {
 			p.nextToken()
-			rows = p.parseExpression(PREC_LOWEST)
+			p.parseExpression(PREC_LOWEST)
 		}
-		_ = cols
-		_ = rows
 		return &ast.RemStatement{BasePos: pos, Text: "WIDTH"}
 	case lexer.TOKEN_VIEW:
 		return p.parseViewStatement()
@@ -447,6 +452,28 @@ func (p *Parser) parseStatement() ast.Statement {
 	case lexer.TOKEN_PALETTE:
 		return p.parsePaletteStatement()
 	case lexer.TOKEN_IDENTIFIER, lexer.TOKEN_INTEGER:
+		if strings.EqualFold(p.curToken.Literal, "PCOPY") && !p.peekTokenIs(lexer.TOKEN_EQ) && !p.peekTokenIs(lexer.TOKEN_LPAREN) {
+			pos := p.curPos()
+			p.nextToken() // PCOPY from, to: there are no pages
+			p.parseExpression(PREC_LOWEST)
+			if p.curTokenIs(lexer.TOKEN_COMMA) {
+				p.nextToken()
+				p.parseExpression(PREC_LOWEST)
+			}
+			return &ast.RemStatement{BasePos: pos, Text: "PCOPY"}
+		}
+		switch word := strings.ToUpper(p.curToken.Literal); {
+		case word == "RESET" && isStatementEnd(p.peekToken.Type):
+			pos := p.curPos()
+			p.nextToken()
+			return &ast.CloseStatement{BasePos: pos}
+		case (word == "LOCK" || word == "UNLOCK") && p.peekTokenIs(lexer.TOKEN_HASH):
+			pos := p.curPos()
+			for !p.atStatementEnd() { // no other program uses the file: no effect
+				p.nextToken()
+			}
+			return &ast.RemStatement{BasePos: pos, Text: word}
+		}
 		return p.parseIdentifierStatement()
 	default:
 		p.addError("unexpected token: %s (%q)", lexer.TokenName(p.curToken.Type), p.curToken.Literal)

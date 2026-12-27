@@ -20,7 +20,7 @@ func init() { rt.RegisterWindow(run) }
 
 // run opens the window and returns when the user closes it or the program ends.
 func run(width, height, mode int) error {
-	setWindow(width, height, mode)
+	setWindow(width, mode)
 	ebiten.SetWindowClosingHandled(true) // by Update
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
 	// Together with Draw, this lets Ebitengine rest while the picture does not change.
@@ -30,8 +30,14 @@ func run(width, height, mode int) error {
 }
 
 // setWindow sets the size and the title of the window for a SCREEN mode.
-func setWindow(width, height, mode int) {
-	ebiten.SetWindowSize(width*2, height*2)
+func setWindow(width, mode int) {
+	w, h := width*2, width*3/2 // the shape of an old monitor, 4:3
+	if m := ebiten.Monitor(); m != nil {
+		if mw, mh := m.Size(); mw > 0 && mh > 100 {
+			_, _, w, h = fit(min(w, mw), min(h, mh-100)) // room for the title bar
+		}
+	}
+	ebiten.SetWindowSize(w, h)
 	ebiten.SetWindowTitle(fmt.Sprintf("BASIC Graphics - SCREEN %d", mode))
 }
 
@@ -45,6 +51,7 @@ type graphicsWindow struct {
 	width  int
 	height int
 	shown  *ebiten.Image // the image that has the last picture, or nil
+	ended  bool          // the title tells that the program has ended
 }
 
 // specialKeys maps Ebitengine key codes to the strings of INKEY$: two-byte scan
@@ -86,7 +93,12 @@ func (g *graphicsWindow) Update() error {
 	// Apply a change of the SCREEN mode by the BASIC goroutine.
 	if width, height, mode, ok := rt.WindowResize(); ok {
 		g.width, g.height = width, height
-		setWindow(width, height, mode)
+		setWindow(width, mode)
+	}
+
+	if !g.ended && rt.WindowEnded() {
+		g.ended = true
+		ebiten.SetWindowTitle("Program ended - press any key")
 	}
 
 	// Capture keyboard input when in an active graphics or text mode.

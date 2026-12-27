@@ -109,7 +109,7 @@ func TestProgramWithDevices(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "p.exe")
 	checkCompile(t, compile(writeBas(t, "p.bas", "SCREEN 9\nLINE (10,10)-(50,50), 4, BF\nPRINT \"hi\"\nSOUND 440, 4\nSCREEN 0\nPRINT \"text\"\nSCREEN 13\nPSET (1,1), 7\nDELAY .5\n"+
-		"OPEN \"out\" FOR OUTPUT AS #1\nPRINT #1, POINT(1,1); INKEY$\n"), bin))
+		"OPEN \"out\" FOR OUTPUT AS #1\nPRINT #1, POINT(1,1); INKEY$\nCLOSE\nSYSTEM\n"), bin))
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin)
@@ -125,5 +125,26 @@ func TestProgramWithDevices(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(dir, "out"))
 	if got := strings.TrimSpace(string(data)); err != nil || got != "7" {
 		t.Errorf("got %q (%v), want 7", got, err)
+	}
+}
+
+// Sound plays at its right speed: the program lasts as long as its tone, which is too
+// high to hear.
+func TestSoundSpeed(t *testing.T) {
+	if os.Getenv("GOBASIC_DEVICE_TESTS") != "1" {
+		t.Skip("GOBASIC_DEVICE_TESTS is not 1")
+	}
+	bin := filepath.Join(t.TempDir(), "p.exe")
+	checkCompile(t, compile(writeBas(t, "p.bas", "SOUND 22050, 54.6\nPRINT \"hi\"\n"), bin))
+	cmd := exec.Command(bin)
+	for _, v := range os.Environ() {
+		if !strings.HasPrefix(v, "GOBASIC_HEADLESS=") {
+			cmd.Env = append(cmd.Env, v)
+		}
+	}
+	start := time.Now()
+	out, err := cmd.CombinedOutput()
+	if d := time.Since(start); err != nil || d < 2900*time.Millisecond || d > 6*time.Second {
+		t.Errorf("a tone of 3 seconds takes %v (%v)\n%s", d, err, out)
 	}
 }

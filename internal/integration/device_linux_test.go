@@ -78,7 +78,7 @@ func startDisplay(t *testing.T) string {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	server := exec.Command("Xvfb", "-displayfd", "3", "-screen", "0", "1400x1000x24", "-nolisten", "tcp")
+	server := exec.Command("Xvfb", "-displayfd", "3", "-screen", "0", "1400x1100x24", "-nolisten", "tcp", "-noreset")
 	server.ExtraFiles = []*os.File{w}
 	err = server.Start()
 	w.Close()
@@ -97,7 +97,17 @@ func startDisplay(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { wm.Process.Kill(); wm.Wait() })
-	return display
+	// A window that opens while the window manager starts can stay hidden.
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		ready := exec.Command("xdotool", "get_desktop")
+		ready.Env = wm.Env
+		if ready.Run() == nil {
+			return display
+		}
+		if time.Now().After(end) {
+			t.Fatal("openbox does not start")
+		}
+	}
 }
 
 // env is the environment of the program and the tools.
@@ -198,17 +208,20 @@ func (p *windowProgram) still(d time.Duration) image.Image {
 	return old
 }
 
-// halved returns the picture of the BASIC screen: the window shows each pixel as a
-// square of 2 x 2. ok is false if the four are not equal.
-func halved(img image.Image) (small *image.RGBA, ok bool) {
+// unscaled returns the picture of the BASIC screen with the given number of pixel rows.
+// The window shows each pixel as a block, 2 wide and as high as fits. ok is false if
+// a block has more than one color.
+func unscaled(img image.Image, rows int) (small *image.RGBA, ok bool) {
 	b := img.Bounds()
-	small, ok = image.NewRGBA(image.Rect(0, 0, b.Dx()/2, b.Dy()/2)), true
+	small, ok = image.NewRGBA(image.Rect(0, 0, b.Dx()/2, rows)), true
 	for y := range b.Dy() {
+		row := (2*y + 1) * rows / (2 * b.Dy()) // the one at the middle of the line
+		first := y == 0 || (2*y-1)*rows/(2*b.Dy()) != row
 		for x := range b.Dx() {
 			c := color.RGBAModel.Convert(img.At(b.Min.X+x, b.Min.Y+y)).(color.RGBA)
-			if x%2 == 0 && y%2 == 0 {
-				small.SetRGBA(x/2, y/2, c)
-			} else if small.RGBAAt(x/2, y/2) != c {
+			if first && x%2 == 0 {
+				small.SetRGBA(x/2, row, c)
+			} else if small.RGBAAt(x/2, row) != c {
 				ok = false
 			}
 		}
@@ -221,9 +234,15 @@ func (p *windowProgram) shows(name string) {
 	p.t.Helper()
 	path := filepath.Join(moduleRoot(p.t), "testdata", "window", name+".png")
 	if *updatePictures {
-		small, ok := halved(p.still(2 * time.Second))
+		img := p.still(2 * time.Second)
+		small, ok := unscaled(img, 200)
+		for _, rows := range []int{350, 400, 480} { // of the other modes
+			if !ok {
+				small, ok = unscaled(img, rows)
+			}
+		}
 		if !ok {
-			p.t.Errorf("%s: the pixels are not squares", name)
+			p.t.Errorf("%s: the pixels are not blocks", name)
 		}
 		var b bytes.Buffer
 		if err := png.Encode(&b, small); err != nil {
@@ -249,15 +268,16 @@ func (p *windowProgram) shows(name string) {
 		}
 	}
 	var got *image.RGBA
-	var square bool
+	var blocks bool
 	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-		got, square = halved(p.picture())
-		if square && got.Rect == want.Rect && bytes.Equal(got.Pix, want.Pix) {
+		got, blocks = unscaled(p.picture(), want.Rect.Dy())
+		if blocks && got.Rect == want.Rect && bytes.Equal(got.Pix, want.Pix) {
 			return
 		}
 	}
-	different := 0
+	different := -1 // another size
 	if got.Rect == want.Rect {
+		different = 0
 		for i := 0; i < len(got.Pix); i += 4 {
 			if !bytes.Equal(got.Pix[i:i+4], want.Pix[i:i+4]) {
 				different++
@@ -268,7 +288,7 @@ func (p *windowProgram) shows(name string) {
 	var b bytes.Buffer
 	_ = png.Encode(&b, got)
 	_ = os.WriteFile(bad, b.Bytes(), 0o644)
-	p.t.Errorf("%s: %d pixels differ, size %v, want %v, squares %v; the window is in %s", name, different, got.Rect.Max, want.Rect.Max, square, bad)
+	p.t.Errorf("%s: %d pixels differ, size %v, want %v, blocks %v; the window is in %s", name, different, got.Rect.Max, want.Rect.Max, blocks, bad)
 }
 
 // running fails the test if the program has ended.
@@ -316,6 +336,9 @@ func TestWindowPictures(t *testing.T) {
 		"scroll":      "SCREEN 9\nLINE (300,0)-(400,349), 2\nFOR I = 1 TO 30\nPRINT \"line\"; I\nNEXT" + wait,
 		"view_print": "SCREEN 9\nPRINT \"stays\"\nVIEW PRINT 5 TO 10\nFOR I = 1 TO 20\nPRINT \"line\"; I\nNEXT\n" +
 			"VIEW PRINT\nLOCATE 20, 1: PRINT \"below\"" + wait,
+		"font_1":   "SCREEN 1\n" + allCharacters + wait,
+		"font_9":   "SCREEN 9\n" + allCharacters + wait,
+		"font_0":   "SCREEN 9\nSCREEN 0\n" + allCharacters + wait,
 		"color_00": "SCREEN 1\nCOLOR 0, 0\nGOSUB D" + wait + "END\n" + threeColors,
 		"color_01": "SCREEN 1\nCOLOR 0, 1\nGOSUB D" + wait + "END\n" + threeColors,
 		"color_11": "SCREEN 1\nCOLOR 1, 1\nGOSUB D" + wait + "END\n" + threeColors,
@@ -339,6 +362,8 @@ func TestWindowPictures(t *testing.T) {
 		})
 	}
 }
+
+const allCharacters = "FOR I = 32 TO 255: LOCATE I \\ 32, (I MOD 32) + 1: PRINT CHR$(I); : NEXT"
 
 const threeColors = "D: FOR C = 1 TO 3: LINE (C * 60, 50)-(C * 60 + 40, 90), C, BF: NEXT\nRETURN\n"
 
@@ -383,8 +408,43 @@ func TestWindowClosed(t *testing.T) {
 			time.Sleep(500 * time.Millisecond)
 			p.keys("alt+F4") // openbox asks the window to close
 			p.ends()
-			if out := p.out.String(); !strings.Contains(out, " echo ") || !strings.Contains(out, " icanon ") {
+			if out := " " + strings.Join(strings.Fields(p.out.String()), " ") + " "; !strings.Contains(out, " echo ") || !strings.Contains(out, " icanon ") {
 				t.Errorf("the terminal is not restored:\n%s", out)
+			}
+		})
+	}
+}
+
+// After END the window stays until a key is pressed, also if keys were typed before.
+// SYSTEM closes it at once, and so does END directly after a key.
+func TestWindowEnd(t *testing.T) {
+	for name, tc := range map[string]struct {
+		end  string
+		wait bool
+	}{
+		"end":     {"PRINT \"Finished\"\nEND\n", true},
+		"no_end":  {"PRINT \"Finished\"\n", true},
+		"system":  {"PRINT \"Finished\"\nDELAY .5\nSYSTEM\n", false},
+		"had_key": {"PRINT \"Finished\"\nSLEEP\nEND\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := startWindow(t, "SCREEN 9\nCIRCLE (320,175), 100, 14\nPAINT (320,175), 2, 14\nDELAY .5\n"+tc.end, "")
+			p.find()
+			if name == "had_key" {
+				p.still(time.Second)
+				p.keys("a")
+			}
+			if tc.wait {
+				p.shows("end")
+				p.running()
+				if title := p.xdo("getwindowname", "WINDOW"); !strings.Contains(title, "press any key") {
+					t.Errorf("title %q", title)
+				}
+				p.keys("a")
+			}
+			if code := p.ends(); code != 0 {
+				t.Errorf("exit code %d\n%s", code, &p.err)
 			}
 		})
 	}
@@ -394,7 +454,7 @@ func TestWindowClosed(t *testing.T) {
 func TestWindowError(t *testing.T) {
 	p := startWindow(t, "SCREEN 9\nDELAY 1\nOPEN \"no/x\" FOR INPUT AS #1\n", "")
 	p.find()
-	if code := p.ends(); code != 1 || !strings.Contains(p.err.String(), "Error 53: File not found") {
+	if code := p.ends(); code != 1 || !strings.Contains(p.err.String(), "Error 76: Path not found") {
 		t.Errorf("exit code %d, stderr %q", code, &p.err)
 	}
 }
@@ -403,9 +463,14 @@ func TestWindowError(t *testing.T) {
 func TestWindowResize(t *testing.T) {
 	p := startWindow(t, "SCREEN 9\nFOR X = 0 TO 639 STEP 2: LINE (X, 0)-(X, 349), 4: NEXT\nPRINT \"text\"\nSLEEP\n", "")
 	p.find()
-	p.xdo("windowsize", "--sync", "WINDOW", "1000", "560")
-	time.Sleep(time.Second)
-	img := p.picture()
+	p.still(500 * time.Millisecond)
+	var img image.Image
+	for range 10 { // the program or the window manager may still set the first size
+		p.xdo("windowsize", "WINDOW", "1000", "560")
+		if img = p.still(time.Second); img.Bounds().Size() == image.Pt(1000, 560) {
+			break
+		}
+	}
 	if s := img.Bounds().Size(); s.X != 1000 || s.Y != 560 {
 		t.Fatalf("size %v", s)
 	}
@@ -423,7 +488,7 @@ func TestWindowResize(t *testing.T) {
 // gorilla returns the game with the same random numbers in every run.
 func gorilla(t *testing.T, replace ...string) string {
 	src := example(t, "gorilla.bas")
-	replace = append(replace, "RANDOMIZE (TIMER)", "RANDOMIZE 5")
+	replace = append(replace, "RANDOMIZE (TIMER)", "RANDOMIZE 5", `PLAY "MBT160O1L8CDEDCDL4ECC"`, "")
 	for i := 0; i < len(replace); i += 2 {
 		if !strings.Contains(src, replace[i]) {
 			t.Fatalf("gorilla.bas has no %q", replace[i])
@@ -442,9 +507,10 @@ func startGorilla(t *testing.T, src, choice string) *windowProgram {
 		if time.Now().After(end) {
 			t.Fatal("the stars of the title do not move")
 		}
-		small, _ := halved(p.picture())
+		small, _ := unscaled(p.picture(), 350)
 		seen[sha256.Sum256(small.Pix)] = true
 	}
+	time.Sleep(500 * time.Millisecond) // the game throws keys away before it waits for one
 	p.keys("space")
 	for range 4 { // two names, the number of points, the gravity
 		p.still(time.Second)

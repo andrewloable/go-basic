@@ -339,10 +339,17 @@ func (p *Parser) parseCaseValues() []ast.CaseValue {
 	for {
 		cv := ast.CaseValue{BasePos: p.curPos()}
 
-		if p.curTokenIs(lexer.TOKEN_IS) {
-			// CASE IS > value
-			p.nextToken() // skip IS
-			p.joinRelational()
+		isWord := p.curTokenIs(lexer.TOKEN_IS)
+		if isWord {
+			p.nextToken()
+		}
+		if p.joinRelational(); isWord || p.isRelational() {
+			// CASE IS > value, or CASE > value
+			if !p.isRelational() {
+				p.addError("expected =, <>, <, >, <= or >= after CASE IS, got %q", p.curToken.Literal)
+				p.skipToEndOfLine()
+				break
+			}
 			cv.IsComparison = true
 			cv.Comparison = p.curToken.Literal
 			p.nextToken() // skip operator

@@ -121,6 +121,9 @@ type checker struct {
 	constValues map[*ast.ConstStatement]*constResult // see namedConst
 
 	passings []passing
+
+	assigned map[string]bool   // the names of scalars that get a value
+	bare     []*ast.Identifier // functions such as INT without arguments
 }
 
 // check returns the errors in the program, in the order of the source. known are
@@ -134,6 +137,7 @@ func check(prog *ast.Program, table *SymbolTable, known []string) []string {
 		main:   newCheckScope(nil),
 
 		constValues: make(map[*ast.ConstStatement]*constResult),
+		assigned:    make(map[string]bool),
 	}
 	c.collectProgram(prog.Statements)
 	for _, stmt := range prog.Statements {
@@ -145,6 +149,11 @@ func check(prog *ast.Program, table *SymbolTable, known []string) []string {
 	}
 	c.duplicateConsts(prog.Statements)
 	c.checkDims()
+	for _, id := range c.bare {
+		if name := strings.ToUpper(id.Name + id.TypeSuffix); !c.assigned[name] {
+			c.countBuiltin(&ast.FunctionCall{BasePos: id.BasePos}, name)
+		}
+	}
 
 	slices.SortStableFunc(c.errs, func(a, b checkError) int {
 		if a.pos.Line != b.pos.Line {

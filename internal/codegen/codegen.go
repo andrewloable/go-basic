@@ -949,7 +949,15 @@ func (g *CodeGenerator) emitDataPoolInit(out *bytes.Buffer) {
 		out.WriteString("\t")
 		switch e := expr.(type) {
 		case *ast.NumberLiteral:
-			out.WriteString(formatGoNumber(e))
+			code := formatGoNumber(e)
+			var item any = e.Value
+			if n, err := strconv.ParseInt(code, 10, 64); err == nil {
+				item = n
+			}
+			if e.DataText != "" && e.DataText != fmt.Sprint(item) {
+				code = fmt.Sprintf("rt.DataItem{Text: %q, Value: %s}", e.DataText, code)
+			}
+			out.WriteString(code)
 		case *ast.StringLiteral:
 			out.WriteString(strconv.Quote(e.Value))
 		default:

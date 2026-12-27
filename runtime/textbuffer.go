@@ -47,7 +47,7 @@ func NewTextBuffer(cols, rows int) *TextBuffer {
 		CurFg: 7,
 		CurBg: 0,
 
-		bottom: rows - 1,
+		bottom: rows - 2, // text scrolls above the last row, which stays free
 	}
 	tb.Cells = make([][]TextCell, rows)
 	for r := range tb.Cells {
@@ -173,10 +173,14 @@ func (tb *TextBuffer) putCharLocked(ch byte) {
 			tb.nextRowLocked()
 		}
 	case '\b':
-		// Backspace: move cursor back one column.
+		// Backspace: one column back, also to the end of the row before.
 		if tb.CursorC > 0 {
 			tb.CursorC--
+		} else if tb.CursorR > tb.top {
+			tb.CursorR--
+			tb.CursorC = tb.Cols - 1
 		}
+	case '\a': // the bell does not move the cursor
 	default:
 		// Printable character.
 		if tb.CursorR < tb.Rows && tb.CursorC < tb.Cols {
@@ -186,7 +190,7 @@ func (tb *TextBuffer) putCharLocked(ch byte) {
 		tb.CursorC++
 		switch {
 		case tb.CursorC < tb.Cols:
-		case tb.CursorR == tb.bottom:
+		case tb.CursorR == tb.bottom || tb.CursorR == tb.Rows-1:
 			tb.full = true // a full last row does not scroll yet
 		default:
 			tb.nextRowLocked()
@@ -236,12 +240,14 @@ func (s *Screen) textColors(fg, bg byte) (byte, byte) {
 }
 
 // nextRowLocked moves the cursor to the start of the next row. In the last row of
-// the scroll region the region scrolls instead.
+// the scroll region the region scrolls instead, and in the last row of the screen
+// the cursor also goes back to that row.
 func (tb *TextBuffer) nextRowLocked() {
 	tb.CursorC = 0
-	if tb.CursorR == tb.bottom {
+	if tb.CursorR == tb.bottom || tb.CursorR == tb.Rows-1 {
+		tb.CursorR = tb.bottom
 		tb.scrollUpLocked()
-	} else if tb.CursorR < tb.Rows-1 {
+	} else {
 		tb.CursorR++
 	}
 }

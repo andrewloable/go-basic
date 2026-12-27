@@ -36,9 +36,7 @@ func (p *Parser) parseOnStatement() ast.Statement {
 		if p.curTokenIs(lexer.TOKEN_LPAREN) {
 			p.nextToken()
 			eventParam = p.parseExpression(PREC_LOWEST)
-			if p.curTokenIs(lexer.TOKEN_RPAREN) {
-				p.nextToken()
-			}
+			p.closeParen()
 		}
 		if p.curTokenIs(lexer.TOKEN_GOSUB) {
 			p.nextToken()
@@ -71,6 +69,9 @@ func (p *Parser) parseOnStatement() ast.Statement {
 // parseTargetList parses a comma-separated list of GOTO/GOSUB targets (labels or line numbers).
 func (p *Parser) parseTargetList() []string {
 	var targets []string
+	if p.atStatementEnd() {
+		p.addError("expected a label or line number")
+	}
 	for !p.atStatementEnd() {
 		targets = append(targets, p.parseJumpTarget())
 		if p.curTokenIs(lexer.TOKEN_COMMA) {
@@ -120,12 +121,27 @@ func (p *Parser) parseOpenStatement() ast.Statement {
 	if p.curTokenIs(lexer.TOKEN_FOR) {
 		p.nextToken() // skip FOR
 		mode = strings.ToUpper(p.curToken.Literal)
+		switch mode {
+		case "INPUT", "OUTPUT", "APPEND", "RANDOM", "BINARY":
+			p.nextToken()
+		default:
+			p.addError("OPEN mode must be INPUT, OUTPUT, APPEND, RANDOM or BINARY, not %q", p.curToken.Literal)
+			p.skipToEndOfLine()
+			return nil
+		}
+	}
+	access := ""
+	if p.curWord("ACCESS") {
 		p.nextToken()
+		access = p.parseReadWrite()
 	}
-
-	if p.curTokenIs(lexer.TOKEN_AS) {
-		p.nextToken() // skip AS
+	if p.curWord("SHARED") { // no other program uses the file: no effect
+		p.nextToken()
+	} else if p.curWord("LOCK") {
+		p.nextToken()
+		p.parseReadWrite()
 	}
+	p.require(lexer.TOKEN_AS, "AS")
 
 	if p.curTokenIs(lexer.TOKEN_HASH) {
 		p.nextToken() // skip optional #
@@ -143,8 +159,28 @@ func (p *Parser) parseOpenStatement() ast.Statement {
 	}
 
 	return &ast.OpenStatement{
-		BasePos: pos, Filename: filename, Mode: mode, FileNum: fileNum, RecLen: recLen,
+		BasePos: pos, Filename: filename, Mode: mode, Access: access, FileNum: fileNum, RecLen: recLen,
 	}
+}
+
+// curWord reports whether the current token is word, a keyword or not.
+func (p *Parser) curWord(word string) bool {
+	return !p.curTokenIs(lexer.TOKEN_STRING) && strings.EqualFold(p.curToken.Literal, word)
+}
+
+// parseReadWrite parses READ, WRITE or READ WRITE after ACCESS or LOCK.
+func (p *Parser) parseReadWrite() string {
+	var words []string
+	for _, word := range []string{"READ", "WRITE"} {
+		if p.curWord(word) {
+			words = append(words, word)
+			p.nextToken()
+		}
+	}
+	if len(words) == 0 {
+		p.addError("expected READ or WRITE, got %q", p.curToken.Literal)
+	}
+	return strings.Join(words, " ")
 }
 
 // parseOldOpen parses the rest of OPEN mode$, [#]number, name$ [, length].
@@ -299,13 +335,9 @@ func (p *Parser) parseLineStatement() ast.Statement {
 	if p.curTokenIs(lexer.TOKEN_LPAREN) {
 		p.nextToken()
 		stmt.X1 = p.parseExpression(PREC_LOWEST)
-		if p.curTokenIs(lexer.TOKEN_COMMA) {
-			p.nextToken()
-		}
+		p.require(lexer.TOKEN_COMMA, "a comma")
 		stmt.Y1 = p.parseExpression(PREC_LOWEST)
-		if p.curTokenIs(lexer.TOKEN_RPAREN) {
-			p.nextToken()
-		}
+		p.closeParen()
 	}
 	if p.curTokenIs(lexer.TOKEN_MINUS) {
 		p.nextToken() // skip -
@@ -317,13 +349,9 @@ func (p *Parser) parseLineStatement() ast.Statement {
 	if p.curTokenIs(lexer.TOKEN_LPAREN) {
 		p.nextToken()
 		stmt.X2 = p.parseExpression(PREC_LOWEST)
-		if p.curTokenIs(lexer.TOKEN_COMMA) {
-			p.nextToken()
-		}
+		p.require(lexer.TOKEN_COMMA, "a comma")
 		stmt.Y2 = p.parseExpression(PREC_LOWEST)
-		if p.curTokenIs(lexer.TOKEN_RPAREN) {
-			p.nextToken()
-		}
+		p.closeParen()
 	}
 	// Optional color
 	stmt.Color = p.parseOptionalGraphicsArg()
@@ -378,13 +406,9 @@ func (p *Parser) parseGetStatement() ast.Statement {
 		// Graphics GET — parse (x1, y1)-(x2, y2), arrayVar
 		p.nextToken() // skip (
 		x1 := p.parseExpression(PREC_LOWEST)
-		if p.curTokenIs(lexer.TOKEN_COMMA) {
-			p.nextToken()
-		}
+		p.require(lexer.TOKEN_COMMA, "a comma")
 		y1 := p.parseExpression(PREC_LOWEST)
-		if p.curTokenIs(lexer.TOKEN_RPAREN) {
-			p.nextToken() // skip )
-		}
+		p.closeParen()
 		if p.curTokenIs(lexer.TOKEN_MINUS) {
 			p.nextToken() // skip -
 		}
@@ -396,13 +420,9 @@ func (p *Parser) parseGetStatement() ast.Statement {
 		if p.curTokenIs(lexer.TOKEN_LPAREN) {
 			p.nextToken() // skip (
 			x2 = p.parseExpression(PREC_LOWEST)
-			if p.curTokenIs(lexer.TOKEN_COMMA) {
-				p.nextToken()
-			}
+			p.require(lexer.TOKEN_COMMA, "a comma")
 			y2 = p.parseExpression(PREC_LOWEST)
-			if p.curTokenIs(lexer.TOKEN_RPAREN) {
-				p.nextToken() // skip )
-			}
+			p.closeParen()
 		}
 		var arrayVar ast.Expression
 		if p.curTokenIs(lexer.TOKEN_COMMA) {
@@ -448,13 +468,9 @@ func (p *Parser) parsePutStatement() ast.Statement {
 		// Graphics PUT — parse (x, y) coordinate pair
 		p.nextToken() // skip (
 		x := p.parseExpression(PREC_LOWEST)
-		if p.curTokenIs(lexer.TOKEN_COMMA) {
-			p.nextToken()
-		}
+		p.require(lexer.TOKEN_COMMA, "a comma")
 		y := p.parseExpression(PREC_LOWEST)
-		if p.curTokenIs(lexer.TOKEN_RPAREN) {
-			p.nextToken() // skip )
-		}
+		p.closeParen()
 		var arrayVar ast.Expression
 		if p.curTokenIs(lexer.TOKEN_COMMA) {
 			p.nextToken()
@@ -525,9 +541,7 @@ func (p *Parser) parseFieldStatement() ast.Statement {
 	var fields []ast.FieldDef
 	for !p.atStatementEnd() {
 		length := p.parseExpression(PREC_LOWEST)
-		if p.curTokenIs(lexer.TOKEN_AS) {
-			p.nextToken()
-		}
+		p.require(lexer.TOKEN_AS, "AS")
 		varPos := p.curPos()
 		varName, target := p.parseStringTarget()
 		fields = append(fields, ast.FieldDef{BasePos: varPos, Length: length, VarName: varName, Target: target})

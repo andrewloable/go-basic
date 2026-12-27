@@ -139,10 +139,10 @@ func PrintUsing(format string, values []interface{}) string {
 		if ch == '\\' {
 			// Count characters between the two backslashes.
 			j := i + 1
-			for j < len(fmtRunes) && fmtRunes[j] != '\\' {
+			for j < len(fmtRunes) && fmtRunes[j] == ' ' {
 				j++
 			}
-			if j < len(fmtRunes) {
+			if j < len(fmtRunes) && fmtRunes[j] == '\\' {
 				// Width = j - i + 1 (includes both backslashes).
 				fieldStr := fmtRunes[i : j+1]
 				idx := len(segments)
@@ -162,6 +162,9 @@ func PrintUsing(format string, values []interface{}) string {
 			fieldStart := i
 			field := parseNumericField(fmtRunes, &i)
 			if len(field) > 0 && isNumericField(field) {
+				if strings.Count(field, "#")+strings.Count(field, "*") > 24 {
+					Raise(5)
+				}
 				idx := len(segments)
 				segments = append(segments, segment{isField: true, text: field, isStr: false})
 				fields = append(fields, idx)
@@ -450,6 +453,18 @@ func FormatNumber(format string, value float64) string {
 		numStr = fmt.Sprintf("%.*f", decDigits, rounded)
 	} else {
 		numStr = fmt.Sprintf("%.0f", rounded)
+	}
+
+	// A DOUBLE has 16 digits. Zeros replace the ones after them.
+	digits := 0
+	for i, c := range []byte(numStr) {
+		if c != '.' && (digits > 0 || c != '0') {
+			if digits++; digits > 16 {
+				d := []byte(numStr)
+				d[i] = '0'
+				numStr = string(d)
+			}
+		}
 	}
 
 	// Split into integer and decimal parts.
@@ -758,6 +773,9 @@ func Locate(row, col int) {
 	if row != -1 && (row < 1 || row > maxTextRow()) || col != -1 && (col < 1 || col > 80) {
 		Raise(5)
 	}
+	if s := CurrentScreen; row > 0 && s.TextTop > 0 && (row < s.TextTop || row > s.TextBottom) && row != s.textRows() {
+		Raise(5) // outside of VIEW PRINT only the last row is allowed
+	}
 	syncText()
 	switch {
 	case row >= 0 && col >= 0:
@@ -783,7 +801,8 @@ func AnsiCls() string {
 
 // Cls implements the BASIC CLS statement.
 //
-//	CLS (mode -1)     — clear the graphics viewport if VIEW is active, else everything
+//	CLS (mode -1)     — clear the graphics viewport if VIEW is active, else the text
+//	                    window if VIEW PRINT is active, else everything
 //	CLS 0             — clear everything (graphics framebuffer + text)
 //	CLS 1             — clear the graphics viewport (without VIEW: the framebuffer)
 //	CLS 2             — clear text viewport area of the graphics framebuffer
@@ -799,9 +818,16 @@ func Cls(mode int) {
 	}
 	syncText()
 	s := CurrentScreen
+	if mode < 0 && !s.ViewportActive {
+		mode = 0
+		if s.TextTop > 0 {
+			mode = 2
+			s.centreLastPoint()
+		}
+	}
 	if s.Framebuffer != nil {
-		if mode < 0 && !s.ViewportActive {
-			mode = 0
+		if mode != 2 {
+			s.DrawColor, s.DrawAngle, s.DrawScale = s.FgColor, 0, 4
 		}
 		switch mode {
 		case -1:
@@ -811,7 +837,7 @@ func Cls(mode int) {
 			if tb := TextBuf.Load(); tb != nil {
 				tb.SetCursor(max(s.TextTop, 1)-1, 0)
 			}
-			Out.setScreen(Out.width)
+			cursorHome()
 		case 0:
 			// Clear entire framebuffer.
 			ClearScreen()
@@ -820,7 +846,7 @@ func Cls(mode int) {
 			if tb := TextBuf.Load(); tb != nil {
 				tb.Clear()
 			}
-			Out.setScreen(Out.width)
+			cursorHome()
 		case 1:
 			// Clear graphics only.
 			clearViewport()
@@ -832,12 +858,9 @@ func Cls(mode int) {
 			bottom := s.TextBottom
 			if top == 0 && bottom == 0 {
 				top = 1
-				bottom = 25
+				bottom = s.textRows()
 			}
-			charH := s.Height / 25
-			if charH < 1 {
-				charH = 1
-			}
+			charH := s.Height / s.textRows()
 			py1 := (top - 1) * charH
 			py2 := bottom * charH
 			if py2 > s.Height {
@@ -850,13 +873,34 @@ func Cls(mode int) {
 			if IsTextWriterActive() {
 				writeScreen(AnsiLocate(top, 1))
 				Out.ResetColumn(0)
+				Out.row = top - 1
 			}
 		}
 		return
 	}
-	// Text mode (no framebuffer): send ANSI clear.
-	writeScreen(AnsiCls())
+	if !IsTextWriterActive() {
+		clear := AnsiCls()
+		if mode == 2 && s.TextTop > 0 {
+			clear = ""
+			for row := s.TextBottom; row >= s.TextTop; row-- {
+				clear += AnsiLocate(row, 1) + "\033[2K"
+			}
+		}
+		writeScreen(clear)
+	} else if tb := TextBuf.Load(); mode == 2 && s.TextTop > 0 {
+		tb.clearRegion()
+		tb.SetCursor(s.TextTop-1, 0)
+	} else {
+		tb.Clear()
+	}
+	cursorHome()
+}
+
+// cursorHome makes Out follow the cursor after CLS: it is in the first row of the
+// text window.
+func cursorHome() {
 	Out.setScreen(Out.width)
+	Out.row = max(CurrentScreen.TextTop, 1) - 1
 }
 
 // AnsiColor returns the ANSI SGR escape sequence for the given BASIC color codes.

@@ -260,13 +260,26 @@ func intOperand(e ast.Expression, s string) string {
 // emitIntArithmetic returns + - * of two integers. A result that may not fit in
 // a Go int is calculated as a DOUBLE; goTypeForExpr uses the same rule.
 func (g *CodeGenerator) emitIntArithmetic(e *ast.BinaryExpr, left, right string) string {
-	if onlyLiterals(e) {
+	if onlyLiterals(e) && !hasDivMod(e) {
 		return fmt.Sprintf("(%s %s %s)", left, e.Operator, right)
 	}
 	if g.intBits(e) > maxIntBits {
 		return fmt.Sprintf("(float64(%s) %s float64(%s))", left, e.Operator, right)
 	}
 	return fmt.Sprintf("(%s %s %s)", intOperand(e.Left, left), e.Operator, intOperand(e.Right, right))
+}
+
+// hasDivMod reports whether e has \ or MOD, which are no constants in Go.
+func hasDivMod(e ast.Expression) bool {
+	switch e := e.(type) {
+	case *ast.GroupExpr:
+		return hasDivMod(e.Inner)
+	case *ast.UnaryExpr:
+		return hasDivMod(e.Operand)
+	case *ast.BinaryExpr:
+		return e.Operator == "\\" || strings.EqualFold(e.Operator, "MOD") || hasDivMod(e.Left) || hasDivMod(e.Right)
+	}
+	return false
 }
 
 // longOperand returns the operand s of \ and MOD, which is a whole number in Go,

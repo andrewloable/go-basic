@@ -10,14 +10,14 @@ import (
 
 func TestBehaviourGfx3(t *testing.T) {
 	runBehaviour(t, skipVM(vmNoGraphics, []behaviourCase{
-		{name: "gfx3_draw", want: "15 0 110 90 57 60 6",
+		{name: "gfx3_draw", want: "0 0 110 87 57 60 6",
 			src: "SCREEN 9\nPSET (100,100), 0\nDRAW \"U10\"\nPRINT POINT(100,95); POINT(100,89);\n" +
 				"DRAW \"BM100,100 S4 R10\": PRINT POINT(0);\nDRAW \"BM100,100 A1 U10 A0\": PRINT POINT(0);\n" +
 				"DRAW \"BM 50 , 60 R 7\": PRINT POINT(0); POINT(1);\n" +
 				"DRAW \"BM200,200 C2 R20 D20 L20 U20 BF5 P6,2\": PRINT POINT(210,210)\n"},
 		{name: "gfx3_circle_aspect", want: "1 1 0 0",
 			src: "SCREEN 9\nCIRCLE (100,100),50,1,,,2\nPRINT POINT(100,50); POINT(125,100); POINT(150,100); POINT(100,0)\n"},
-		{name: "gfx3_line_style", want: "1111000011110000111100 11110000 1",
+		{name: "gfx3_line_style", want: "0111100001111000011110 00111100 1",
 			src: "SCREEN 9\nLINE (0,0)-(20,0),1,,&HF0F0\nFOR X = 0 TO 21: PRINT CHR$(48 + POINT(X,0));: NEXT\nPRINT \" \";\n" +
 				"S& = 61680\nLINE (0,10)-STEP(30,30),1,B,S&\nFOR X = 0 TO 7: PRINT CHR$(48 + POINT(X,10));: NEXT\n" +
 				"LINE (0,50)-(9,59),1,BF,0\nPRINT POINT(5,55)\n"},
@@ -31,7 +31,7 @@ func TestBehaviourGfx3(t *testing.T) {
 		{name: "gfx3_errors", want: "5 7 5 5 9",
 			src: "ON ERROR GOTO H\nSCREEN 9\nDIM T(1), U(1,1)\nT(1) = 7\nGET (0,0)-(20,20),T\nPRINT T(1);\n" +
 				"GET (0,0)-(20,20),U\nVIEW (0,0)-(700,10)\nPUT (0,0),U(5,0)\nEND\nH: PRINT ERR;: RESUME NEXT\n"},
-		{name: "gfx3_color_modulo", want: "4 4 1",
+		{name: "gfx3_color_too_high", want: "15 15 1",
 			src: "SCREEN 9\nPSET (1,1), 20\nLINE (5,5)-(9,9), 20\nPRINT POINT(1,1); POINT(6,6);\nSCREEN 2\nPSET (1,1), 3\nPRINT POINT(1,1)\n"},
 		{name: "gfx3_palette", want: "ok 5",
 			src: "ON ERROR GOTO H\nSCREEN 13\nPALETTE 1, 63 + 256 * 63 + 65536 * 63\nPALETTE\nPRINT \"ok\";\nPALETTE 1, 100\nEND\nH: PRINT ERR: RESUME NEXT\n"},

@@ -62,7 +62,10 @@ Screen Modes:
   SCREEN 1     CGA 320x200, 4 colors
   SCREEN 2     CGA 640x200, 2 colors
   SCREEN 7     EGA 320x200, 16 colors
+  SCREEN 8     EGA 640x200, 16 colors
   SCREEN 9     EGA 640x350, 16 colors
+  SCREEN 10    EGA 640x350, 4 colors (monochrome)
+  SCREEN 11    VGA 640x480, 2 colors
   SCREEN 12    VGA 640x480, 16 colors
   SCREEN 13    VGA 320x200, 256 colors
 
@@ -115,7 +118,11 @@ func transpileFile(inputFile string, warnings io.Writer) (string, error) {
 
 	goSrc, err := codegen.New().Generate(program, table)
 	if err != nil {
-		return "", fmt.Errorf("%s: code generation: %w", inputFile, err)
+		msg, ok := strings.CutPrefix(err.Error(), "line ") // "line 5: ..."
+		if !ok {
+			return "", fmt.Errorf("%s: %w", inputFile, err)
+		}
+		return "", joinErrors(inputFile, []string{msg})
 	}
 	return goSrc, nil
 }
