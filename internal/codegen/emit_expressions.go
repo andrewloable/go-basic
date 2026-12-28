@@ -256,7 +256,9 @@ func (g *CodeGenerator) emitBinaryExpr(e *ast.BinaryExpr) string {
 		if g.isIntArithmetic(e) {
 			return g.emitIntArithmetic(e, left, right)
 		}
-		left, right = g.promoteNumericPair(e.Left, e.Right, left, right)
+		if v, ok := constFloat(e); !ok || fitsFloat("float32", v) { // Go rejects float32(-10) * 1E38, but not -10 * 1E38
+			left, right = g.promoteNumericPair(e.Left, e.Right, left, right)
+		}
 		if t := g.goTypeForExpr(e); op == "*" && !onlyLiterals(e) {
 			// The conversion keeps Go from calculating A * A - A * A with a fused
 			// multiply-add, which rounds only one of the products.

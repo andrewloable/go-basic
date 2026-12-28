@@ -71,6 +71,7 @@ func TestBehaviourRound3(t *testing.T) {
 			"SELECT CASE SIN(3)\nCASE Z TO Z: PRINT 7;\nEND SELECT\nX = 0: WHILE X <> SQR(B%): X = SQR(B%): WEND: PRINT 8\n"},
 		{name: "compare_large_constants", vmSkip: vmNoSingle, want: "1 2 3 4 5 6", src: "X = 2: IF SQR(X) < 1E38 * 10 THEN PRINT 1;\nIF 1E30 * 1E30 > SQR(5) THEN PRINT 2;\nIF 1 / 3 < 1E38 / .01 THEN PRINT 3;\n" +
 			"SELECT CASE SQR(X)\nCASE IS < 1E38 * 10: PRINT 4;\nEND SELECT\nIF X < 1E38 * 10 THEN PRINT 5;\nSELECT CASE .1\nCASE IS < 1E38 * 10: PRINT 6\nEND SELECT\n"},
+		{name: "signed_large_constants", vmSkip: vmNoSingle, want: "7 8 9", src: "IF 3 < -(1E38 * -10) THEN PRINT 7;\nSELECT CASE 1E38 * -10\nCASE IS < 5: PRINT 8;\nEND SELECT\nX = 2: IF -10 * 1E38 < X THEN PRINT 9\n"},
 		{name: "single_constants", vmSkip: vmNoSingle, want: "-1 .3333333 -1 -1 ok ok ok ok as IF long", src: "CONST C = 1 / 3, U = 2 ^ .5\nZ = 1 / 3: PRINT Z = C; C;\nA = U: PRINT A = U;\nZ = C * 2: PRINT Z = C * 2;\n" +
 			"X = .1: Z = 1 / 3\nSELECT CASE .1\nCASE X: PRINT \"ok \";\nEND SELECT\nSELECT CASE 1 / 3\nCASE Z: PRINT \"ok \";\nEND SELECT\nSELECT CASE -.1\nCASE -X: PRINT \"ok \";\nEND SELECT\n" +
 			"D# = .1#: SELECT CASE .1#\nCASE D#: PRINT \"ok \";\nEND SELECT\nSELECT CASE .1\nCASE D#: PRINT \"as IF \";\nEND SELECT\nL& = 100001: SELECT CASE 100001\nCASE L&: PRINT \"long\"\nEND SELECT\n"},

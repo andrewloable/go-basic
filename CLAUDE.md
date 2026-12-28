@@ -33,6 +33,8 @@ docs/                Project documentation
 - **Build**: `go build -o go-basic .` then `./go-basic transpile examples/hello.bas`.
 - **VM**: only the tests use `internal/vm`; the CLI has no command for it.
 - **Limits**: `docs/turbo-basic.md`, section 25. Update it when a limit changes.
+- **Git**: never commit or push unless the user asks for exactly that. Leave the changes in the working tree and say what is ready.
+- **Rules**: this file is the source of truth; `AGENTS.md` follows it.
 - **Task tracker**: `bd` (beads) for issue tracking. `bd list --status open` for current tasks.
 
 ## Expert Plugin
