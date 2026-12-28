@@ -267,7 +267,7 @@ func (r *Resolver) resolveSubDecl(s *ast.SubDeclaration) {
 			Line:     p.BasePos.Line,
 			Column:   p.BasePos.Column,
 		})
-		r.markArrayParam(p)
+		r.markParam(p)
 	}
 	for _, stmt := range s.Body {
 		r.resolveStatement(stmt)
@@ -293,7 +293,7 @@ func (r *Resolver) resolveFunctionDecl(s *ast.FunctionDeclaration) {
 			Line:     p.BasePos.Line,
 			Column:   p.BasePos.Column,
 		})
-		r.markArrayParam(p)
+		r.markParam(p)
 	}
 	// The function name itself is a local variable that holds the return value.
 	// TUTORIAL — BASIC's return-value mechanism
@@ -342,7 +342,7 @@ func (r *Resolver) resolveDefFn(s *ast.DefFnDeclaration) {
 			Line:     p.BasePos.Line,
 			Column:   p.BasePos.Column,
 		})
-		r.markArrayParam(p)
+		r.markParam(p)
 	}
 	r.resolveExpressionIfNotNil(s.SingleLineExpr)
 	for _, stmt := range s.Body {
@@ -530,6 +530,7 @@ func (r *Resolver) resolveDecr(s *ast.DecrStatement) {
 }
 
 func (r *Resolver) resolveOpen(s *ast.OpenStatement) {
+	r.resolveExpressionIfNotNil(s.ModeExpr)
 	r.resolveExpressionIfNotNil(s.Filename)
 	r.resolveExpressionIfNotNil(s.FileNum)
 	r.resolveExpressionIfNotNil(s.RecLen)

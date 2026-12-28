@@ -512,7 +512,7 @@ func (g *CodeGenerator) goTypeForExpr(expr ast.Expression) string {
 		rt := g.goTypeForExpr(e.Right)
 		if op == "/" {
 			// SINGLE only if an operand is SINGLE and none is LONG or DOUBLE.
-			if lt == "float64" || rt == "float64" || g.hasLong(e.Left) || g.hasLong(e.Right) {
+			if lt == "float64" || rt == "float64" || isIntType(lt) && g.isDouble(e.Left) || isIntType(rt) && g.isDouble(e.Right) {
 				return "float64"
 			}
 			if lt == "float32" || rt == "float32" {
@@ -558,7 +558,7 @@ func (g *CodeGenerator) goTypeForExpr(expr ast.Expression) string {
 // widerType returns the type of an operation on a and b, whose types are ta and tb.
 // A SINGLE cannot hold all digits of a LONG: together they are a DOUBLE.
 func (g *CodeGenerator) widerType(a, b ast.Expression, ta, tb string) string {
-	if ta == "float32" && isIntType(tb) && g.hasLong(b) || tb == "float32" && isIntType(ta) && g.hasLong(a) {
+	if ta == "float32" && isIntType(tb) && g.isDouble(b) || tb == "float32" && isIntType(ta) && g.isDouble(a) {
 		return "float64"
 	}
 	return widenType(ta, tb)

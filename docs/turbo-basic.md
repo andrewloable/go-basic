@@ -1264,6 +1264,7 @@ The following features were **added** by Turbo BASIC beyond standard GW-BASIC / 
 | 70 | Permission denied |
 | 71 | Disk not ready |
 | 72 | Disk media error |
+| 74 | Rename across disks |
 | 75 | Path/File access error |
 | 76 | Path not found |
 
@@ -1344,6 +1345,10 @@ All other words without a blank are names, as in QuickBASIC: `PRINT5`, `FORI`, `
 - A number with `!` in the source, such as `.1!`, keeps the precision of a `DOUBLE` until it is stored in a `SINGLE`: `PRINT .1! + 0#` prints `.1`, not `.1000000014901161`.
 - Two quotes inside of a string are one quote: `PRINT "a""b"` prints `a"b`. QuickBASIC prints `ab`.
 - A new `STRING * n` variable holds blanks. In QuickBASIC it holds `CHR$(0)`.
+- Inside a larger expression, a quotient, a power or a function such as `SQR` keeps `DOUBLE` precision: after `Z = 1 / 3`, `Z - 1 / 3` is about 1E-08, not 0. A comparison such as `Z = 1 / 3` is true.
+- A constant such as `CONST C = 1 / 3` is `SINGLE`, so it differs from `X# = 1 / 3`.
+- `CLOSE` and `RESET` leave the variables of `FIELD` as they are, as in GW-BASIC. QuickBASIC empties them.
+- In a `SUB`, `SHARED A` or `SHARED A()` together with a `DIM` of the other one of the two can be reported as a duplicate `DIM`. Use another name for the local one.
 - An assignment to a `FIELD` variable (`A$ = "x"` instead of `LSET A$ = "x"`) does not detach it from the record buffer: the next `GET` changes it again.
 
 ### Floating-point overflow
@@ -1388,6 +1393,8 @@ The arguments of a `CALL` or of a function are evaluated from left to right, wit
 ### DEF FN
 
 Without a type suffix, the letter `F` of `FN` gives the type of the function: `DEFSTR S` does not make `FNS` a string function. Write `FNS$`. GW-BASIC takes the letter after `FN`.
+
+`DEF FN` cannot stand inside a block (`IF`, `FOR` and so on) or in a one-line `IF`. This is a compile error.
 
 ### Jumps
 

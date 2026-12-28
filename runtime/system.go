@@ -39,9 +39,8 @@ import (
 // polling.
 const timerPollGap = 50 * time.Microsecond
 
-// lastTimerCall is the time of the last call of polledTime, in nanoseconds after
-// programStart. That clock is monotonic: setting the system clock does not
-// disturb it.
+// lastTimerCall is the time of the last call of polledTime by pollClock. That clock is
+// monotonic: setting the system clock does not disturb it.
 var (
 	programStart  = time.Now()
 	lastTimerCall atomic.Int64
@@ -52,12 +51,11 @@ var (
 // the clock; it pauses first, so that the loop does not use a whole processor
 // core.
 func polledTime() time.Time {
-	if time.Since(programStart)-time.Duration(lastTimerCall.Load()) < timerPollGap {
+	if pollClock()-time.Duration(lastTimerCall.Load()) < timerPollGap {
 		LoopYield()
 	}
-	now := time.Now()
-	lastTimerCall.Store(int64(now.Sub(programStart)))
-	return now
+	lastTimerCall.Store(int64(pollClock()))
+	return time.Now()
 }
 
 // Timer returns the number of seconds elapsed since midnight as a float64.
@@ -161,7 +159,7 @@ func Shell(command string) error {
 	if command == "" {
 		return nil
 	}
-	cmd := shellCommand(command) // the shell of the platform
+	cmd := shellCommand(cp437ToUTF8(command)) // the shell of the platform
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -208,6 +206,9 @@ func Peek(addr float64) float64 {
 	peekPokeWarnOnce()
 	return 0
 }
+
+// NoDevice is PEN, STICK and STRIG: there is no light pen and no joystick.
+func NoDevice(n float64) float64 { return 0 }
 
 var peekPokeWarned bool
 

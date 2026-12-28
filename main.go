@@ -308,6 +308,9 @@ func compileTo(inputFile, outputFile string, warnings, stderr io.Writer) error {
 			return err
 		}
 	}
+	if runtime.GOOS == "windows" && filepath.Ext(outputFile) == "" {
+		outputFile += ".exe" // Windows starts no program without it
+	}
 	if err := compileFile(inputFile, outputFile, warnings); err != nil {
 		return err
 	}

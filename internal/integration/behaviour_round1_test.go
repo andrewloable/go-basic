@@ -44,7 +44,7 @@ func TestBehaviourRound2(t *testing.T) {
 		{name: "small_d_exponent", want: ".0015 100000", src: "X#=1.5d-3: READ Y#: PRINT X#; Y#\nDATA 1d5\n"},
 		{name: "input_empty_line", want: "a|b| 5 6 7", src: "OPEN \"F\" FOR OUTPUT AS #1: PRINT #1,\"a\": PRINT #1,\"\": PRINT #1,\"b\": PRINT #1,\"\": PRINT #1,5;6: PRINT #1,7: CLOSE\n" +
 			"OPEN \"F\" FOR INPUT AS #1: INPUT #1,A$,B$,O,P,Q\nPRINT A$;\"|\";B$;\"|\";O;P;Q\n"},
-		{name: "constant_mod", vmSkip: vmNoSingle, want: "6 2.645751311064591 5 4 6", src: "D!=5\nPRINT D!+(1-5 MOD (.5*1.5)); SQR(10-7 MOD (2.5*1.5)); D!+100000*100000*(5 MOD .75)*100000; 7\\2+1; 2*(7 MOD 4)\n"},
+		{name: "constant_mod", vmSkip: vmNoSingle, want: "6 2.645751 5 4 6", src: "D!=5\nPRINT D!+(1-5 MOD (.5*1.5)); SQR(10-7 MOD (2.5*1.5)); D!+100000*100000*(5 MOD .75)*100000; 7\\2+1; 2*(7 MOD 4)\n"},
 		{name: "tab_at_the_end", exact: true, want: "a        b   c\n", src: "PRINT \"a\"; TAB(10)\nPRINT \"b\"; SPC(3)\nPRINT \"c\"\n"},
 		{name: "using_details", want: "\\ab\\ 5 abcd 0.10000000000000000000 5", vmSkip: vmNoOnError, src: "PRINT USING \"\\ab\\ #\"; 5;: PRINT USING \" \\  \\ \"; \"abcdef\";\n" +
 			"PRINT USING \"#.####################\"; .1#;\nON ERROR GOTO H\nPRINT USING STRING$(25,\"#\"); 1\nEND\nH: PRINT ERR\n"},
@@ -63,7 +63,27 @@ func TestBehaviourRound3(t *testing.T) {
 			"DIM G AS STRING * 5, G(3) AS STRING * 2\nG(1) = \"abc\": PRINT G(1); \"|\"; LEN(G(1));\nDIM H AS STRING * 5, H(3) AS INTEGER\nH(1) = 2: PRINT H(1);\n" +
 			"DIM A AS T, A(3) AS SINGLE\nA(1) = 4: ERASE A: PRINT A(1);\nDIM B(2) AS LONG\nS B()\nSUB S (A() AS LONG)\nDIM A AS LONG\nA = 7: A(1) = 1: PRINT A\nEND SUB\n"},
 		{name: "handler_changes", vmSkip: vmNoOnError, want: "5", src: "DECLARE FUNCTION Fu (X)\nDIM SHARED Z\nON ERROR GOTO H\nPRINT (Z + 5) - Fu(1)\nEND\nH: Z = Z + 1: RESUME NEXT\nFUNCTION Fu (X)\nERROR 5\nEND FUNCTION\n"},
-		{name: "long_of_float_operands", want: "16777214 16777219 9999999998 -341375006", src: "C! = 16777216: A# = -2.5\nPRINT C! - (NOT A#) - 1; C! + (3 MOD 12.5);\nB! = 1E10: PRINT B! - (3 MOD 12.5) + 1;\nPRINT -341375006\n"},
+		{name: "long_of_float_operands", want: "16777214 16777219 9999999998 -341375006", src: "C! = 16777216: A# = -2.5\nPRINT C! - (NOT A#) - 1; C! + (3 MOD 12.5#);\nB! = 1E10: PRINT B! - (3 MOD 12.5#) + 1;\nPRINT -341375006\n"},
+		{name: "mod_of_singles", vmSkip: vmNoSingle, want: "3.1 -7.9 same", src: "X = .1: Y = 7\nPRINT X + (Y MOD 4); X + (NOT Y);\nZ = X + (Y MOD 4)\nIF X + (Y MOD 4) = Z THEN PRINT \"same\"\n"},
+		{name: "sgn_is_integer", vmSkip: vmNoSingle, want: "1.1 1.1 same", src: "X = .1: D# = 70000#: L& = 70000\nPRINT X + SGN(D#); X + SGN(L&);\nZ = X + SGN(D#)\nIF Z = X + SGN(D#) THEN PRINT \"same\"\n"},
+		{name: "compare_singles", vmSkip: vmNoSingle, want: "1 2 3 4 5 6 7 8", src: "Z = 1 / 3: IF Z = 1 / 3 THEN PRINT 1;\nZ = SQR(2): IF Z = SQR(2) THEN PRINT 2;\nY = 7: Z = (Y MOD 4) / 7: IF Z = (Y MOD 4) / 7 THEN PRINT 3;\n" +
+			"A% = 1: B% = 10: IF A% / B% = .1 THEN PRINT 4;\nD# = A% / 3: IF D# = A% / 3 THEN PRINT 5;\nZ = SIN(3): SELECT CASE Z\nCASE SIN(3): PRINT 6;\nEND SELECT\n" +
+			"SELECT CASE SIN(3)\nCASE Z TO Z: PRINT 7;\nEND SELECT\nX = 0: WHILE X <> SQR(B%): X = SQR(B%): WEND: PRINT 8\n"},
+		{name: "compare_large_constants", vmSkip: vmNoSingle, want: "1 2 3 4 5 6", src: "X = 2: IF SQR(X) < 1E38 * 10 THEN PRINT 1;\nIF 1E30 * 1E30 > SQR(5) THEN PRINT 2;\nIF 1 / 3 < 1E38 / .01 THEN PRINT 3;\n" +
+			"SELECT CASE SQR(X)\nCASE IS < 1E38 * 10: PRINT 4;\nEND SELECT\nIF X < 1E38 * 10 THEN PRINT 5;\nSELECT CASE .1\nCASE IS < 1E38 * 10: PRINT 6\nEND SELECT\n"},
+		{name: "single_constants", vmSkip: vmNoSingle, want: "-1 .3333333 -1 -1 ok ok ok ok as IF long", src: "CONST C = 1 / 3, U = 2 ^ .5\nZ = 1 / 3: PRINT Z = C; C;\nA = U: PRINT A = U;\nZ = C * 2: PRINT Z = C * 2;\n" +
+			"X = .1: Z = 1 / 3\nSELECT CASE .1\nCASE X: PRINT \"ok \";\nEND SELECT\nSELECT CASE 1 / 3\nCASE Z: PRINT \"ok \";\nEND SELECT\nSELECT CASE -.1\nCASE -X: PRINT \"ok \";\nEND SELECT\n" +
+			"D# = .1#: SELECT CASE .1#\nCASE D#: PRINT \"ok \";\nEND SELECT\nSELECT CASE .1\nCASE D#: PRINT \"as IF \";\nEND SELECT\nL& = 100001: SELECT CASE 100001\nCASE L&: PRINT \"long\"\nEND SELECT\n"},
+		{name: "err_is_integer", vmSkip: vmNoOnError, want: "5.1 .1", src: "X = .1: ON ERROR GOTO H: ERROR 5\nPRINT X + PEEK(0) * 0\nEND\nH: PRINT X + ERR;: RESUME NEXT\n"},
+		{name: "using_single", vmSkip: vmNoSingle, want: "0.3333333433 1.7320507765 0.3333333333", src: "C% = 1: D% = 3: B = 3: X# = 1: PRINT USING \"#.##########\"; C% / D%;: PRINT \" \";: PRINT USING \"#.##########\"; SQR(B);: PRINT \" \";: PRINT USING \"#.##########\"; X# / 3\n"},
+		{name: "open_mode_expression", vmSkip: "the VM has no OPEN with a variable mode", want: "HI 4 54 54 HI", src: "M$ = \"O\": OPEN M$, 1, \"Z\": PRINT #1, \"HI\": CLOSE 1: N$ = \"input\": OPEN N$, #1, \"Z\": LINE INPUT #1, A$: PRINT A$;: CLOSE 1\n" +
+			"OPEN LEFT$(\"APP\", 1), 1, \"Z\": PRINT LOF(1);: CLOSE 1: ON ERROR GOTO H\nX$ = \"X\": OPEN X$, 1, \"Z\"\nX$ = \"\": OPEN X$, 1, \"Z\"\nOPEN \"Input\", 1, \"Z\": LINE INPUT #1, A$: PRINT A$\nEND\nH: PRINT ERR;: RESUME NEXT\n"},
+		{name: "field_after_close", vmSkip: "the VM has no FIELD", want: "[BOB] later", src: "DIM B$(2)\nOPEN \"R\", #1, \"Z\", 10\nFIELD #1, 10 AS N$: LSET N$ = \"BOB\": PUT #1, 1: GET #1, 1\nN$ = RTRIM$(N$): CLOSE #1: PRINT \"[\"; N$; \"] \";\n" +
+			"OPEN \"R\", #1, \"Z\", 10: FIELD #1, 10 AS B$(1): B$(1) = \"later\": RESET: PRINT B$(1)\n"},
+		{name: "own_stick_function", vmSkip: "the VM has no procedures of its own with these names", want: "6 5 7", src: "DEFINT A-Z\nDIM PEN%(3): PEN%(1) = 5\nPRINT STICK(3); PEN(1);\nDIM STRIG(3) AS SINGLE: STRIG!(1) = 7: PRINT STRIG(1)\nFUNCTION STICK%(X)\nSTICK% = X * 2\nEND FUNCTION\n"},
+		{name: "no_joystick", want: "0 0 0 0", src: "OPTION BASE 1\nDEFSTR S\nX# = STICK(0)\nPRINT X#; STICK(11); STRIG(0); PEN(1)\n"},
+		{name: "own_stick", want: "5", src: "DIM STICK(3)\nSTICK(2) = 5: PRINT STICK(2)\n"},
+		{name: "field_same_variable", vmSkip: "the VM has no FIELD", want: "0 xyz|xyz", src: "OPEN \"Z\" FOR RANDOM AS #1 LEN = 6\nFIELD #1, 3 AS A$, 3 AS A$\nLSET A$ = \"xyz\"\nFIELD #1, 6 AS B$\nPRINT ASC(B$); MID$(B$, 4); \"|\"; A$\n"},
 		{name: "field_width_0", vmSkip: "the VM has no FIELD", want: "[][]", src: "H$ = \"Ab\": G$ = \"x\"\nOPEN \"Z\" FOR RANDOM AS #1 LEN = 7\nFIELD #1, 0 AS G$, 7 AS A$, 0 AS H$\nPRINT \"[\"; H$; \"][\"; G$; \"]\"\n"},
 		{name: "double_literals", vmSkip: "the VM has other number types", want: ".7000000000000001 same .7999999999999999 1 3", src: "X# = .1#: PRINT 7 * .1#;\nIF 7 * .1# = 7 * X# THEN PRINT \"same\"; ELSE PRINT \"different\";\nPRINT .1# + .7#; .5# * 2; \nA% = .5# * 6: PRINT A%\n"},
 		{name: "generated_names", vmSkip: vmNoOnError, want: "1 2 3", src: "ON ERROR GOTO H\nfunc = 1: b_func = 2: PRINT func; b_func;\nstart_1 = 5\nFOR I = 1 TO 4 \\ start_1 + 2\nstart_1 = start_1 + 1\nNEXT\nPRINT I\nEND\nH: RESUME NEXT\n"},

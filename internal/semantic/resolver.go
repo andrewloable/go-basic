@@ -273,9 +273,7 @@ func (r *Resolver) defineGlobal(name string, sym *Symbol) {
 			label, proc = sym, existing
 		}
 		if label.Type == SymLabel {
-			kind := map[SymbolType]string{SymSub: "SUB", SymFunction: "FUNCTION", SymDefFn: "DEF FN"}[proc.Type]
-			r.addError(label.Line, label.Column, "duplicate definition: %s followed by a colon is a label here, but there is also a %s %s",
-				label.Name, kind, proc.Name)
+			r.addError(label.Line, label.Column, labelAndProc, label.Name, procKinds[proc.Type], proc.Name)
 			r.Table.GlobalScope.Symbols[key] = proc
 			return
 		}

@@ -375,7 +375,7 @@ func (g *CodeGenerator) emitIncrBy(variable, amount ast.Expression, sign string)
 	}
 	_, isLiteral := amount.(*ast.NumberLiteral)
 	switch {
-	case !isIntType(goT) && amount != nil && (!g.isSmall(amount) || goT == "float32" && g.hasLong(amount)):
+	case !isIntType(goT) && amount != nil && (!g.isSmall(amount) || goT == "float32" && isIntType(amtT) && g.isDouble(amount)):
 		// The pointer evaluates the index of an array element only once.
 		sum := &ast.BinaryExpr{Left: variable, Operator: sign, Right: amount}
 		left, right := g.promoteNumericPair(variable, amount, "*p_", amt)

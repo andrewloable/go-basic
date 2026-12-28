@@ -28,7 +28,7 @@ func TestParseOldOpen(t *testing.T) {
 }
 
 func TestParseOldOpenErrors(t *testing.T) {
-	for _, src := range []string{`OPEN "X", #1, "f"`, `OPEN M$, #1, "f"`, `OPEN "O", #1`} {
+	for _, src := range []string{`OPEN "X", #1, "f"`, `OPEN "", #1, "f"`, `OPEN "O", #1`} {
 		if _, errs := parse(src); len(errs) != 1 {
 			t.Errorf("%s: errors %v, want one", src, errs)
 		}

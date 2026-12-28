@@ -79,6 +79,7 @@ var basicErrorMessages = map[int]string{
 	70: "Permission denied",
 	71: "Disk not ready",
 	72: "Disk media error",
+	74: "Rename across disks",
 	75: "Path/File access error",
 	76: "Path not found",
 }
@@ -120,21 +121,20 @@ func validCode(code int) int {
 // ErrorCode returns the BASIC error number for an error of a file operation.
 func ErrorCode(err error) int {
 	var be *BasicError
+	var errno syscall.Errno
 	switch {
 	case errors.As(err, &be):
 		return be.Code
 	case errors.Is(err, fs.ErrNotExist):
 		return 53
-	case errors.Is(err, syscall.ENOTDIR):
-		return 76
-	case errors.Is(err, syscall.ENOSPC):
-		return 61
 	case errors.Is(err, fs.ErrExist):
 		return 58
 	case errors.Is(err, fs.ErrPermission):
 		return 70
 	case errors.Is(err, io.EOF):
 		return 62
+	case errors.As(err, &errno) && osErrorCodes[errno] != 0:
+		return osErrorCodes[errno]
 	}
 	return 57
 }

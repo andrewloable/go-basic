@@ -515,7 +515,7 @@ func isBuiltinFunction(name string) bool {
 		"CVI", "CVL", "CVS", "CVD",
 		"RND", "FRE", "EOF", "LOC", "LOF", "SEEK",
 		"POS", "CSRLIN", "POINT", "PMAP", "DIR$",
-		"PEEK", "INP", "TIMER", "MTIMER", "INSTAT",
+		"PEEK", "PEN", "STICK", "STRIG", "INP", "TIMER", "MTIMER", "INSTAT",
 		"LBOUND", "UBOUND", "SCREEN", "VARPTR", "VARSEG",
 		"TAB", "SPC", "INKEY$", "COMMAND$", "ENVIRON$",
 		"DATE$", "TIME$", "ENDMEM", "ERDEV", "ERDEV$",

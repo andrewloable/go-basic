@@ -48,8 +48,11 @@ func isExtension(name string) bool {
 	return false
 }
 
-// scanOwnNames returns the upper-cased names of unsupported functions and of
-// extensions that the program defines itself, as an array, a variable, a
+// isDevice reports whether name is a function of the light pen or the joystick.
+func isDevice(name string) bool { return name == "PEN" || name == "STICK" || name == "STRIG" }
+
+// scanOwnNames returns the upper-cased names of unsupported functions, of
+// extensions and of the light pen and joystick that the program defines itself, as an array, a variable, a
 // parameter, a constant or a procedure.
 func (s *nameScan) scanOwnNames() map[string]bool {
 	own := make(map[string]bool)
@@ -59,6 +62,12 @@ func (s *nameScan) scanOwnNames() map[string]bool {
 			base := strings.TrimRight(name, typeSuffixes)
 			if isUnsupportedFunction(name) || isUnsupportedFunction(base) || isExtension(name) || isExtension(base) {
 				own[name] = true
+			}
+			if isDevice(base) { // STICK and STICK% can be the same name
+				own[base] = true
+				for _, suffix := range typeSuffixes {
+					own[base+string(suffix)] = true
+				}
 			}
 		}
 	}

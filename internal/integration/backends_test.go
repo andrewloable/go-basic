@@ -22,6 +22,7 @@ var notCompared = map[string]string{
 	"random_file":    vmNoFields,
 
 	"cylinder_volume": vmNoSingle,
+	"exp_table":       vmNoSingle,
 	"sqrloop":         vmNoSingle,
 
 	"exit_flow": "prints RND",

@@ -66,7 +66,7 @@ var fileModes = map[string]runtime.FileMode{
 func (c *Compiler) compileOpen(s *ast.OpenStatement) {
 	line := s.Pos().Line
 	mode, ok := fileModes[strings.ToUpper(s.Mode)]
-	if !ok {
+	if !ok || s.ModeExpr != nil {
 		c.addError("unknown file mode %s at line %d", s.Mode, line)
 		return
 	}

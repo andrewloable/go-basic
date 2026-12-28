@@ -28,7 +28,7 @@ label_handler:
 		rt.Out.Newline()
 		rt.Out.Hold()
 		rt.Out.Item("Error code:")
-		rt.Out.Item(float64(errState.Err()))
+		rt.Out.Item(rt.ToSingle(float64(errState.Err())))
 		rt.Out.Newline()
 		errState.ClearError()
 		return rt.ResumeNext // RESUME NEXT
@@ -56,7 +56,7 @@ label_handler:
 	errState.Trap(func() {
 		rt.Out.Hold()
 		rt.Out.Item("Error code:")
-		rt.Out.Item(float64(errState.Err()))
+		rt.Out.Item(rt.ToSingle(float64(errState.Err())))
 		rt.Out.Newline()
 	})
 	errState.Trap(func() {

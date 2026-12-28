@@ -60,7 +60,8 @@ type OpenStatement struct {
 	BasePos  Position
 	Filename Expression
 	Mode     string
-	Access   string // READ, WRITE, READ WRITE or ""
+	ModeExpr Expression // OPEN mode$, #1, name$ if mode$ is no literal, or nil
+	Access   string     // READ, WRITE, READ WRITE or ""
 	FileNum  Expression
 	RecLen   Expression
 }

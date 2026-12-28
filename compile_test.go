@@ -324,3 +324,15 @@ func TestCommandLineTranspile(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileRelativeWorkDir(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("rel", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOTMPDIR", "rel")
+	if err := compile(writeBas(t, "h.bas", "PRINT 1\n"), "h.exe"); err != nil {
+		t.Fatal(err)
+	}
+	wantNoBuildDir(t, "rel")
+}

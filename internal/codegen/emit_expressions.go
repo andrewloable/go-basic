@@ -310,9 +310,34 @@ func goComparison(op string) string {
 // emitComparison returns the comparison e as a Go bool, for example (A > B).
 func (g *CodeGenerator) emitComparison(e *ast.BinaryExpr) string {
 	defer g.orderScope(e)()
-	left, right := g.promoteNumericPair(e.Left, e.Right,
+	left, right := g.comparePair(e.Left, e.Right,
 		g.operand(e.Left, g.emitExpr(e.Left)), g.operand(e.Right, g.emitExpr(e.Right)))
 	return fmt.Sprintf("(%s %s %s)", left, goComparison(strings.ToUpper(e.Operator)), right)
+}
+
+// comparePair is promoteNumericPair for a comparison. Go calculates SQR(X) or I% / 3
+// as float64. If BASIC has only SINGLE values here, both sides are rounded to SINGLE, so
+// that Z = SQR(X) is true after the assignment Z = SQR(X).
+func (g *CodeGenerator) comparePair(leftExpr, rightExpr ast.Expression, left, right string) (string, string) {
+	lt, rt := g.goTypeForExpr(leftExpr), g.goTypeForExpr(rightExpr)
+	tooBig := func(e ast.Expression) bool { // for a SINGLE
+		v, ok := constFloat(e)
+		return ok && !fitsFloat("float32", v)
+	}
+	if (lt == "float64" || rt == "float64" || tooBig(leftExpr) || tooBig(rightExpr)) && numericWidth(lt) >= 0 && numericWidth(rt) >= 0 &&
+		!g.isDouble(leftExpr) && !g.isDouble(rightExpr) {
+		return toSingle(leftExpr, left), toSingle(rightExpr, right)
+	}
+	return g.promoteNumericPair(leftExpr, rightExpr, left, right)
+}
+
+// toSingle rounds code, the value of e, to SINGLE without a check. Go rejects the
+// conversion of a constant that is too large, such as 1E38 * 10.
+func toSingle(e ast.Expression, code string) string {
+	if v, ok := constFloat(e); onlyLiterals(e) && !(ok && fitsFloat("float32", v)) {
+		return "rt.Single(float64(" + code + "))"
+	}
+	return "float32(" + code + ")"
 }
 
 // onlyLiterals reports whether e is built from number literals alone, so that
@@ -707,6 +732,8 @@ func (g *CodeGenerator) emitFunctionCall(fc *ast.FunctionCall) string {
 			return fmt.Sprintf("rt.Fre(%s)", castF64(0))
 		}
 		return "rt.Fre(0)"
+	case "PEN", "STICK", "STRIG":
+		return "rt.NoDevice(" + castF64(0) + ")"
 	case "PEEK":
 		if len(args) > 0 {
 			return fmt.Sprintf("rt.Peek(%s)", castF64(0))

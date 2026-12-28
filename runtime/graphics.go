@@ -68,6 +68,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // Color represents an RGB color in the screen palette.
@@ -1358,16 +1359,32 @@ func resetTerminal() {
 // catchInterrupt makes Ctrl-C give the terminal back as it was before it ends the program.
 var catchInterrupt = sync.OnceFunc(func() {
 	c := make(chan os.Signal, 1)
-	signal.Notify(c, os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
-	if !signal.Ignored(syscall.SIGHUP) { // nohup
-		signal.Notify(c, syscall.SIGHUP)
+	for _, s := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGHUP} {
+		if !signal.Ignored(s) { // nohup
+			signal.Notify(c, s)
+		}
 	}
 	go func() {
-		<-c
-		if isTerminal(os.Stdout) {
-			_, _ = os.Stdout.WriteString("\0337\033[r\0338\033[0m\033[?25h")
+		s := <-c
+		written := make(chan struct{})
+		go func() {
+			defer close(written)
+			if isTerminal(os.Stdout) {
+				_, _ = os.Stdout.WriteString("\0337\033[r\0338\033[0m\033[?25h")
+			}
+		}()
+		select {
+		case <-written:
+		case <-time.After(200 * time.Millisecond): // the terminal takes no output after Ctrl-S
 		}
 		RestoreTerminal()
+		// End by the signal itself: a shell script that runs the program stops only then.
+		if s != syscall.SIGQUIT { // Go would write its stacks
+			signal.Reset(s)
+			if p, err := os.FindProcess(os.Getpid()); err == nil && p.Signal(s) == nil { // not on Windows
+				time.Sleep(time.Second)
+			}
+		}
 		os.Exit(130)
 	}()
 })

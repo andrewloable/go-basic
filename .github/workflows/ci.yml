@@ -1,14 +1,15 @@
 name: CI
 
+# Only for a tag, not for commits or pull requests. A tag such as v1.2.0-rc1 tests a
+# version before its release.
 on:
   push:
-    branches: [main]
-  pull_request:
+    tags: ["v*"]
 
 permissions:
   contents: read
 
-# A new push to a branch or pull request stops the run for the older one.
+# Moving a tag stops the run for its older commit.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

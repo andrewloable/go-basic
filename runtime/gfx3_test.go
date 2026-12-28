@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"runtime"
 	goruntime "runtime"
 	"strings"
 	"testing"
@@ -523,7 +524,11 @@ func TestBackspaceInWindow(t *testing.T) {
 		WindowKey(k)
 	}
 	_ = graphicsReadLine(false)
-	if err := Shell("echo; printf abc"); err != nil {
+	command := "echo; printf abc"
+	if runtime.GOOS == "windows" {
+		command = "echo.& <nul set /p =abc& ver >nul"
+	}
+	if err := Shell(command); err != nil {
 		t.Error(err)
 	}
 	if Out.Row() != 2 || Out.Pos() != 4 {

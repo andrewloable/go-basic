@@ -137,7 +137,7 @@ func New(l *lexer.Lexer) *Parser {
 	names := newNameScan(p.rest)
 	p.recs = names.scanRecords()
 	p.defaultSuffix = names.changedSuffixes()
-	p.ownNames = names.scanOwnNames()
+	p.ownNames = names.own
 	// Prime the two-token window: call nextToken twice so both curToken and
 	// peekToken hold real tokens before ParseProgram starts.
 	p.nextToken()

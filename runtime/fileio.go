@@ -51,12 +51,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // FileMode represents the mode a file was opened in.
@@ -69,6 +69,26 @@ const (
 	FileModeRandom                 // random access (fixed-length records)
 	FileModeBinary                 // raw binary access
 )
+
+// OpenMode returns the mode for the string in OPEN mode$, #1, name$. Its first letter
+// counts. FileOpen reports any other one as a bad file mode.
+func OpenMode(mode string) FileMode {
+	if mode != "" {
+		switch mode[0] | 0x20 {
+		case 'i':
+			return FileModeInput
+		case 'o':
+			return FileModeOutput
+		case 'a':
+			return FileModeAppend
+		case 'r':
+			return FileModeRandom
+		case 'b':
+			return FileModeBinary
+		}
+	}
+	return -1
+}
 
 // writesOnly reports whether m is OUTPUT or APPEND.
 func (m FileMode) writesOnly() bool { return m == FileModeOutput || m == FileModeAppend }
@@ -175,7 +195,11 @@ func (fm *FileManager) FileOpen(num int, name string, mode FileMode, recLen int,
 	case FileModeInput:
 		f, err = os.Open(name)
 	case FileModeOutput:
-		f, err = os.Create(name)
+		if name == os.DevNull { // os.Create fails in Windows, as it truncates the file
+			f, err = os.OpenFile(name, os.O_WRONLY, 0)
+		} else {
+			f, err = os.Create(name)
+		}
 	case FileModeAppend:
 		f, err = os.OpenFile(name, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	case FileModeRandom, FileModeBinary:
@@ -188,7 +212,7 @@ func (fm *FileManager) FileOpen(num int, name string, mode FileMode, recLen int,
 			f, err = os.OpenFile(name, os.O_WRONLY|os.O_CREATE, 0644)
 		default:
 			f, err = os.OpenFile(name, os.O_RDWR|os.O_CREATE, 0644)
-			if errors.Is(err, fs.ErrPermission) && len(access) == 0 {
+			if err != nil && ErrorCode(err) == 70 && len(access) == 0 { // also on a read-only disk
 				if r, readErr := os.Open(name); readErr == nil {
 					f, err, readOnly = r, nil, true
 				}
@@ -300,8 +324,10 @@ func (bf *BasicFile) endOfInput(err error) error {
 	return err
 }
 
-// dosPath returns the path with the separator of the operating system.
+// dosPath returns the path as the operating system knows it: with its separator, and in
+// UTF-8 also if the user typed the name, which gives characters of code page 437.
 func dosPath(name string) string {
+	name = cp437ToUTF8(name)
 	if os.PathSeparator == '/' {
 		return strings.ReplaceAll(name, "\\", "/")
 	}
@@ -748,14 +774,14 @@ func (bf *BasicFile) refresh(start, end int) {
 }
 
 // findField returns the field of file num that matches, or for num 0 that of
-// any open file. Of several matches it takes the latest FIELD statement.
+// any open file. Of several matches it takes the last one.
 func (fm *FileManager) findField(num int, match func(FieldDef) bool) (file *BasicFile, field FieldDef) {
 	for n, bf := range fm.files {
 		if num != 0 && n != num {
 			continue
 		}
 		for _, f := range bf.Fields {
-			if f.seq > field.seq && match(f) {
+			if f.seq >= field.seq && match(f) {
 				file, field = bf, f
 			}
 		}
@@ -1131,6 +1157,10 @@ func (fm *FileManager) Kill(name string) error {
 		pattern = "*" // DOS: also names without an extension
 	}
 	pattern = strings.ReplaceAll(pattern, "[", "[[]") // no wildcard in BASIC
+	fold := func(s string) string { return s }
+	if anyCaseNames {
+		fold = strings.ToUpper
+	}
 	if dir == "" {
 		dir = "."
 	}
@@ -1143,7 +1173,7 @@ func (fm *FileManager) Kill(name string) error {
 		if e.IsDir() || e.Name()[0] == '.' && pattern[0] != '.' {
 			continue
 		}
-		if ok, err := filepath.Match(pattern, e.Name()); err != nil {
+		if ok, err := filepath.Match(fold(pattern), fold(e.Name())); err != nil {
 			return newError(64)
 		} else if !ok {
 			continue
@@ -1188,7 +1218,11 @@ func Rmdir(name string) error {
 	if info, err := os.Lstat(name); err == nil && !info.IsDir() {
 		return newError(76)
 	}
-	return PathError(os.Remove(name))
+	err := os.Remove(name)
+	if errors.Is(err, syscall.EINVAL) && !strings.Contains(name, "\x00") {
+		return newError(75) // RMDIR "."
+	}
+	return PathError(err)
 }
 
 // --- Helper functions for binary encoding (used with MKI$/MKL$/MKS$/MKD$ and CVI/CVL/CVS/CVD) ---

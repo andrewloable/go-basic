@@ -80,6 +80,7 @@ type nameScan struct {
 
 	arrayParams map[string][]bool // for each procedure: which parameters are arrays
 	bareArrays  map[int]bool      // tokens that name an array without parentheses
+	own         map[string]bool   // see scanOwnNames
 }
 
 // newNameScan reads the declarations in tokens, which are the whole program.
@@ -97,6 +98,7 @@ func newNameScan(tokens []lexer.Token) *nameScan {
 	s.scanDefTypes()
 	s.scanScopes()
 	s.scanBareArrays()
+	s.own = s.scanOwnNames()
 	return s
 }
 
@@ -458,7 +460,7 @@ func (s *nameScan) scanList(i int, params bool, add func(key declKey, suffix, ty
 // without a suffix, and is the same variable without it.
 func (s *nameScan) isDefault(i int) bool {
 	base, suffix := s.split(i)
-	if suffix == 0 || s.otherName[base] || isReservedWord(base) {
+	if suffix == 0 || s.otherName[base] || isReservedWord(base) && !(isDevice(base) && s.own[base]) {
 		return false
 	}
 	array := s.typeOf(i+1) == lexer.TOKEN_LPAREN || s.bareArrays[i]
@@ -547,6 +549,9 @@ func (s *nameScan) isWordOf(stmt lexer.TokenType, i int, name string, commas int
 		prev == lexer.TOKEN_AS && stmt != lexer.TOKEN_FIELD && stmt != lexer.TOKEN_NAME && stmt != lexer.TOKEN_OPEN,
 		prev == lexer.TOKEN_SLASH && stmt == lexer.TOKEN_COMMON && s.typeOf(i+1) == lexer.TOKEN_SLASH:
 		return true
+	}
+	if isDevice(name) && s.own[name] && s.typeOf(i-1) != lexer.TOKEN_ON {
+		return false
 	}
 	switch name {
 	case "PEN", "STICK", "STRIG", "COM", "UEVENT":

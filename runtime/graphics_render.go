@@ -365,6 +365,7 @@ func screenSum() uint64 {
 // The generated main() should call rt.RunMain(basicMain).
 func RunMain(basicProgram func()) {
 	go watchStack()
+	catchInterrupt() // Go writes all its stacks for Ctrl-\
 	if noWindow() {
 		// In headless mode or without the package runtime/window, no window will ever be created. Run directly.
 		defer exitOnBasicError()

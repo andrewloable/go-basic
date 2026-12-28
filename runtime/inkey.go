@@ -19,6 +19,7 @@ import (
 var termState *syscall.Termios
 var termRaw bool     // protected by termMu, as termState
 var termSignals bool // Ctrl-C ends the program
+var termStale bool   // the shell changed the mode while the program was in the background
 
 // afterStop makes the terminal raw again when the user continues the program after
 // Ctrl-Z: the shell has changed the mode.
@@ -28,11 +29,10 @@ var afterStop = sync.OnceFunc(func() {
 	go func() {
 		for range c {
 			termMu.Lock()
-			if termRaw && inForeground() {
-				setRaw()
-			} else {
-				// bg: a change of the mode would stop the program. The next INPUT makes it.
-				termRaw, termSignals, termState = false, false, nil
+			if termRaw {
+				if termStale = !inForeground(); !termStale { // after bg a change would stop the program
+					setRaw()
+				}
 			}
 			termMu.Unlock()
 		}
@@ -45,6 +45,10 @@ func initRawTerminal() bool {
 	termMu.Lock()
 	defer termMu.Unlock()
 	if termRaw {
+		if termStale && inForeground() { // fg of a running program sends no signal
+			setRaw()
+			termStale = false
+		}
 		return true
 	}
 	var t syscall.Termios
@@ -105,18 +109,19 @@ func inForeground() bool {
 func openKeyboard() bool { return initRawTerminal() }
 
 // RestoreTerminal restores the original terminal settings. Call this on program
-// exit or when done using INKEY$. It is safe to call if raw mode was never set.
+// exit or when done using INKEY$. It is safe to call if raw mode was never set. In the
+// background it does nothing: the terminal belongs to the shell.
 func RestoreTerminal() {
 	termMu.Lock()
 	defer termMu.Unlock()
-	if !termRaw || termState == nil {
+	if !termRaw || termState == nil || !inForeground() {
 		return
 	}
 	syscall.Syscall(syscall.SYS_IOCTL,
 		os.Stdin.Fd(),
 		ioctlSetTermios,
 		uintptr(unsafe.Pointer(termState)))
-	termRaw, termSignals = false, false
+	termRaw, termSignals, termStale = false, false, false
 	termState = nil
 }
 

@@ -76,9 +76,11 @@ func (r *Resolver) markErased(name string) {
 	r.dims[r.dimKeyFor(name, true, r.Table.Lookup(name))] = false
 }
 
-// markArrayParam records that an array parameter is already dimensioned.
-func (r *Resolver) markArrayParam(p ast.Parameter) {
-	if p.IsArray {
+// markParam records that a parameter is already declared.
+func (r *Resolver) markParam(p ast.Parameter) {
+	if !p.IsArray {
+		r.dims[r.dimKeyFor(p.Name, false, nil)] = true
+	} else {
 		r.dims[r.dimKeyFor(p.Name, true, nil)] = true
 		r.Table.Lookup(p.Name).IsArrayParam = true
 	}

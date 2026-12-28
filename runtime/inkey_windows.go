@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"os"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -209,72 +210,47 @@ func eventKey(rec inputRecord) string {
 		return ""
 	}
 
-	ch := rec.UnicodeChar
-	scan := rec.VirtualScanCode
-
-	// If a printable character was generated, return it directly.
-	if ch != 0 {
-		switch ch {
-		case 13: // Enter
-			return "\r"
-		case 8: // Backspace
-			return "\x08"
-		case 27: // Escape
-			return "\x1b"
-		case 3: // Ctrl+C
-			return "\x03"
-		default:
-			return string(rune(ch))
-		}
+	const (
+		rightAlt, leftAlt = 0x01, 0x02
+		ctrlKeys          = 0x04 | 0x08
+		shiftKey          = 0x10
+	)
+	scan := byte(rec.VirtualScanCode)
+	column := byte(0) // as in parseEscapeSequence and the window: alone, Shift, Ctrl, Alt
+	switch state := rec.ControlKeyState; {
+	case state&(rightAlt|leftAlt) != 0 && state&ctrlKeys == 0: // AltGr is Ctrl+Alt
+		column = 3
+	case state&ctrlKeys != 0:
+		column = 2
+	case state&shiftKey != 0:
+		column = 1
 	}
-
-	// No printable character — map the scan code to QBasic convention.
-	return mapWindowsScanCode(scan)
+	code := byte(0)
+	switch {
+	case column == 1 && scan == 0x0F: // Shift+Tab
+		code = scan
+	case column == 2 && scan == 0x03 && rec.UnicodeChar == 0: // Ctrl+2
+		return "\x00\x03"
+	case column == 3 && scan >= 0x02 && scan <= 0x0D: // Alt+1 to Alt+0, - and =
+		code = 0x78 + scan - 0x02
+	case column == 3 && (scan >= 0x10 && scan <= 0x19 || scan >= 0x1E && scan <= 0x26 || scan >= 0x2C && scan <= 0x32):
+		code = scan // Alt and a letter
+	case rec.UnicodeChar != 0:
+		return string(rune(rec.UnicodeChar))
+	case scan >= 0x3B && scan <= 0x44: // F1 to F10
+		code = []byte{0x3B, 0x54, 0x5E, 0x68}[column] + scan - 0x3B
+	case scan == 0x57 || scan == 0x58: // F11, F12
+		code = 0x85 + scan - 0x57 + 2*column
+	case column == 2 && ctrlScan[scan] != 0:
+		code = ctrlScan[scan]
+	case strings.IndexByte("\x47\x48\x49\x4B\x4D\x4F\x50\x51\x52\x53", scan) >= 0: // cursor keys, Insert, Delete
+		code = scan
+	}
+	if code == 0 {
+		return ""
+	}
+	return "\x00" + string([]byte{code})
 }
 
-// mapWindowsScanCode maps Windows virtual scan codes to QBasic two-byte strings.
-func mapWindowsScanCode(scan uint16) string {
-	switch scan {
-	case 0x48:
-		return "\x00\x48" // Up arrow
-	case 0x50:
-		return "\x00\x50" // Down arrow
-	case 0x4D:
-		return "\x00\x4D" // Right arrow
-	case 0x4B:
-		return "\x00\x4B" // Left arrow
-	case 0x47:
-		return "\x00\x47" // Home
-	case 0x4F:
-		return "\x00\x4F" // End
-	case 0x49:
-		return "\x00\x49" // Page Up
-	case 0x51:
-		return "\x00\x51" // Page Down
-	case 0x52:
-		return "\x00\x52" // Insert
-	case 0x53:
-		return "\x00\x53" // Delete
-	case 0x3B:
-		return "\x00\x3B" // F1
-	case 0x3C:
-		return "\x00\x3C" // F2
-	case 0x3D:
-		return "\x00\x3D" // F3
-	case 0x3E:
-		return "\x00\x3E" // F4
-	case 0x3F:
-		return "\x00\x3F" // F5
-	case 0x40:
-		return "\x00\x40" // F6
-	case 0x41:
-		return "\x00\x41" // F7
-	case 0x42:
-		return "\x00\x42" // F8
-	case 0x43:
-		return "\x00\x43" // F9
-	case 0x44:
-		return "\x00\x44" // F10
-	}
-	return ""
-}
+// ctrlScan holds the codes of the cursor keys with Ctrl.
+var ctrlScan = map[byte]byte{0x4D: 0x74, 0x4B: 0x73, 0x47: 0x77, 0x4F: 0x75, 0x49: 0x84, 0x51: 0x76}

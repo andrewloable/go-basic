@@ -1,10 +1,17 @@
 package semantic
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/andrewloable/go-basic/internal/ast"
 )
+
+// labelAndProc is the error for "Doit: PRINT" in a program with SUB Doit.
+const labelAndProc = "duplicate definition: %s followed by a colon is a label here, but there is also a %s %s"
+
+var procKinds = map[SymbolType]string{SymSub: "SUB", SymFunction: "FUNCTION", SymDefFn: "DEF FN"}
 
 // defineLabel records a label of the procedure proc and reports a duplicate.
 func (r *Resolver) defineLabel(proc ast.Statement, name string, pos ast.Position) {
@@ -14,6 +21,14 @@ func (r *Resolver) defineLabel(proc ast.Statement, name string, pos ast.Position
 		return
 	}
 	r.labels[key] = pos
+	// defineGlobal reports it for a label outside of blocks.
+	if sym := r.Table.GlobalScope.Symbols[key.name]; sym != nil {
+		kind := procKinds[sym.Type]
+		at := fmt.Sprintf("%d:%d: duplicate definition", pos.Line, pos.Column)
+		if kind != "" && !slices.ContainsFunc(r.Errors, func(e string) bool { return strings.HasPrefix(e, at) }) {
+			r.addError(pos.Line, pos.Column, labelAndProc, name, kind, sym.Name)
+		}
+	}
 }
 
 // labelDefined reports whether the target of a jump or RESTORE exists.

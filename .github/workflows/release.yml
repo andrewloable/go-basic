@@ -4,7 +4,7 @@ name: Release check
 # to build transpiled programs with it.
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "!v*-*"] # not for v1.2.0-rc1
 
 permissions:
   contents: read

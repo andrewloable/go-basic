@@ -37,6 +37,9 @@ func Abs(x float64) float64 {
 	return math.Abs(x)
 }
 
+// Single returns x as a SINGLE for a comparison: a value that is too large is infinite.
+func Single(x float64) float32 { return float32(x) }
+
 // Sgn returns the sign of x: -1 if x < 0, 0 if x == 0, 1 if x > 0.
 // BASIC: SGN(x) — useful for normalising direction vectors in game code.
 func Sgn(x float64) int {

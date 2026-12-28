@@ -300,7 +300,7 @@ func (g *CodeGenerator) emitPrintItems(out string, format ast.Expression, items 
 	if format != nil {
 		args := make([]string, 0, len(items))
 		for _, expr := range items {
-			args = append(args, g.checkedValue(expr, g.value(expr)))
+			args = append(args, g.emitPrintable(expr))
 		}
 		using := "Using"
 		if !trailingSep && out == screenPrinter {
@@ -451,25 +451,21 @@ func (g *CodeGenerator) isDouble(expr ast.Expression) bool {
 	case *ast.GroupExpr:
 		return g.isDouble(e.Inner)
 	case *ast.UnaryExpr:
-		if strings.EqualFold(e.Operator, "NOT") {
-			return g.hasLong(e)
-		}
 		return g.isDouble(e.Operand)
 	case *ast.BinaryExpr:
-		switch strings.ToUpper(e.Operator) {
-		case "\\", "MOD", "AND", "OR", "XOR", "EQV", "IMP":
-			return g.hasLong(e)
-		}
+		// \ MOD AND OR ... of SINGLE operands give a small number in most programs:
+		// X + (Y MOD 4) stays SINGLE.
 		return goComparison(e.Operator) == "" && (g.isDouble(e.Left) || g.isDouble(e.Right))
 	case *ast.Identifier:
-		if strings.EqualFold(e.Name+e.TypeSuffix, "TIMER") {
+		switch strings.ToUpper(e.Name + e.TypeSuffix) {
+		case "TIMER", "ERR", "ERL", "ERADR", "FREEFILE":
 			return false
 		}
 	case *ast.FunctionCall:
 		switch strings.ToUpper(e.Name) {
-		case "TIMER", "POINT", "PMAP":
+		case "TIMER", "POINT", "PMAP", "ERR", "ERL", "ERADR", "FREEFILE", "EOF", "PEEK", "INP", "PEN", "STICK", "STRIG", "SCREEN":
 			return false
-		case "ABS", "SGN", "INT", "FIX", "CEIL", "SQR", "EXP", "EXP2", "EXP10",
+		case "ABS", "INT", "FIX", "CEIL", "SQR", "EXP", "EXP2", "EXP10",
 			"LOG", "LOG2", "LOG10", "SIN", "COS", "TAN", "ATN":
 			return len(e.Args) > 0 && g.isDouble(e.Args[0])
 		}

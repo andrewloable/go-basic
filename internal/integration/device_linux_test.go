@@ -64,7 +64,7 @@ func startWindow(t *testing.T, src, shell string) *windowProgram {
 	if err := p.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	go func() { p.ended <- p.cmd.Wait() }()
+	go func() { p.ended <- p.cmd.Wait(); close(p.ended) }()
 	t.Cleanup(func() { p.cmd.Process.Kill() })
 	return p
 }
@@ -376,8 +376,9 @@ func TestWindowKeys(t *testing.T) {
 		"INPUT \"Name\"; N$\nPRINT #1, N$; LEN(N$)\nA$ = INPUT$(3): PRINT #1, A$\nCLOSE\nSLEEP\n", "")
 	p.find()
 	time.Sleep(300 * time.Millisecond)
-	p.keys("a", "Up", "F10", "Escape", "Return", "BackSpace", "eacute",
-		"Tab", "shift+Tab", "F11", "ctrl+a", "ctrl+Left", "alt+x", "shift+x",
+	// 76 and 95 are the key codes of F10 and F11: by name, some versions of xdotool press Alt too.
+	p.keys("a", "Up", "76", "Escape", "Return", "BackSpace", "eacute",
+		"Tab", "shift+Tab", "95", "ctrl+a", "ctrl+Left", "alt+x", "shift+x",
 		"KP_Left", "ctrl+KP_Left", "KP_Home", "ctrl+1", "ctrl+6", "q")
 	time.Sleep(300 * time.Millisecond)
 	p.keys("x", "eacute", "BackSpace", "y", "Return")
@@ -408,7 +409,14 @@ func TestWindowClosed(t *testing.T) {
 			p := startWindow(t, src, "PROGRAM; stty -a")
 			p.find()
 			time.Sleep(500 * time.Millisecond)
-			p.keys("alt+F4") // openbox asks the window to close
+			for try, open := 0, true; try < 3 && open; try++ {
+				p.keys("alt+F4") // openbox asks the window to close, if it has the focus already
+				select {
+				case <-p.ended:
+					open = false
+				case <-time.After(3 * time.Second):
+				}
+			}
 			p.ends()
 			if out := " " + strings.Join(strings.Fields(p.out.String()), " ") + " "; !strings.Contains(out, " echo ") || !strings.Contains(out, " icanon ") {
 				t.Errorf("the terminal is not restored:\n%s", out)

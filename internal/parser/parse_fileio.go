@@ -187,11 +187,12 @@ func (p *Parser) parseReadWrite() string {
 func (p *Parser) parseOldOpen(pos ast.Position, modeExpr ast.Expression) ast.Statement {
 	mode := ""
 	if lit, ok := modeExpr.(*ast.StringLiteral); ok {
+		modeExpr = nil
 		mode = map[string]string{
 			"I": "INPUT", "O": "OUTPUT", "A": "APPEND", "R": "RANDOM", "B": "BINARY",
-		}[strings.ToUpper(lit.Value)]
+		}[strings.ToUpper(lit.Value[:min(1, len(lit.Value))])] // the first letter counts
 	}
-	if mode == "" {
+	if mode == "" && modeExpr == nil {
 		p.addError("OPEN mode must be \"I\", \"O\", \"A\", \"R\" or \"B\"")
 		p.skipToEndOfLine()
 		return nil
@@ -214,7 +215,7 @@ func (p *Parser) parseOldOpen(pos ast.Position, modeExpr ast.Expression) ast.Sta
 		recLen = p.parseExpression(PREC_LOWEST)
 	}
 	return &ast.OpenStatement{
-		BasePos: pos, Filename: filename, Mode: mode, FileNum: fileNum, RecLen: recLen,
+		BasePos: pos, Filename: filename, Mode: mode, ModeExpr: modeExpr, FileNum: fileNum, RecLen: recLen,
 	}
 }
 

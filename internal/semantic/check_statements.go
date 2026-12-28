@@ -148,7 +148,7 @@ func (c *checker) statement(s *checkScope, stmt ast.Statement) {
 		c.number(s, st.FileNum)
 		c.printable(s, st.Expressions...)
 	case *ast.OpenStatement:
-		c.text(s, st.Filename)
+		c.text(s, st.ModeExpr, st.Filename)
 		c.number(s, st.FileNum, st.RecLen)
 	case *ast.CloseStatement:
 		c.number(s, st.FileNums...)

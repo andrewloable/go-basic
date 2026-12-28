@@ -21,7 +21,7 @@ var builtinArgs = map[string]string{
 	"MKI$": "n", "MKL$": "n", "MKS$": "n", "MKD$": "n",
 	"CVI": "s", "CVL": "s", "CVS": "s", "CVD": "s",
 	"EOF": "n", "LOC": "n", "LOF": "n", "SEEK": "n", "INPUT$": "nn",
-	"POINT": "nn", "PMAP": "nn", "PEEK": "n", "INP": "n", "SCREEN": "nnn",
+	"POINT": "nn", "PMAP": "nn", "PEEK": "n", "PEN": "n", "STICK": "n", "STRIG": "n", "INP": "n", "SCREEN": "nnn",
 	"TAB": "n", "SPC": "n",
 }
 

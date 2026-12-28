@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // modulePath is the module of the runtime package, as go.mod declares it.
@@ -50,17 +53,23 @@ func buildProgram(goSrc, outputBin string) error {
 		return errors.New("compile needs the Go toolchain: https://go.dev/dl/")
 	}
 
-	// Ctrl-C also reaches the go command, which then fails. Do not die from it
-	// here, so that the temporary directory is removed.
-	interrupt := make(chan os.Signal, 1)
-	signal.Notify(interrupt, os.Interrupt)
-	defer signal.Stop(interrupt)
+	// Do not die from Ctrl-C or kill here, but stop the go command, so that the
+	// temporary directory is removed.
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) { // nohup
+		signals = append(signals, syscall.SIGHUP)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), signals...)
+	defer stop()
 
-	dir, err := os.MkdirTemp("", "go-basic-*")
+	dir, err := os.MkdirTemp(os.Getenv("GOTMPDIR"), "go-basic-*")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
+	if dir, err = filepath.Abs(dir); err != nil { // GOTMPDIR can be relative
+		return err
+	}
 
 	if err := writeModule(dir); err != nil {
 		return err
@@ -76,9 +85,11 @@ func buildProgram(goSrc, outputBin string) error {
 	// -mod=readonly and GOWORK=off: settings of the user for other modules must
 	// not apply here, and GO111MODULE=off would ignore go.mod. -trimpath: without it the build cache could not reuse the
 	// runtime package, because the directory has a new name each time.
-	cmd := exec.Command("go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-o", absOut, "./app")
+	cmd := exec.CommandContext(ctx, "go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-o", absOut, "./app")
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOWORK=off", "GO111MODULE=on")
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GO111MODULE=on", "GOTMPDIR="+dir)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("go build failed: %w\n%s", err, programErrors(string(out)))
 	}

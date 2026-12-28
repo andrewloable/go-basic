@@ -370,7 +370,7 @@ func (g *CodeGenerator) emitDoLoopFor(s *ast.DoLoopStatement) {
 // ---------------------------------------------------------------------------
 
 // emitSelectTest returns the Go code of the tested expression, and a node with
-// the type of that code for promoteNumericPair. A constant has no type of its
+// the type of that code for comparePair. A constant has no type of its
 // own in Go, so it becomes a float64.
 func (g *CodeGenerator) emitSelectTest(test ast.Expression) (string, ast.Expression) {
 	val := g.emitExpr(test)
@@ -396,6 +396,8 @@ func (g *CodeGenerator) emitSelectCase(s *ast.SelectCaseStatement) {
 		return
 	}
 	testExpr, testNode := g.emitSelectTest(s.TestExpr)
+	testType := g.goTypeForExpr(s.TestExpr)
+	single := onlyLiterals(s.TestExpr) && (testType == "float32" || testType == "float64") && !g.isDouble(s.TestExpr)
 	testVar := fmt.Sprintf("sel_%d", g.tempCount)
 	g.tempCount++
 	// Braces for the same reason as in emitFor.
@@ -418,7 +420,11 @@ func (g *CodeGenerator) emitSelectCase(s *ast.SelectCaseStatement) {
 		if goOp := goComparison(op); goOp != "" {
 			op = goOp // = and <> of CASE IS
 		}
-		l, r := g.promoteNumericPair(testNode, value, testVar, g.emitExpr(value))
+		code := g.emitExpr(value)
+		l, r := g.comparePair(testNode, value, testVar, code)
+		if single && !g.isDouble(value) { // CASE X after SELECT CASE .1 compares as IF .1 = X
+			l, r = "float32("+testVar+")", toSingle(value, code)
+		}
 		return fmt.Sprintf("%s %s %s", l, op, r)
 	}
 	for _, c := range s.Cases {

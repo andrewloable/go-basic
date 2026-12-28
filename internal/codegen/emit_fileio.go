@@ -62,6 +62,16 @@ func (g *CodeGenerator) emitOpen(s *ast.OpenStatement) {
 	case "BINARY":
 		modeConst = "rt.FileModeBinary"
 	}
+	if s.ModeExpr != nil {
+		g.writeLine("{")
+		g.indent++
+		g.writeLinef("mode_ := rt.OpenMode(string(%s))", g.value(s.ModeExpr)) // before the number and the name
+		modeConst = "mode_"
+		defer func() {
+			g.indent--
+			g.writeLine("}")
+		}()
+	}
 	recLen := "int(0)"
 	if s.RecLen != nil {
 		recLen = "rt.RecNum(" + g.intExpr(s.RecLen) + ")" // LEN = 0 is an error

@@ -40,7 +40,7 @@ The integration tests build and run many generated programs, so they take much l
 
 ### Tests with real devices
 
-Tests with a real window, keyboard and sound card are skipped unless `GOBASIC_DEVICE_TESTS` is `1`. CI runs them on every push:
+Tests with a real window, keyboard and sound card are skipped unless `GOBASIC_DEVICE_TESTS` is `1`. CI runs them for every tag that starts with `v`:
 
 ```sh
 GOBASIC_DEVICE_TESTS=1 go test -p 1 -run 'TestWindow|TestGorilla|TestSound|TestProgramWithDevices' . ./internal/integration

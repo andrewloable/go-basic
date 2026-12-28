@@ -147,6 +147,8 @@ func (g *CodeGenerator) constType(s *ast.ConstStatement) string {
 		return g.goTypeForIdent(s.Name)
 	}
 	switch t := g.goTypeForExpr(s.Value); {
+	case t == "float64" && !g.isDouble(s.Value): // 1 / 3
+		return "float32"
 	case t != "int":
 		return t
 	case g.intBits(s.Value) <= 15 && !g.hasLong(s.Value):
