@@ -244,9 +244,9 @@ func TestOutputIsSource(t *testing.T) {
 		{"compile", "compile", "h.bas", is("h.bas")},
 		{"transpile", "transpile", "h.bas", is("h.bas")},
 		{"compile other path", "compile", "h.bas", is("./x/../h.bas")},
-		{"compile symlink", "compile", "h.bas", link(os.Symlink, "s")},
+		{"compile symlink", "compile", "h.bas", link(os.Symlink, "s.exe")},
 		{"transpile symlink", "transpile", "h.bas", link(os.Symlink, "s.go")},
-		{"compile hard link", "compile", "h.bas", link(os.Link, "l")},
+		{"compile hard link", "compile", "h.bas", link(os.Link, "l.exe")},
 		{"transpile hard link", "transpile", "h.bas", link(os.Link, "l.go")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
